@@ -23,9 +23,37 @@ def git(root: Path, *args: str) -> str:
     )
 
 
+def is_single_line_comment(line: str) -> bool:
+    stripped = line.strip()
+    return (
+        stripped.startswith("//")
+        and not stripped.endswith("\\")
+        and "*/" not in stripped
+    )
+
+
 def changed_lines(root: Path, base: str) -> dict[Path, list[list[int]]]:
     result: dict[Path, list[list[int]]] = defaultdict(list)
     path: Path | None = None
+    hunk_range: list[int] | None = None
+    removed: list[str] = []
+    added: list[str] = []
+
+    def flush_hunk() -> None:
+        nonlocal hunk_range, removed, added
+        if path is not None and hunk_range is not None:
+            comment_only = (
+                bool(removed)
+                and bool(added)
+                and all(is_single_line_comment(item) for item in removed)
+                and all(is_single_line_comment(item) for item in added)
+            )
+            if not comment_only:
+                result[path].append(hunk_range)
+        hunk_range = None
+        removed = []
+        added = []
+
     diff = git(
         root,
         "diff",
@@ -38,7 +66,12 @@ def changed_lines(root: Path, base: str) -> dict[Path, list[list[int]]]:
         *(f"engine/{source_root}" for source_root in SOURCE_ROOTS),
     )
     for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            flush_hunk()
+            path = None
+            continue
         if line.startswith("+++ b/"):
+            flush_hunk()
             candidate = (root / line[6:]).resolve()
             try:
                 relative = candidate.relative_to(root / "engine")
@@ -56,12 +89,20 @@ def changed_lines(root: Path, base: str) -> dict[Path, list[list[int]]]:
         if path is None:
             continue
         match = HUNK_PATTERN.match(line)
-        if not match:
+        if match:
+            flush_hunk()
+            start = int(match.group(1))
+            count = int(match.group(2) or 1)
+            if count:
+                hunk_range = [start, start + count - 1]
             continue
-        start = int(match.group(1))
-        count = int(match.group(2) or 1)
-        if count:
-            result[path].append([start, start + count - 1])
+        if hunk_range is None:
+            continue
+        if line.startswith("-") and not line.startswith("---"):
+            removed.append(line[1:])
+        elif line.startswith("+") and not line.startswith("+++"):
+            added.append(line[1:])
+    flush_hunk()
     return result
 
 
