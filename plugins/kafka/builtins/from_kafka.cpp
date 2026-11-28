@@ -87,7 +87,7 @@ private:
 /// Concurrent stage layout (executor domains on the right):
 ///
 ///   ┌───────────────────────────────┐
-///   │ poll loop (`fetch_loop`)      │                [I/O executor]
+///   │ poll loop (`fetch_loop`)      │                [CPU executor]
 ///   │   1 subscribed source; the    │
 ///   │   broker assigns partitions   │
 ///   └───────────────────────────────┘
@@ -781,14 +781,11 @@ public:
     auto avro_queues = std::shared_ptr<AvroQueues>{};
     if (registry) {
       avro_queues = std::make_shared<AvroQueues>();
-      ctx.spawn_task(folly::coro::co_withExecutor(
-        ctx.io_executor(),
-        resolve_avro_loop(std::move(*registry), avro_queues)));
+      ctx.spawn_task(resolve_avro_loop(std::move(*registry), avro_queues));
     }
     for (auto source_index = size_t{0}; source_index < runtime_.sources.size();
          ++source_index) {
-      ctx.spawn_task(folly::coro::co_withExecutor(
-        ctx.io_executor(), fetch_loop(source_index, avro_queues)));
+      ctx.spawn_task(fetch_loop(source_index, avro_queues));
     }
     ctx.spawn_task(build_loop());
   }
@@ -1772,8 +1769,8 @@ private:
       }
       auto batch = co_await queue.next_batch(
         max_messages - pending_messages.size(), wait);
-      // `next_batch` performs a synchronous librdkafka poll. Explicitly
-      // reschedule afterwards so one source cannot monopolize an I/O executor
+      // `next_batch` does not suspend while messages are available. Explicitly
+      // reschedule afterwards so one source cannot monopolize an executor
       // thread and prevent other Kafka sources from ever starting.
       co_await folly::coro::co_reschedule_on_current_executor;
       if (batch.messages.empty()) {
@@ -2699,14 +2696,11 @@ public:
     auto avro_queues = std::shared_ptr<AvroQueues>{};
     if (registry) {
       avro_queues = std::make_shared<AvroQueues>();
-      ctx.spawn_task(folly::coro::co_withExecutor(
-        ctx.io_executor(),
-        resolve_avro_loop(std::move(*registry), avro_queues)));
+      ctx.spawn_task(resolve_avro_loop(std::move(*registry), avro_queues));
     }
     for (auto source_index = size_t{0}; source_index < runtime_.sources.size();
          ++source_index) {
-      ctx.spawn_task(folly::coro::co_withExecutor(
-        ctx.io_executor(), fetch_loop(source_index, avro_queues)));
+      ctx.spawn_task(fetch_loop(source_index, avro_queues));
     }
     ctx.spawn_task(build_loop());
   }
@@ -3702,8 +3696,8 @@ private:
       }
       auto batch = co_await queue.next_batch(
         max_messages - pending_messages.size(), wait);
-      // `next_batch` performs a synchronous librdkafka poll. Explicitly
-      // reschedule afterwards so one source cannot monopolize an I/O executor
+      // `next_batch` does not suspend while messages are available. Explicitly
+      // reschedule afterwards so one source cannot monopolize an executor
       // thread and prevent other Kafka sources from ever starting.
       co_await folly::coro::co_reschedule_on_current_executor;
       if (batch.messages.empty()) {

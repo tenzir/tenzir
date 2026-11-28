@@ -11,13 +11,15 @@
 #include "tenzir/option.hpp"
 
 #include <tenzir/async.hpp>
+#include <tenzir/async/notify.hpp>
+#include <tenzir/async/task.hpp>
 #include <tenzir/box.hpp>
 #include <tenzir/logger.hpp>
 
 #include <fmt/format.h>
-#include <folly/Unit.h>
+#include <folly/coro/Collect.h>
+#include <folly/coro/CurrentExecutor.h>
 #include <folly/coro/Task.h>
-#include <folly/futures/Promise.h>
 #include <folly/io/async/EventBase.h>
 #include <folly/io/async/EventHandler.h>
 #include <folly/portability/Fcntl.h>
@@ -26,14 +28,13 @@
 #include <librdkafka/rdkafkacpp.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
-#include <limits>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -192,6 +193,10 @@ inline auto drain_fd(int fd) noexcept -> void {
 } // namespace detail
 
 /// Integrates librdkafka queue wakeups with folly coroutines.
+///
+/// librdkafka writes to an eventfd when the consumer queue becomes non-empty.
+/// The event base only drains that fd and wakes the consumer. Consuming never
+/// blocks, so the consumer may run on any executor.
 class AsyncConsumerQueue final : private folly::EventHandler {
 public:
   /// Move-only ownership wrapper for one `rd_kafka_message_t*`.
@@ -363,7 +368,11 @@ public:
 
   ~AsyncConsumerQueue() override {
     request_stop();
-    unregisterHandler();
+    // Unregistering on the event base's thread also waits out a
+    // `handlerReady()` that is running there, which uses this object.
+    event_base_.runImmediatelyOrRunInEventBaseThreadAndWait([this] {
+      unregisterHandler();
+    });
     disable_events();
     detail::close_wakeup_fd(wakeup_fd_);
     if (queue_ != nullptr) {
@@ -376,11 +385,20 @@ public:
   AsyncConsumerQueue(AsyncConsumerQueue&&) = delete;
   auto operator=(AsyncConsumerQueue&&) -> AsyncConsumerQueue& = delete;
 
-  /// Waits for queue activity and drains up to `max_messages` without blocking.
+  /// Drains up to `max_messages`, waiting for queue activity if there is none.
+  ///
+  /// With a `timeout`, gives up waiting after that long. Draining also serves
+  /// librdkafka callbacks, such as rebalances. Never blocks the thread.
   [[nodiscard]] auto
   next_batch(size_t max_messages, Option<std::chrono::milliseconds> timeout
                                   = None{}) -> folly::coro::Task<MessageBatch> {
     TENZIR_ASSERT(max_messages > 0);
+    // One deadline for the whole call: a wakeup that only serves a callback,
+    // such as a rebalance, yields no message and must not restart the wait.
+    auto deadline = Option<std::chrono::steady_clock::time_point>{};
+    if (timeout) {
+      deadline = std::chrono::steady_clock::now() + *timeout;
+    }
     while (not is_stopped()) {
       auto messages = std::vector<Message>{};
       messages.reserve(max_messages);
@@ -396,24 +414,19 @@ public:
           .timed_out = false,
         };
       }
-      if (timeout) {
-        auto blocking = consume_batch_into(max_messages, *timeout, messages);
-        if (blocking.timed_out) {
+      auto remaining = Option<std::chrono::milliseconds>{};
+      if (deadline) {
+        auto left = std::chrono::ceil<std::chrono::milliseconds>(
+          *deadline - std::chrono::steady_clock::now());
+        if (left <= std::chrono::milliseconds::zero()) {
           co_return MessageBatch{
             .messages = {},
             .timed_out = true,
           };
         }
-        if (not messages.empty()) {
-          consume_available_into(max_messages - messages.size(), messages);
-          co_return MessageBatch{
-            .messages = std::move(messages),
-            .timed_out = false,
-          };
-        }
-        continue;
+        remaining = left;
       }
-      auto wait_result = co_await wait_for_notification();
+      auto wait_result = co_await wait_for_notification(remaining);
       if (wait_result == NotificationWaitResult::timed_out) {
         co_return MessageBatch{
           .messages = {},
@@ -431,39 +444,33 @@ public:
   }
 
   auto request_stop() -> void {
-    auto promise = Option<folly::Promise<folly::Unit>>{};
-    {
-      auto guard = std::scoped_lock{state_mutex_};
-      if (stopped_) {
-        return;
-      }
-      stopped_ = true;
-      if (waiter_) {
-        promise = std::move(waiter_);
-        waiter_.reset();
-      }
+    if (stopped_.exchange(true, std::memory_order_acq_rel)) {
+      return;
     }
-    if (promise) {
-      promise->setValue(folly::Unit{});
-    }
+    ready_.notify_one();
     disable_events();
   }
 
   /// Returns whether a stop was requested.
   auto is_stopped() const -> bool {
-    auto guard = std::scoped_lock{state_mutex_};
-    return stopped_;
+    return stopped_.load(std::memory_order_acquire);
   }
 
 private:
   AsyncConsumerQueue(folly::EventBase& event_base, rd_kafka_queue_t* queue,
                      detail::WakeupFd wakeup_fd)
-    : folly::EventHandler(&event_base), queue_{queue}, wakeup_fd_{wakeup_fd} {
+    : folly::EventHandler(&event_base),
+      event_base_{event_base},
+      queue_{queue},
+      wakeup_fd_{wakeup_fd} {
     static constexpr auto token = std::uint64_t{1};
     rd_kafka_queue_io_event_enable(queue_, wakeup_fd_.write, &token,
                                    sizeof(token));
-    initHandler(&event_base, folly::NetworkSocket::fromFd(wakeup_fd_.read));
-    registerHandler(EventHandler::READ | EventHandler::PERSIST);
+    // Registration belongs on the event base's thread.
+    event_base_.runImmediatelyOrRunInEventBaseThreadAndWait([this] {
+      initHandler(&event_base_, folly::NetworkSocket::fromFd(wakeup_fd_.read));
+      registerHandler(EventHandler::READ | EventHandler::PERSIST);
+    });
   }
 
   auto handlerReady(uint16_t events) noexcept -> void override {
@@ -472,91 +479,62 @@ private:
     }
     detail::drain_fd(wakeup_fd_.read);
     // NOTE: Do not call rd_kafka_poll() here. With the high-level consumer,
-    // recursive queue serving can assert in librdkafka.
-    auto promise = Option<folly::Promise<folly::Unit>>{};
-    {
-      auto guard = std::scoped_lock{state_mutex_};
-      if (stopped_) {
-        return;
-      }
-      if (waiter_) {
-        promise = std::move(waiter_);
-        waiter_.reset();
-      } else {
-        ++pending_notifications_;
-      }
-    }
-    if (promise) {
-      promise->setValue(folly::Unit{});
+    // recursive queue serving can assert in librdkafka. Consuming here would
+    // also put the consumer's work on a shared event base.
+    if (not is_stopped()) {
+      ready_.notify_one();
     }
   }
 
-  /// Waits for a queue wakeup or stop notification.
-  auto wait_for_notification() -> folly::coro::Task<NotificationWaitResult> {
-    while (true) {
-      auto future = folly::SemiFuture<folly::Unit>{};
-      {
-        auto guard = std::scoped_lock{state_mutex_};
-        if (stopped_) {
-          co_return NotificationWaitResult::stopped;
-        }
-        if (pending_notifications_ > 0) {
-          --pending_notifications_;
-          co_return NotificationWaitResult::notified;
-        }
-        waiter_.emplace();
-        future = waiter_->getSemiFuture();
-      }
-      co_await std::move(future);
-      auto guard = std::scoped_lock{state_mutex_};
-      if (stopped_) {
-        co_return NotificationWaitResult::stopped;
-      }
-      co_return NotificationWaitResult::notified;
+  /// Waits for a queue wakeup or stop notification, at most for `timeout`.
+  auto wait_for_notification(Option<std::chrono::milliseconds> timeout)
+    -> folly::coro::Task<NotificationWaitResult> {
+    if (is_stopped()) {
+      co_return NotificationWaitResult::stopped;
     }
+    if (not timeout) {
+      co_await ready_.wait();
+    } else {
+      // A cancelled `Notify::wait()` consumes no notification, so a wakeup that
+      // loses the race stays pending for the next wait.
+      auto [slept, woke] = co_await folly::coro::collectAnyNoDiscard(
+        sleep_for(*timeout), ready_.wait());
+      if (not woke.hasValue()) {
+        auto const& token = co_await folly::coro::co_current_cancellation_token;
+        if (token.isCancellationRequested()) {
+          co_yield folly::coro::co_stopped_may_throw;
+        }
+        co_return NotificationWaitResult::timed_out;
+      }
+    }
+    co_return is_stopped() ? NotificationWaitResult::stopped
+                           : NotificationWaitResult::notified;
   }
 
-  /// Outcome of one `rd_kafka_consume_batch_queue` attempt.
-  struct ConsumeBatchOutcome {
-    size_t message_count = 0;
-    bool timed_out = false;
-  };
-
-  /// Appends up to `max_messages` in one librdkafka batch call.
+  /// Appends up to `max_messages` in one librdkafka batch call, without
+  /// waiting for more to arrive. Returns how many it appended.
   [[nodiscard]] auto
-  consume_batch_into(size_t max_messages, std::chrono::milliseconds timeout,
-                     std::vector<Message>& messages) -> ConsumeBatchOutcome {
+  consume_batch_into(size_t max_messages, std::vector<Message>& messages)
+    -> size_t {
     TENZIR_ASSERT(max_messages > 0);
     if (queue_ == nullptr) {
-      return {};
+      return 0;
     }
     if (batch_consume_buffer_.size() < max_messages) {
       batch_consume_buffer_.resize(max_messages, nullptr);
     }
-    auto timeout_ms = timeout.count();
-    if (timeout_ms < 0) {
-      timeout_ms = 0;
-    }
-    auto timeout_i = static_cast<int>(
-      std::min<int64_t>(timeout_ms, std::numeric_limits<int>::max()));
     auto consumed = rd_kafka_consume_batch_queue(
-      queue_, timeout_i, batch_consume_buffer_.data(), max_messages);
+      queue_, 0, batch_consume_buffer_.data(), max_messages);
     if (consumed == 0) {
-      return ConsumeBatchOutcome{
-        .message_count = 0,
-        .timed_out = true,
-      };
+      return 0;
     }
     if (consumed < 0) {
       auto* fallback = rd_kafka_consume_queue(queue_, 0);
       if (fallback == nullptr) {
-        return {};
+        return 0;
       }
       messages.emplace_back(fallback);
-      return ConsumeBatchOutcome{
-        .message_count = 1,
-        .timed_out = false,
-      };
+      return 1;
     }
     auto count = static_cast<size_t>(consumed);
     auto appended = size_t{0};
@@ -570,10 +548,7 @@ private:
       messages.emplace_back(raw);
       ++appended;
     }
-    return ConsumeBatchOutcome{
-      .message_count = appended,
-      .timed_out = false,
-    };
+    return appended;
   }
 
   /// Drains all immediately available messages into `messages`.
@@ -585,9 +560,7 @@ private:
     auto target_size = messages.size() + max_messages;
     while (messages.size() < target_size) {
       auto remaining = target_size - messages.size();
-      auto outcome
-        = consume_batch_into(remaining, std::chrono::milliseconds{0}, messages);
-      if (outcome.message_count == 0) {
+      if (consume_batch_into(remaining, messages) == 0) {
         break;
       }
     }
@@ -600,17 +573,15 @@ private:
     }
   }
 
+  folly::EventBase& event_base_;
   rd_kafka_queue_t* queue_ = nullptr;
   detail::WakeupFd wakeup_fd_{};
   // Invariant: `next_batch()` is single-consumer in the current operator
   // pipeline, so this scratch storage is never touched concurrently.
   mutable std::vector<rd_kafka_message_t*> batch_consume_buffer_;
-  // Invariant: `waiter_` and `pending_notifications_` are protected by
-  // `state_mutex_`, and at most one waiter exists at a time.
-  mutable std::mutex state_mutex_;
-  bool stopped_ = false;
-  std::size_t pending_notifications_ = 0;
-  Option<folly::Promise<folly::Unit>> waiter_;
+  std::atomic<bool> stopped_ = false;
+  /// Signaled by queue wakeups and by `request_stop()`.
+  Notify ready_;
 };
 
 } // namespace tenzir::plugins::kafka
