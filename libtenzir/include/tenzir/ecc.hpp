@@ -3,7 +3,7 @@
 //    █   █▀▀  █ ▀▄█  ▄▀    █  █▀▀▄
 //    ▀   ▀▀▀▀ ▀   ▀ ▀▀▀▀▀ ▀▀▀ ▀  ▀
 //
-// SPDX-FileCopyrightText: (c) 2025
+// SPDX-FileCopyrightText: (c) 2025 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 #pragma once
