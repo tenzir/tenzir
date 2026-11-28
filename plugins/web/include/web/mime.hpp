@@ -4,7 +4,7 @@
 //    ▀   ▀▀▀▀ ▀   ▀ ▀▀▀▀▀ ▀▀▀ ▀  ▀
 //
 // SPDX-FileCopyrightText: (c) 2022 The Tenzir Contributors
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 
 // This file comes from a 3rd party and has been adapted to fit into the Tenzir
 // code base. Details about the original file:

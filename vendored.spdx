@@ -144,17 +144,6 @@ LicenseComments: Includes code from https://github.com/Naios/function2
 
 Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-include-tenzir-function-hpp
 
-FileName: ./libtenzir/include/tenzir/detail/absorb_line.hpp
-SPDXID: SPDXRef-file-libtenzir-include-tenzir-absorb-line-hpp
-FileChecksum: SHA1: c4bbdb45b992feee40d9227911f4649ebd1eec2f
-FileChecksum: SHA256: 845dcd0d5bb72195d2591e3d73eb200f7361594a263272db079dbfb714842e4f
-FileCopyrightText: (c) 2017 user763305 et al.
-LicenseConcluded: CC-BY-SA-3.0
-LicenseInfoInFile: CC-BY-SA-3.0
-LicenseComments: See https://stackoverflow.com/a/6089413/92560
-
-Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-include-tenzir-absorb-line-hpp
-
 FileName: ./libtenzir/include/tenzir/generator.hpp
 SPDXID: SPDXRef-file-libtenzir-include-tenzir-generator-hpp
 FileChecksum: SHA1: e131f23b99a569cf5a8e7e5fa03d064577acfdf5
