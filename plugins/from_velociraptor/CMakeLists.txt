@@ -19,9 +19,6 @@ TenzirRegisterPlugin(
 find_package(protobuf CONFIG)
 if (NOT protobuf_FOUND)
   find_package(Protobuf MODULE REQUIRED)
-  list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
-  include(protobuf-generate)
-  list(POP_BACK CMAKE_MODULE_PATH)
 endif ()
 find_package(gRPC REQUIRED)
 
