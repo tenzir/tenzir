@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
-# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-License-Identifier: Apache-2.0
 
 # Exercise routing and argument forwarding without starting either backend.
 # The stand-ins print their name, TENZIR_LIBEXEC, and their arguments. As

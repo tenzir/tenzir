@@ -4,7 +4,7 @@
 //    ▀   ▀▀▀▀ ▀   ▀ ▀▀▀▀▀ ▀▀▀ ▀  ▀
 //
 // SPDX-FileCopyrightText: (c) 2017 The Tenzir Contributors
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: Apache-2.0
 
 #include "tenzir/detail/flat_set.hpp"
 #include "tenzir/detail/stable_set.hpp"

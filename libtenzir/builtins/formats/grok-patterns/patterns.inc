@@ -4,7 +4,7 @@
 //    ▀   ▀▀▀▀ ▀   ▀ ▀▀▀▀▀ ▀▀▀ ▀  ▀
 //
 // SPDX-FileCopyrightText: (c) 2023 The Tenzir Contributors
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is a modified amalgamated copy of the source found in Logstash:
 //     https://github.com/logstash-plugins/logstash-patterns-core

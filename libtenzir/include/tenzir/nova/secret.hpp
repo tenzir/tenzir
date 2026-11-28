@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: Apache-2.0
 #pragma once
 
 #include "tenzir/concept/printable/core/printer.hpp"
