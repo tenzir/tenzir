@@ -1236,10 +1236,25 @@ install(
   DESTINATION "${CMAKE_INSTALL_DOCDIR}"
   COMPONENT Runtime)
 set(_tenzir_has_proprietary OFF)
-if (TENZIR_ENABLE_DEPLOYMENT
-    OR TENZIR_PLATFORM_CLI_PATH
-    OR TENZIR_PLUGINS MATCHES "(^|;)extra-plugins/")
+if (TENZIR_ENABLE_DEPLOYMENT OR TENZIR_PLATFORM_CLI_PATH)
   set(_tenzir_has_proprietary ON)
+endif ()
+if (NOT _tenzir_has_proprietary
+    AND _tenzir_enabled_plugins
+    AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/nix/tenzir/plugins/names.nix")
+  file(READ "${CMAKE_CURRENT_SOURCE_DIR}/nix/tenzir/plugins/names.nix"
+       _tenzir_proprietary_plugins_raw)
+  string(REGEX REPLACE "#[^\n]*" "" _tenzir_proprietary_plugins_raw
+                       "${_tenzir_proprietary_plugins_raw}")
+  string(REGEX MATCHALL "\"[^\"]+\"" _tenzir_proprietary_plugins
+               "${_tenzir_proprietary_plugins_raw}")
+  list(TRANSFORM _tenzir_proprietary_plugins REPLACE "\"" "")
+  foreach (_plugin IN LISTS _tenzir_enabled_plugins)
+    if (_plugin IN_LIST _tenzir_proprietary_plugins)
+      set(_tenzir_has_proprietary ON)
+      break()
+    endif ()
+  endforeach ()
 endif ()
 if (_tenzir_has_proprietary)
   install(
