@@ -80,8 +80,14 @@ if (APPLE)
     "${CMAKE_CURRENT_BINARY_DIR}/scripts/macOS/installer/readme.html" @ONLY)
   set(CPACK_RESOURCE_FILE_README
       "${CMAKE_CURRENT_BINARY_DIR}/scripts/macOS/installer/readme.html")
-  set(CPACK_RESOURCE_FILE_LICENSE
-      "${CMAKE_CURRENT_SOURCE_DIR}/scripts/macOS/installer/license.html")
+  if (_tenzir_has_proprietary)
+    set(CPACK_RESOURCE_FILE_LICENSE
+        "${CMAKE_CURRENT_SOURCE_DIR}/scripts/macOS/installer/license.html")
+  else ()
+    set(CPACK_RESOURCE_FILE_LICENSE
+        "${CMAKE_CURRENT_SOURCE_DIR}/scripts/macOS/installer/license-apache.html"
+    )
+  endif ()
 else ()
   if (_tenzir_has_proprietary)
     set(CPACK_RESOURCE_FILE_LICENSE
