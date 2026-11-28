@@ -1226,8 +1226,8 @@ endif ()
 
 # -- docdir --------------------------------------------------------------------
 
-# Install CHANGELOG, LICENSE, README, and VERSIONING. This can intentionally not
-# be disabled.
+# Install CHANGELOG, LICENSE, NOTICE, README, and VERSIONING. This can
+# intentionally not be disabled.
 install(
   FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
         "${CMAKE_CURRENT_SOURCE_DIR}/NOTICE"
@@ -1235,6 +1235,14 @@ install(
         "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
   DESTINATION "${CMAKE_INSTALL_DOCDIR}"
   COMPONENT Runtime)
+if (TENZIR_ENABLE_DEPLOYMENT
+    AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../deployment/LICENSE")
+  install(
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/../deployment/LICENSE"
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}"
+    RENAME "LICENSE-PROPRIETARY"
+    COMPONENT Runtime)
+endif ()
 
 # -- packaging -----------------------------------------------------------------
 

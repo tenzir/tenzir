@@ -23,6 +23,7 @@ stdenv.mkDerivation {
   ];
 
   meta = with lib; {
+    license = licenses.unfree;
     platforms = platforms.linux ++ platforms.darwin;
     maintainers = with maintainers; [ tobim ];
   };

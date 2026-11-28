@@ -43,6 +43,7 @@ let
 
       version = (builtins.fromJSON (builtins.readFile ./../../version.json)).tenzir-version;
 
+      hasProprietary = tenzir-plugins-source != null || deployment-source != null || extraPlugins != [ ];
       extraPlugins' = map (x: "extra-plugins/${baseNameOf x}") extraPlugins;
       privatePluginNames = import ./plugins/names.nix;
       # Snowflake loads a shared ADBC driver, unavailable in static builds.
@@ -380,11 +381,19 @@ let
           };
 
           meta = with lib; {
-            description = "Open Source Security Data Pipelines";
+            description =
+              if hasProprietary then "Security Data Pipelines" else "Open Source Security Data Pipelines";
             homepage = "https://www.tenzir.com/";
             # Set mainProgram so that all editions work with `nix run`.
             mainProgram = "tenzir";
-            license = licenses.asl20;
+            license =
+              if hasProprietary then
+                [
+                  licenses.asl20
+                  licenses.unfree
+                ]
+              else
+                licenses.asl20;
             platforms = platforms.unix;
             maintainers = with maintainers; [ tobim ];
           };
