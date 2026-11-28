@@ -384,7 +384,7 @@ let
             homepage = "https://www.tenzir.com/";
             # Set mainProgram so that all editions work with `nix run`.
             mainProgram = "tenzir";
-            license = licenses.bsd3;
+            license = licenses.asl20;
             platforms = platforms.unix;
             maintainers = with maintainers; [ tobim ];
           };

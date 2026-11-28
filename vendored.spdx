@@ -11,7 +11,7 @@ PackageName: Tenzir
 PackageHomePage: https://github.com/tenzir/tenzir
 PackageDownloadLocation: https://github.com/tenzir/tenzir/releases/download/v4.0.1/tenzir-static-x86_64-linux.tar.gz
 PackageSupplier: Organization: Tenzir (engineering@tenzir.com)
-PackageLicenseConcluded: BSD-3-Clause
+PackageLicenseConcluded: Apache-2.0
 PackageVersion: 4.0.1
 
 Relationship: SPDXRef-DOCUMENT DESCRIBES SPDXRef-Tenzir

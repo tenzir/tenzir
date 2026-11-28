@@ -4,7 +4,7 @@
 //    ▀   ▀▀▀▀ ▀   ▀ ▀▀▀▀▀ ▀▀▀ ▀  ▀
 //
 // SPDX-FileCopyrightText: (c) 2024 The Tenzir Contributors
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: Apache-2.0
 
 #include <tenzir/nova/array_builder.hpp>
 #include <tenzir/nova/events.hpp>
@@ -55,7 +55,7 @@ auto openapi_record() -> record {
        {"description", std::move(description)},
        {"license",
         record{
-          {"name", "BSD-3-Clause"},
+          {"name", "Apache-2.0"},
           {"url", "https://github.com/tenzir/tenzir/blob/main/LICENSE"},
         }},
      }},
