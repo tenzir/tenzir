@@ -21,6 +21,7 @@
 #include <tenzir/tql2/resolve.hpp>
 
 #include <folly/coro/BoundedQueue.h>
+#include <folly/coro/Invoke.h>
 #include <folly/coro/Task.h>
 #include <folly/io/async/AsyncTimeout.h>
 #include <folly/io/async/EventBase.h>
@@ -204,6 +205,10 @@ private:
   bool header_written_ = false;
 };
 
+/// Wakes the capture loop when packets may be ready, and periodically.
+///
+/// Lives on an event base: create, destroy, and use it only there, except for
+/// `arm()`, `wait()`, and `kick()`.
 class PcapWakeup final : private folly::EventHandler,
                          private folly::AsyncTimeout {
 public:
@@ -211,12 +216,28 @@ public:
              int selectable_fd)
     : folly::EventHandler{&evb},
       folly::AsyncTimeout{&evb},
-      poll_interval_{poll_interval} {
-    if (selectable_fd != -1) {
+      evb_{evb},
+      poll_interval_{poll_interval},
+      watches_fd_{selectable_fd != -1} {
+    if (watches_fd_) {
       initHandler(&evb, folly::NetworkSocket::fromFd(selectable_fd));
-      registerHandler(EventHandler::READ | EventHandler::PERSIST);
     }
     scheduleTimeout(poll_interval_);
+  }
+
+  /// Watches the capture descriptor for the next readiness, once. Call before
+  /// every wait: the capture loop drains packets on another thread, so a
+  /// persistent watch on the level-triggered descriptor would fire again and
+  /// again until it did.
+  auto arm() -> void {
+    if (not watches_fd_) {
+      return;
+    }
+    evb_.runInEventBaseThread([this] {
+      if (not isHandlerRegistered()) {
+        registerHandler(EventHandler::READ);
+      }
+    });
   }
 
   ~PcapWakeup() override {
@@ -246,7 +267,9 @@ private:
     scheduleTimeout(poll_interval_);
   }
 
+  folly::EventBase& evb_;
   std::chrono::milliseconds poll_interval_;
+  bool watches_fd_;
   Notify notify_;
 };
 
@@ -370,12 +393,12 @@ public:
                          MetricsDirection::read, MetricsVisibility::external_,
                          MetricsUnit::events);
     co_await ctx.spawn_sub(caf::none, std::move(*plan));
-    auto io_executor = ctx.io_executor();
-    auto* evb = io_executor->getEventBase();
-    ctx.spawn_task(folly::coro::co_withExecutor(
-      io_executor,
-      capture_loop(chunk_queue_, args_.iface.inner, capture_snaplen,
-                   std::move(*setup), *evb, ctx.dh())));
+    // Capturing and batching run on the operator's executor. The event base
+    // only wakes the loop when packets arrive.
+    auto* evb = ctx.io_executor()->getEventBase();
+    ctx.spawn_task(capture_loop(chunk_queue_, args_.iface.inner,
+                                capture_snaplen, std::move(*setup),
+                                folly::getKeepAliveToken(*evb), ctx.dh()));
   }
 
   auto await_task(diagnostic_handler&) const -> Task<Any> override {
@@ -443,11 +466,38 @@ public:
 private:
   static auto capture_loop(std::shared_ptr<ChunkQueue> queue, std::string iface,
                            uint32_t snaplen, CaptureSetup setup,
-                           folly::EventBase& evb, diagnostic_handler& dh)
-    -> Task<void> {
+                           folly::Executor::KeepAlive<folly::EventBase> evb,
+                           diagnostic_handler& dh) -> Task<void> {
     TENZIR_DEBUG("capturing from {} with async pcap dispatch and snaplen of {}",
                  iface, snaplen);
-    auto wakeup = PcapWakeup{evb, setup.poll_interval, setup.selectable_fd};
+    // The wakeup registers with the event base, which must happen on its
+    // thread, and so must its destruction.
+    auto wakeup = std::unique_ptr<PcapWakeup>{};
+    co_await folly::coro::co_withExecutor(
+      evb, folly::coro::co_invoke([&]() -> Task<void> {
+        wakeup = std::make_unique<PcapWakeup>(*evb, setup.poll_interval,
+                                              setup.selectable_fd);
+        co_return;
+      }));
+    auto captured = co_await folly::coro::co_awaitTry(
+      capture_packets(*queue, setup, snaplen, *wakeup, dh));
+    // Unwatch the descriptor before `setup` closes it, also when cancelled:
+    // the event base would otherwise watch whatever reuses its number. This
+    // runs after any `arm()` still queued on the event base.
+    co_await folly::coro::co_withCancellation(
+      {}, folly::coro::co_withExecutor(
+            evb, folly::coro::co_invoke([&]() -> Task<void> {
+              wakeup.reset();
+              co_return;
+            })));
+    captured.throwUnlessValue();
+  }
+
+  static auto capture_packets(ChunkQueue& queue_ref, CaptureSetup& setup,
+                              uint32_t snaplen, PcapWakeup& wakeup_ref,
+                              diagnostic_handler& dh) -> Task<void> {
+    auto* queue = &queue_ref;
+    auto* wakeup = &wakeup_ref;
     auto builder = CaptureChunkBuilder{snaplen, setup.linktype};
     auto finish = [&](auto&& emit) -> Task<void> {
       if (auto chunk = builder.flush()) {
@@ -457,7 +507,8 @@ private:
       co_await queue->enqueue(chunk_ptr{});
     };
     while (true) {
-      co_await wakeup.wait();
+      wakeup->arm();
+      co_await wakeup->wait();
       auto now = std::chrono::steady_clock::now();
       if (auto chunk = builder.flush_if_ready(now)) {
         co_await queue->enqueue(std::move(chunk));
@@ -492,7 +543,7 @@ private:
       }
       TENZIR_ASSERT(result > 0);
       if (result == detail::narrow_cast<int>(dispatch_packet_limit)) {
-        wakeup.kick();
+        wakeup->kick();
         co_await folly::coro::co_reschedule_on_current_executor;
       } else {
         co_await folly::coro::co_safe_point;
