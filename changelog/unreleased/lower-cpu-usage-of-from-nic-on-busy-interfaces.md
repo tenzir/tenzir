@@ -6,4 +6,4 @@ authors:
 created: 2026-11-26T17:22:15.915506Z
 ---
 
-The `from_nic` operator no longer copies all packets it has buffered so far whenever it captures another packet. On busy interfaces, this made packet capture far more CPU-intensive than necessary and could delay other network I/O in the same process.
+Capturing packets with `from_nic` on a busy interface now uses far less CPU. Previously, the cost of each captured packet grew with the number of packets waiting for the next batch, which could make the capture fall behind and slow down other pipelines on the same node.

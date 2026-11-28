@@ -6,4 +6,4 @@ authors:
 created: 2026-11-27T09:10:09.106376Z
 ---
 
-The `from_splunk` operator now splits Splunk responses into results in time linear in the response size. Previously, a response chunk with many results took time quadratic in their number to process.
+Reading large search results with `from_splunk` is now much faster. Previously, processing slowed down drastically as the number of results that Splunk returned at once grew.
