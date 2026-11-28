@@ -216,10 +216,13 @@ auto make_peer_info(folly::SocketAddress const& address) -> PeerInfo {
 
 class RelpReader {
 public:
-  RelpReader(folly::coro::Transport& transport, size_t max_message_size,
-             MetricsCounter& bytes_read_counter,
+  /// Reads frames from `transport`, which belongs to `evb`. Reads hop to
+  /// `evb`; parsing runs on the caller's executor.
+  RelpReader(folly::coro::Transport& transport, folly::EventBase& evb,
+             size_t max_message_size, MetricsCounter& bytes_read_counter,
              RelpConnectionMetrics& connection_metrics)
     : transport_{transport},
+      evb_{evb},
       max_message_size_{max_message_size},
       bytes_read_counter_{bytes_read_counter},
       connection_metrics_{connection_metrics} {
@@ -331,9 +334,10 @@ private:
   auto refill() -> Task<bool> {
     TENZIR_ASSERT(buffer_begin_ == buffer_end_);
     buffer_begin_ = 0;
-    buffer_end_ = co_await transport_.read(
-      folly::MutableByteRange{buffer_.data(), buffer_.size()},
-      std::chrono::milliseconds{0});
+    buffer_end_ = co_await folly::coro::co_withExecutor(
+      &evb_,
+      transport_.read(folly::MutableByteRange{buffer_.data(), buffer_.size()},
+                      std::chrono::milliseconds{0}));
     if (buffer_end_ == 0) {
       co_return false;
     }
@@ -358,9 +362,9 @@ private:
         continue;
       }
       auto* data = reinterpret_cast<unsigned char*>(bytes.data());
-      auto count
-        = co_await transport_.read(folly::MutableByteRange{data, bytes.size()},
-                                   std::chrono::milliseconds{0});
+      auto count = co_await folly::coro::co_withExecutor(
+        &evb_, transport_.read(folly::MutableByteRange{data, bytes.size()},
+                               std::chrono::milliseconds{0}));
       if (count == 0) {
         co_return false;
       }
@@ -399,6 +403,7 @@ private:
   }
 
   folly::coro::Transport& transport_;
+  folly::EventBase& evb_;
   size_t max_message_size_;
   MetricsCounter& bytes_read_counter_;
   RelpConnectionMetrics& connection_metrics_;
@@ -555,6 +560,8 @@ public:
       }
       tls_context_ = std::move(*context);
     }
+    executor_
+      = folly::getKeepAliveToken(co_await folly::coro::co_current_executor);
     io_executor_ = ctx.io_executor();
     evb_ = io_executor_->getEventBase();
     TENZIR_ASSERT(evb_);
@@ -722,7 +729,13 @@ private:
           should_retry_socket);
         auto client
           = Box<folly::coro::Transport>::from_non_null(std::move(transport));
-        scope.spawn(run_connection(std::move(client), std::move(slot), ctx));
+        // Each connection runs on the operator's executor and only hops to
+        // `evb_` for its socket, which `evb_` shares with every pipeline.
+        scope.spawn([this, client = std::move(client), slot = std::move(slot),
+                     &ctx]() mutable -> Task<void> {
+          co_await folly::coro::co_withExecutor(
+            executor_, run_connection(std::move(client), std::move(slot), ctx));
+        });
       }
     });
   }
@@ -730,17 +743,29 @@ private:
   auto run_connection(Box<folly::coro::Transport> transport,
                       SemaphorePermit slot, OpCtx& ctx) -> Task<void> {
     TENZIR_UNUSED(slot);
-    try {
-      co_await connection_loop(std::move(transport), ctx);
-    } catch (folly::AsyncSocketException const& ex) {
-      diagnostic::warning("RELP connection closed after I/O error")
-        .primary(args_.endpoint)
-        .note("reason: {}", describe_socket_error(ex))
-        .emit(ctx);
-    }
+    auto served = co_await folly::coro::co_awaitTry(
+      folly::coro::co_invoke([&]() -> Task<void> {
+        try {
+          co_await connection_loop(transport, ctx);
+        } catch (folly::AsyncSocketException const& ex) {
+          diagnostic::warning("RELP connection closed after I/O error")
+            .primary(args_.endpoint)
+            .note("reason: {}", describe_socket_error(ex))
+            .emit(ctx);
+        }
+      }));
+    // A socket must close on its event base, also when cancelled.
+    co_await folly::coro::co_withCancellation(
+      {}, folly::coro::co_withExecutor(
+            evb_, folly::coro::co_invoke(
+                    [transport = std::move(transport)]() mutable -> Task<void> {
+                      auto closing = std::move(transport);
+                      co_return;
+                    })));
+    served.throwUnlessValue();
   }
 
-  auto connection_loop(Box<folly::coro::Transport> transport, OpCtx& ctx)
+  auto connection_loop(Box<folly::coro::Transport>& transport, OpCtx& ctx)
     -> Task<void> {
     auto metrics = Arc<RelpConnectionMetrics>{
       std::in_place,
@@ -756,13 +781,14 @@ private:
       try {
         auto should_upgrade = true;
         if (args_.auto_detect_tls) {
-          should_upgrade
-            = co_await probe_tls_client_hello(*transport, tls_probe_timeout);
+          should_upgrade = co_await folly::coro::co_withExecutor(
+            evb_, probe_tls_client_hello(*transport, tls_probe_timeout));
         }
         if (should_upgrade) {
-          transport = Box<folly::coro::Transport>{
-            co_await upgrade_transport_to_tls_server(std::move(*transport),
-                                                     tls_context_)};
+          transport
+            = Box<folly::coro::Transport>{co_await folly::coro::co_withExecutor(
+              evb_, upgrade_transport_to_tls_server(std::move(*transport),
+                                                    tls_context_))};
         }
       } catch (folly::AsyncSocketException const& ex) {
         diagnostic::warning("TLS handshake failed")
@@ -792,7 +818,7 @@ private:
       MetricsLabel{"peer_ip", MetricsLabel::FixedString::truncate(
                                 fmt::to_string(peer.address))},
       MetricsDirection::read, MetricsVisibility::external_, MetricsUnit::bytes);
-    auto reader = RelpReader{*transport, args_.get_max_message_size(),
+    auto reader = RelpReader{*transport, *evb_, args_.get_max_message_size(),
                              bytes_read_counter, *metrics};
     auto responses = Arc<ResponseQueue>{std::in_place, response_queue_capacity};
     auto performance = RelpPerformanceStats{};
@@ -811,7 +837,7 @@ private:
     }};
     co_await async_scope([&](AsyncScope& scope) -> Task<void> {
       scope.spawn(
-        write_responses(*transport, *metrics, responses, performance));
+        write_responses(*transport, *evb_, *metrics, responses, performance));
       auto finish_writer = detail::scope_guard{[&]() noexcept {
         responses->force_enqueue(ResponseWriterFinished{});
       }};
@@ -997,12 +1023,12 @@ private:
     events_read_counter_.add(rows);
   }
 
-  static auto write_frame(folly::coro::Transport& transport,
-                          RelpConnectionMetrics& metrics, std::string frame)
-    -> Task<void> {
+  static auto
+  write_frame(folly::coro::Transport& transport, folly::EventBase& evb,
+              RelpConnectionMetrics& metrics, std::string frame) -> Task<void> {
     auto bytes = folly::ByteRange{
       reinterpret_cast<unsigned char const*>(frame.data()), frame.size()};
-    co_await transport.write(bytes);
+    co_await folly::coro::co_withExecutor(&evb, transport.write(bytes));
     metrics.record_write(bytes.size());
   }
 
@@ -1020,7 +1046,7 @@ private:
   }
 
   static auto
-  write_responses(folly::coro::Transport& transport,
+  write_responses(folly::coro::Transport& transport, folly::EventBase& evb,
                   RelpConnectionMetrics& metrics, Arc<ResponseQueue> responses,
                   RelpPerformanceStats& performance) -> Task<void> {
     while (true) {
@@ -1043,7 +1069,7 @@ private:
           break;
         }
       }
-      co_await write_frame(transport, metrics, std::move(frames));
+      co_await write_frame(transport, evb, metrics, std::move(frames));
       performance.responses.fetch_add(response_count,
                                       std::memory_order_relaxed);
       performance.response_writes.fetch_add(1, std::memory_order_relaxed);
@@ -1082,6 +1108,8 @@ private:
   folly::EventBase* evb_ = nullptr;
   Option<Box<folly::coro::ServerSocket>> server_;
   folly::Executor::KeepAlive<folly::IOExecutor> io_executor_;
+  /// The operator's executor, where connections run.
+  folly::Executor::KeepAlive<> executor_;
   std::shared_ptr<folly::SSLContext> tls_context_;
   metric_handler tcp_metrics_ = {};
   MetricsCounter events_read_counter_;
@@ -1137,6 +1165,8 @@ public:
       }
       tls_context_ = std::move(*context);
     }
+    executor_
+      = folly::getKeepAliveToken(co_await folly::coro::co_current_executor);
     io_executor_ = ctx.io_executor();
     evb_ = io_executor_->getEventBase();
     TENZIR_ASSERT(evb_);
@@ -1297,7 +1327,13 @@ private:
           should_retry_socket);
         auto client
           = Box<folly::coro::Transport>::from_non_null(std::move(transport));
-        scope.spawn(run_connection(std::move(client), std::move(slot), ctx));
+        // Each connection runs on the operator's executor and only hops to
+        // `evb_` for its socket, which `evb_` shares with every pipeline.
+        scope.spawn([this, client = std::move(client), slot = std::move(slot),
+                     &ctx]() mutable -> Task<void> {
+          co_await folly::coro::co_withExecutor(
+            executor_, run_connection(std::move(client), std::move(slot), ctx));
+        });
       }
     });
   }
@@ -1305,17 +1341,29 @@ private:
   auto run_connection(Box<folly::coro::Transport> transport,
                       SemaphorePermit slot, OpCtx& ctx) -> Task<void> {
     TENZIR_UNUSED(slot);
-    try {
-      co_await connection_loop(std::move(transport), ctx);
-    } catch (folly::AsyncSocketException const& ex) {
-      diagnostic::warning("RELP connection closed after I/O error")
-        .primary(args_.endpoint)
-        .note("reason: {}", describe_socket_error(ex))
-        .emit(ctx);
-    }
+    auto served = co_await folly::coro::co_awaitTry(
+      folly::coro::co_invoke([&]() -> Task<void> {
+        try {
+          co_await connection_loop(transport, ctx);
+        } catch (folly::AsyncSocketException const& ex) {
+          diagnostic::warning("RELP connection closed after I/O error")
+            .primary(args_.endpoint)
+            .note("reason: {}", describe_socket_error(ex))
+            .emit(ctx);
+        }
+      }));
+    // A socket must close on its event base, also when cancelled.
+    co_await folly::coro::co_withCancellation(
+      {}, folly::coro::co_withExecutor(
+            evb_, folly::coro::co_invoke(
+                    [transport = std::move(transport)]() mutable -> Task<void> {
+                      auto closing = std::move(transport);
+                      co_return;
+                    })));
+    served.throwUnlessValue();
   }
 
-  auto connection_loop(Box<folly::coro::Transport> transport, OpCtx& ctx)
+  auto connection_loop(Box<folly::coro::Transport>& transport, OpCtx& ctx)
     -> Task<void> {
     auto metrics = Arc<RelpConnectionMetrics>{
       std::in_place,
@@ -1331,13 +1379,14 @@ private:
       try {
         auto should_upgrade = true;
         if (args_.auto_detect_tls) {
-          should_upgrade
-            = co_await probe_tls_client_hello(*transport, tls_probe_timeout);
+          should_upgrade = co_await folly::coro::co_withExecutor(
+            evb_, probe_tls_client_hello(*transport, tls_probe_timeout));
         }
         if (should_upgrade) {
-          transport = Box<folly::coro::Transport>{
-            co_await upgrade_transport_to_tls_server(std::move(*transport),
-                                                     tls_context_)};
+          transport
+            = Box<folly::coro::Transport>{co_await folly::coro::co_withExecutor(
+              evb_, upgrade_transport_to_tls_server(std::move(*transport),
+                                                    tls_context_))};
         }
       } catch (folly::AsyncSocketException const& ex) {
         diagnostic::warning("TLS handshake failed")
@@ -1367,7 +1416,7 @@ private:
       MetricsLabel{"peer_ip", MetricsLabel::FixedString::truncate(
                                 fmt::to_string(peer.address))},
       MetricsDirection::read, MetricsVisibility::external_, MetricsUnit::bytes);
-    auto reader = RelpReader{*transport, args_.get_max_message_size(),
+    auto reader = RelpReader{*transport, *evb_, args_.get_max_message_size(),
                              bytes_read_counter, *metrics};
     auto responses = Arc<ResponseQueue>{std::in_place, response_queue_capacity};
     auto performance = RelpPerformanceStats{};
@@ -1386,7 +1435,7 @@ private:
     }};
     co_await async_scope([&](AsyncScope& scope) -> Task<void> {
       scope.spawn(
-        write_responses(*transport, *metrics, responses, performance));
+        write_responses(*transport, *evb_, *metrics, responses, performance));
       auto finish_writer = detail::scope_guard{[&]() noexcept {
         responses->force_enqueue(ResponseWriterFinished{});
       }};
@@ -1576,12 +1625,12 @@ private:
     co_await push(std::move(events));
   }
 
-  static auto write_frame(folly::coro::Transport& transport,
-                          RelpConnectionMetrics& metrics, std::string frame)
-    -> Task<void> {
+  static auto
+  write_frame(folly::coro::Transport& transport, folly::EventBase& evb,
+              RelpConnectionMetrics& metrics, std::string frame) -> Task<void> {
     auto bytes = folly::ByteRange{
       reinterpret_cast<unsigned char const*>(frame.data()), frame.size()};
-    co_await transport.write(bytes);
+    co_await folly::coro::co_withExecutor(&evb, transport.write(bytes));
     metrics.record_write(bytes.size());
   }
 
@@ -1599,7 +1648,7 @@ private:
   }
 
   static auto
-  write_responses(folly::coro::Transport& transport,
+  write_responses(folly::coro::Transport& transport, folly::EventBase& evb,
                   RelpConnectionMetrics& metrics, Arc<ResponseQueue> responses,
                   RelpPerformanceStats& performance) -> Task<void> {
     while (true) {
@@ -1622,7 +1671,7 @@ private:
           break;
         }
       }
-      co_await write_frame(transport, metrics, std::move(frames));
+      co_await write_frame(transport, evb, metrics, std::move(frames));
       performance.responses.fetch_add(response_count,
                                       std::memory_order_relaxed);
       performance.response_writes.fetch_add(1, std::memory_order_relaxed);
@@ -1661,6 +1710,8 @@ private:
   folly::EventBase* evb_ = nullptr;
   Option<Box<folly::coro::ServerSocket>> server_;
   folly::Executor::KeepAlive<folly::IOExecutor> io_executor_;
+  /// The operator's executor, where connections run.
+  folly::Executor::KeepAlive<> executor_;
   std::shared_ptr<folly::SSLContext> tls_context_;
   metric_handler tcp_metrics_ = {};
   MetricsCounter events_read_counter_;
