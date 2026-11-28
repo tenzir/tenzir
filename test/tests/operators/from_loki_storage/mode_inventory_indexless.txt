@@ -1,0 +1,26 @@
+{
+  tenant: "team-a",
+  period: null,
+  from: 2023-11-14T22:13:40Z,
+  through: 2023-11-14T22:13:40Z,
+  index_files: 0,
+  series: null,
+  chunks: 1,
+  entries: null,
+  uncompressed_bytes: null,
+  compressed_bytes: 251,
+  delete_requests: 0,
+}
+{
+  tenant: "team-b",
+  period: null,
+  from: 2023-11-14T22:13:22Z,
+  through: 2023-11-14T22:13:50Z,
+  index_files: 0,
+  series: null,
+  chunks: 1,
+  entries: null,
+  uncompressed_bytes: null,
+  compressed_bytes: 320,
+  delete_requests: 0,
+}

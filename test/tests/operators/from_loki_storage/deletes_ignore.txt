@@ -1,0 +1,47 @@
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:20.100000001Z,
+  line: "GET /health 200",
+  structured_metadata: {
+    trace_id: "t1",
+    method: "GET",
+  },
+}
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:25Z,
+  line: "POST /login 401",
+  structured_metadata: {
+    trace_id: "t2",
+  },
+}
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:30Z,
+  line: "GET /metrics 200",
+  structured_metadata: null,
+}
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:40Z,
+  line: "job completed",
+  structured_metadata: null,
+}
+{
+  tenant: "team-b",
+  timestamp: 2023-11-14T22:13:22Z,
+  line: "charge ok user=pii",
+  structured_metadata: null,
+}
+{
+  tenant: "team-b",
+  timestamp: 2023-11-14T22:13:23Z,
+  line: "charge ok public",
+  structured_metadata: null,
+}
+{
+  tenant: "team-b",
+  timestamp: 2023-11-14T22:13:50Z,
+  line: "invoice sent",
+  structured_metadata: null,
+}

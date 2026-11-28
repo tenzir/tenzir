@@ -1,0 +1,7 @@
+error: failed to read Loki delete requests `index/delete_requests/delete_requests.sqlite.gz`: no valid BoltDB meta page found
+ --> tests/operators/from_loki_storage/deletes_apply_corrupt_db.tql:5:1
+  |
+5 | from_loki_storage f"{env("TENZIR_INPUTS")}/loki/corrupt_delete_db", deletes="apply"
+  | ^^^^^^^^^^^^^^^^^
+  |
+  = hint: pass `deletes="ignore"` to read chunks without applying delete requests

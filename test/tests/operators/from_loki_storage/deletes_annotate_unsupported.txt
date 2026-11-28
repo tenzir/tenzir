@@ -1,0 +1,38 @@
+warning: delete request `del-json` for tenant `team-a` includes an unsupported LogQL pipeline stage (`| json | level="error"`); evaluating stream selector and leading line filters only
+ --> tests/operators/from_loki_storage/deletes_annotate_unsupported.tql:1:1
+  |
+1 | from_loki_storage f"{env("TENZIR_INPUTS")}/loki/unsupported_delete_archive", deletes="annotate"
+  | ~~~~~~~~~~~~~~~~~
+  |
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:20.100000001Z,
+  line: "GET /health 200",
+  deleted_by: [
+    {
+      request_id: "del-json",
+      query: "{app=\"nginx\"} | json | level=\"error\"",
+      start: 2023-11-14T22:13:20Z,
+      end: 2023-11-14T22:13:26Z,
+      status: "received",
+      created_at: 2023-11-14T22:15:00Z,
+      exact: false,
+    },
+  ],
+}
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:25Z,
+  line: "POST /login 401",
+  deleted_by: [
+    {
+      request_id: "del-json",
+      query: "{app=\"nginx\"} | json | level=\"error\"",
+      start: 2023-11-14T22:13:20Z,
+      end: 2023-11-14T22:13:26Z,
+      status: "received",
+      created_at: 2023-11-14T22:15:00Z,
+      exact: false,
+    },
+  ],
+}

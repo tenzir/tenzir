@@ -1,0 +1,5 @@
+from_loki_storage f"{env("TENZIR_INPUTS")}/loki/archive",
+  query=r#"{__name__="logs", app="nginx"}"#,
+  deletes="ignore"
+select tenant, labels, timestamp, line
+sort timestamp

@@ -1,0 +1,3 @@
+from_loki_storage f"{env("TENZIR_INPUTS")}/loki/multi_period_archive", deletes="ignore", deduplicate=true
+select tenant, timestamp, line
+sort timestamp

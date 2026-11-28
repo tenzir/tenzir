@@ -1,0 +1,7 @@
+error: `deletes="apply"` requires a Loki archive directory to verify `index/delete_requests/` and cannot be used with a single standalone chunk file
+ --> tests/operators/from_loki_storage/deletes_apply_single_file.tql:5:1
+  |
+5 | from_loki_storage f"{env("TENZIR_INPUTS")}/loki/carved_chunk.bin"
+  | ^^^^^^^^^^^^^^^^^
+  |
+  = hint: pass `deletes="ignore"` to read a standalone chunk file without an archive delete store, or point `from_loki_storage` at the full Loki archive directory

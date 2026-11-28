@@ -1,0 +1,25 @@
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T00:00:10Z,
+  line: "day1-early",
+}
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T23:59:55Z,
+  line: "day1-late",
+}
+{
+  tenant: "team-a",
+  timestamp: 2023-11-15T00:00:05Z,
+  line: "day2-boundary-dup",
+}
+{
+  tenant: "team-a",
+  timestamp: 2023-11-15T00:01:00Z,
+  line: "day2-mid",
+}
+{
+  tenant: "team-a",
+  timestamp: 2023-11-16T00:00:10Z,
+  line: "day3-only",
+}

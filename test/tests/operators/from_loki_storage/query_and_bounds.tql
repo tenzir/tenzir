@@ -1,0 +1,9 @@
+from_loki_storage f"{env("TENZIR_INPUTS")}/loki/archive",
+  query=r#"{env="prod", app=~"nginx|billing"}"#,
+  tenant=["team-a", "team-b"],
+  start=2023-11-14T22:13:21Z,
+  end=2023-11-14T22:13:31Z,
+  deletes="ignore",
+  pushdown=false
+select tenant, timestamp, labels.app, line
+sort tenant, timestamp

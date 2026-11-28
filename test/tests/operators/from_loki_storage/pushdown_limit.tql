@@ -1,0 +1,4 @@
+from_loki_storage f"{env("TENZIR_INPUTS")}/loki/archive", deletes="ignore"
+where labels.env == "prod"
+select tenant, timestamp, line
+head 2

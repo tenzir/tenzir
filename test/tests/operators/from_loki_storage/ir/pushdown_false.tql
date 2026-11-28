@@ -1,0 +1,3 @@
+from_loki_storage "/tmp/loki-archive", deletes="ignore", pushdown=false
+where tenant == "team-a" and labels.app == "nginx"
+head 5

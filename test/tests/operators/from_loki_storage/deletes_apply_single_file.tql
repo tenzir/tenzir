@@ -1,0 +1,5 @@
+---
+error: true
+---
+
+from_loki_storage f"{env("TENZIR_INPUTS")}/loki/carved_chunk.bin"

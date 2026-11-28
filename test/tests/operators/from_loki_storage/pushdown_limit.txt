@@ -1,0 +1,10 @@
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:20.100000001Z,
+  line: "GET /health 200",
+}
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:25Z,
+  line: "POST /login 401",
+}

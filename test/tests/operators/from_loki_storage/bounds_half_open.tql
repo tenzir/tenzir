@@ -1,0 +1,7 @@
+from_loki_storage f"{env("TENZIR_INPUTS")}/loki/archive",
+  start=2023-11-14T22:13:20Z,
+  end=2023-11-14T22:13:25Z,
+  tenant="team-a",
+  deletes="ignore"
+select timestamp, line
+sort timestamp

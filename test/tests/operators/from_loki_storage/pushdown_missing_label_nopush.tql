@@ -1,0 +1,3 @@
+from_loki_storage f"{env("TENZIR_INPUTS")}/loki/archive", deletes="ignore", pushdown=false
+where labels.nonexistent? != ""
+summarize unpushed_rows=count()

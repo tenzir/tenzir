@@ -1,0 +1,3 @@
+from_loki_storage f"{env("TENZIR_INPUTS")}/loki/fs_base64_archive", deletes="ignore"
+select tenant, timestamp, line, chunk.key
+sort timestamp

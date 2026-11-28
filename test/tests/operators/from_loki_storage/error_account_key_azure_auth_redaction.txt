@@ -1,0 +1,1 @@
+error: cannot use both `account_key` and `azure_auth`

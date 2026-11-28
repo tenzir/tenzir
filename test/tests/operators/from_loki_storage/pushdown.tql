@@ -1,0 +1,3 @@
+from_loki_storage f"{env("TENZIR_INPUTS")}/loki/archive", deletes="ignore"
+where tenant == "team-a" and labels.app == "nginx" and labels.env != "dev" and timestamp >= 2023-11-14T22:13:24Z and line.search("GET")
+select tenant, timestamp, labels, line

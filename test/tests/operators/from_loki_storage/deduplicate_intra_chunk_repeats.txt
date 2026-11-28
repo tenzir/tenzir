@@ -1,0 +1,20 @@
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:21Z,
+  line: "duplicate-within-chunk",
+}
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:21Z,
+  line: "duplicate-within-chunk",
+}
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:22Z,
+  line: "after",
+}
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:23Z,
+  line: "replica-tail",
+}

@@ -1,0 +1,3 @@
+from_loki_storage f"{env("TENZIR_INPUTS")}/loki/boltdb_archive", deletes="annotate"
+select tenant, timestamp, line, deleted_by
+sort timestamp

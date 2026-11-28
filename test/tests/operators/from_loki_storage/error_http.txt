@@ -1,0 +1,7 @@
+error: `from_loki_storage` reads Loki object storage, not a Loki HTTP API
+ --> tests/operators/from_loki_storage/error_http.tql:5:1
+  |
+5 | from_loki_storage "https://loki.example.com"
+  | ^^^^^^^^^^^^^^^^^
+  |
+  = hint: pass an object-storage URL (`s3://`, `gs://`, `az://`, `abfs://`, Azure Blob/ADLS `https://`, or `file://`)

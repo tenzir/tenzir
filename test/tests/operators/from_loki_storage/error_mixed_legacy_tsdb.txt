@@ -1,0 +1,6 @@
+error: unsupported mixed legacy BoltDB and TSDB indexes found under `index/`; narrow `start`/`end` to TSDB-only periods (`from_loki_storage` does not support legacy BoltDB indexes)
+ --> tests/operators/from_loki_storage/error_mixed_legacy_tsdb.tql:5:1
+  |
+5 | from_loki_storage f"{env("TENZIR_INPUTS")}/loki/mixed_legacy_tsdb_archive"
+  | ^^^^^^^^^^^^^^^^^
+  |

@@ -1,0 +1,6 @@
+error: expected argument of type `time`, but got `string`
+ --> tests/operators/from_loki_storage/error_start_string.tql:5:65
+  |
+5 | from_loki_storage f"{env("TENZIR_INPUTS")}/loki/archive", start="2023-11-14T22:13:20Z"
+  |                                                                 ^^^^^^^^^^^^^^^^^^^^^^
+  |

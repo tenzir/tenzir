@@ -1,0 +1,5 @@
+---
+error: true
+---
+
+from_loki_storage "https://loki.example.com"

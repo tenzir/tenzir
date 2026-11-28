@@ -1,0 +1,26 @@
+{
+  tenant: "team-a",
+  period: "index_19675",
+  from: 2023-11-14T22:13:20.100Z,
+  through: 2023-11-14T22:13:40Z,
+  index_files: 2,
+  series: 2,
+  chunks: 3,
+  entries: 5,
+  uncompressed_bytes: 3072,
+  compressed_bytes: null,
+  delete_requests: 1,
+}
+{
+  tenant: "team-b",
+  period: "index_19675",
+  from: 2023-11-14T22:13:22Z,
+  through: 2023-11-14T22:13:50Z,
+  index_files: 1,
+  series: 1,
+  chunks: 1,
+  entries: 3,
+  uncompressed_bytes: 2048,
+  compressed_bytes: null,
+  delete_requests: 1,
+}

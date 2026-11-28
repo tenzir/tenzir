@@ -8,6 +8,7 @@ project(
 include(CTest)
 
 find_package(Tenzir REQUIRED)
+find_package(Arrow REQUIRED CONFIG)
 find_package(protobuf CONFIG)
 if (NOT protobuf_FOUND)
   find_package(Protobuf MODULE REQUIRED)
@@ -36,7 +37,7 @@ target_include_directories(loki-proto
 TenzirRegisterPlugin(
   TARGET loki
   ENTRYPOINT src/plugin.cpp
-  SOURCES src/push.cpp
+  SOURCES GLOB "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
   INCLUDE_DIRECTORIES include
   BUILTINS GLOB "${CMAKE_CURRENT_SOURCE_DIR}/builtins/*.cpp"
   TEST_SOURCES GLOB "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp")
@@ -44,4 +45,28 @@ TenzirRegisterPlugin(
 target_link_libraries(loki PRIVATE loki-proto)
 if (TARGET loki-test)
   target_link_libraries(loki-test PRIVATE loki-proto)
+endif ()
+
+if (ARROW_S3)
+  target_compile_definitions(loki PUBLIC TENZIR_LOKI_S3)
+  if (ARROW_VERSION VERSION_GREATER_EQUAL "26.0.0")
+    find_package(ArrowS3 REQUIRED CONFIG)
+    if (BUILD_SHARED_LIBS)
+      target_link_libraries(loki PUBLIC ArrowS3::arrow_s3_shared)
+    else ()
+      target_link_libraries(loki PUBLIC ArrowS3::arrow_s3_static)
+    endif ()
+  endif ()
+endif ()
+
+if (ARROW_GCS)
+  target_compile_definitions(loki PUBLIC TENZIR_LOKI_GCS)
+endif ()
+
+if (ARROW_AZURE)
+  find_package(azure-storage-blobs-cpp QUIET CONFIG)
+  if (azure-storage-blobs-cpp_FOUND)
+    target_compile_definitions(loki PUBLIC TENZIR_LOKI_AZURE)
+    target_link_libraries(loki PUBLIC Azure::azure-storage-blobs)
+  endif ()
 endif ()

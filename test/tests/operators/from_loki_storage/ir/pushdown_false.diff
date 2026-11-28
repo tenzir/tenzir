@@ -1,0 +1,153 @@
+ {
+   lets: [
+     
+   ],
+   operators: [
+     GenericIr {
+       desc: "from_loki_storage",
+       store: {
+         op: {
+           path: [
+             `from_loki_storage` @ [1]:0..17 from 0
+           ],
+           ref: std::from_loki_storage/op
+         },
+         args: [
+           expression constant string "/tmp/loki-archive" @ [1]:18..37 from 0
+         ],
+         named_args: [
+           {
+             index: 6,
+             value: located "ignore" @ [1]:47..55 from 0
+           },
+           {
+             index: 4,
+             value: located false @ [1]:66..71 from 0
+           }
+         ]
+       },
+       filter: [
+         
+       ],
+-      order: "ordered"
++      order: "ordered",
++      declined: "`pushdown=false`"
+     },
+     where_ir {
+       op: {
+         path: [
+-          `where` @ [1]:72..77 from 0
++          
+         ],
+-        ref: std::where/op
++        ref: unresolved
+       },
+       args: [
+-        expression binary_expr {
+-          left: binary_expr {
++        Incomplete binary_expr {
++          left: root_field {
++            id: `tenant` @ [1]:78..84 from 0,
++            has_question_mark: false
++          },
++          op: "eq",
++          right: constant string "team-a" @ [1]:88..96 from 0,
++          location: [1]:78..96 from 0
++        }
++      ],
++      named_args: [
++        
++      ]
++    },
++    where_ir {
++      op: {
++        path: [
++          
++        ],
++        ref: unresolved
++      },
++      args: [
++        Incomplete binary_expr {
++          left: field_access {
+             left: root_field {
+-              id: `tenant` @ [1]:78..84 from 0,
++              id: `labels` @ [1]:101..107 from 0,
+               has_question_mark: false
+             },
+-            op: "eq",
+-            right: constant string "team-a" @ [1]:88..96 from 0,
+-            location: [1]:78..96 from 0
++            has_question_mark: false,
++            name: `app` @ [1]:108..111 from 0,
++            location: [1]:101..111 from 0
+           },
+-          op: "and_",
+-          right: binary_expr {
+-            left: field_access {
+-              left: root_field {
+-                id: `labels` @ [1]:101..107 from 0,
+-                has_question_mark: false
+-              },
+-              has_question_mark: false,
+-              name: `app` @ [1]:108..111 from 0,
+-              location: [1]:101..111 from 0
+-            },
+-            op: "eq",
+-            right: constant string "nginx" @ [1]:115..122 from 0,
+-            location: [1]:101..122 from 0
+-          },
+-          location: [1]:78..122 from 0
++          op: "eq",
++          right: constant string "nginx" @ [1]:115..122 from 0,
++          location: [1]:101..122 from 0
+         }
+       ],
+       named_args: [
+         
+       ]
+     },
+     GenericIr {
+       desc: "head",
+       store: {
+         op: {
+           path: [
+             `head` @ [1]:123..127 from 0
+           ],
+           ref: std::head/op
+         },
+         args: [
+           located 5 @ [1]:128..129 from 0
+         ],
+         named_args: [
+           
+         ]
+       },
+       filter: [
+         
+       ],
+       order: "ordered"
++    },
++    GenericIr {
++      desc: "to_stdout",
++      store: {
++        op: {
++          path: [
++            `to_stdout` @ [1]:129..129 from 0
++          ],
++          ref: std::to_stdout/op
++        },
++        args: [
++          
++        ],
++        named_args: [
++          
++        ]
++      },
++      filter: [
++        
++      ],
++      order: "ordered"
+     }
+   ],
+   definition_location: [1]:0..129 from 0
+ }

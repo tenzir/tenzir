@@ -1,0 +1,3 @@
+from_loki_storage f"{env("TENZIR_INPUTS")}/loki/archive", deletes="ignore"
+select tenant, timestamp, line, structured_metadata
+sort tenant, timestamp, line

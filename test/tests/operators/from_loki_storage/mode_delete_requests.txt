@@ -1,0 +1,20 @@
+{
+  request_id: "del-nginx",
+  tenant: "team-a",
+  query: "{app=\"nginx\"}",
+  start: 2023-11-14T22:13:20Z,
+  end: 2023-11-14T22:13:26Z,
+  status: "received",
+  created_at: 2023-11-14T22:15:00Z,
+  exact: true,
+}
+{
+  request_id: "del-billing",
+  tenant: "team-b",
+  query: "{app=\"billing\"} |= \"pii\"",
+  start: 2023-11-14T22:13:20Z,
+  end: 2023-11-14T22:13:30Z,
+  status: "processed",
+  created_at: 2023-11-14T22:15:20Z,
+  exact: true,
+}

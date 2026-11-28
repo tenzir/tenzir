@@ -1,0 +1,6 @@
+{
+  tenant: "team-b",
+  period: "index_19675",
+  from: 2023-11-14T22:13:22Z,
+  through: 2023-11-14T22:13:50Z,
+}

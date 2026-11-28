@@ -1,0 +1,24 @@
+{
+  tenant: "team-a",
+  fingerprint: "1111",
+  timestamp: 2023-11-14T23:59:55Z,
+  line: "GET /health 200",
+}
+{
+  tenant: "team-a",
+  fingerprint: "555",
+  timestamp: 2023-11-15T00:00:01Z,
+  line: "alpha started",
+}
+{
+  tenant: "team-a",
+  fingerprint: "1111",
+  timestamp: 2023-11-15T00:00:05Z,
+  line: "POST /login 401",
+}
+{
+  tenant: "team-a",
+  fingerprint: "1111",
+  timestamp: 2023-11-15T00:00:10Z,
+  line: "GET /metrics 200",
+}

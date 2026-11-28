@@ -1,0 +1,2 @@
+from_loki_storage f"{env("TENZIR_INPUTS")}/loki/archive", mode="delete_requests"
+sort tenant, request_id

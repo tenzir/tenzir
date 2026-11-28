@@ -1,0 +1,7 @@
+---
+error: true
+---
+
+from_loki_storage "az://myacct/mycont",
+  account_key="TOP_SECRET_ACCOUNT_KEY_999",
+  azure_auth={tenant_id: "t", client_id: "c", client_secret: "TOP_SECRET_CLIENT_999"}

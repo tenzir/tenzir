@@ -1,0 +1,16 @@
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:20.100000001Z,
+  line: "GET /health 200",
+  chunk: {
+    key: "team-a/1111/MThiY2ZlNTY4NjQ6MThiY2ZlNTdiODg6YTFlZTg1Mjk=",
+  },
+}
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:25Z,
+  line: "POST /login 401",
+  chunk: {
+    key: "team-a/1111/MThiY2ZlNTY4NjQ6MThiY2ZlNTdiODg6YTFlZTg1Mjk=",
+  },
+}

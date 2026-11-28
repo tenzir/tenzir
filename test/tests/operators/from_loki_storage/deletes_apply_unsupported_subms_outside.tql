@@ -1,0 +1,5 @@
+from_loki_storage f"{env("TENZIR_INPUTS")}/loki/unsupported_delete_archive",
+  start=2023-11-14T22:13:26.000001Z,
+  deletes="apply"
+select tenant, timestamp, line
+sort timestamp

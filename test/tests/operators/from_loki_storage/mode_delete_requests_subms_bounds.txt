@@ -1,0 +1,6 @@
+{
+  request_id: "del-billing",
+  tenant: "team-b",
+  start: 2023-11-14T22:13:20Z,
+  end: 2023-11-14T22:13:30Z,
+}

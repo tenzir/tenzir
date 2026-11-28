@@ -1,0 +1,3 @@
+from_loki_storage f"{env("TENZIR_INPUTS")}/loki/synthetic_name_delete_archive", deletes="apply"
+select tenant, labels, timestamp, line
+sort timestamp

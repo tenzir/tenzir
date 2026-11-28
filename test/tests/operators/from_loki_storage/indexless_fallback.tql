@@ -1,0 +1,3 @@
+from_loki_storage f"{env("TENZIR_INPUTS")}/loki/indexless", deletes="ignore"
+select tenant, timestamp, labels, line, chunk.version, chunk.codec
+sort tenant, timestamp

@@ -1,0 +1,6 @@
+error: `deletes` is only valid when `mode` is `logs`
+ --> tests/operators/from_loki_storage/error_invalid_mode_deletes.tql:5:85
+  |
+5 | from_loki_storage f"{env("TENZIR_INPUTS")}/loki/archive", mode="inventory", deletes="apply"
+  |                                                                                     ^^^^^^^
+  |

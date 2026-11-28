@@ -1,0 +1,7 @@
+error: invalid LogQL `query`: LogQL pipeline or line filter `|= "err"` after stream selector is not supported
+ --> tests/operators/from_loki_storage/error_invalid_query.tql:5:65
+  |
+5 | from_loki_storage f"{env("TENZIR_INPUTS")}/loki/archive", query=r#"{app="nginx"} |= "err""#
+  |                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = hint: pass a LogQL stream selector such as `{app="nginx"}`, and use TQL `where` for line filtering

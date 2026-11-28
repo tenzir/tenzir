@@ -1,0 +1,7 @@
+error: cannot apply delete request `del-json` for tenant `team-a` with unsupported LogQL pipeline `{app="nginx"} | json | level="error"`
+ --> tests/operators/from_loki_storage/deletes_apply_unsupported_fail_closed.tql:5:1
+  |
+5 | from_loki_storage f"{env("TENZIR_INPUTS")}/loki/unsupported_delete_archive", deletes="apply"
+  | ^^^^^^^^^^^^^^^^^
+  |
+  = hint: use `deletes="annotate"` to inspect potential matches or `deletes="ignore"` to bypass deletion filtering

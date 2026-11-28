@@ -1,0 +1,5 @@
+from_loki_storage f"{env("TENZIR_INPUTS")}/loki/archive",
+  mode="delete_requests",
+  start=2023-11-14T22:13:26.000001Z
+select request_id, tenant, start, end
+sort request_id

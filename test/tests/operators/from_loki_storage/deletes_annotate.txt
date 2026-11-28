@@ -1,0 +1,175 @@
+{
+  timestamp: 2023-11-14T22:13:20.100000001Z,
+  labels: {
+    app: "nginx",
+    env: "prod",
+  },
+  line: "GET /health 200",
+  structured_metadata: {
+    trace_id: "t1",
+    method: "GET",
+  },
+  tenant: "team-a",
+  chunk: {
+    key: "team-a/1111/18bcfe56864:18bcfe57b88:a1ee8529",
+    fingerprint: "1111",
+    from: 2023-11-14T22:13:20.100Z,
+    through: 2023-11-14T22:13:25Z,
+    checksum: "a1ee8529",
+    version: 4,
+    codec: "gzip",
+  },
+  deleted_by: [
+    {
+      request_id: "del-nginx",
+      query: "{app=\"nginx\"}",
+      start: 2023-11-14T22:13:20Z,
+      end: 2023-11-14T22:13:26Z,
+      status: "received",
+      created_at: 2023-11-14T22:15:00Z,
+      exact: true,
+    },
+  ],
+}
+{
+  timestamp: 2023-11-14T22:13:25Z,
+  labels: {
+    app: "nginx",
+    env: "prod",
+  },
+  line: "POST /login 401",
+  structured_metadata: {
+    trace_id: "t2",
+  },
+  tenant: "team-a",
+  chunk: {
+    key: "team-a/1111/18bcfe56864:18bcfe57b88:a1ee8529",
+    fingerprint: "1111",
+    from: 2023-11-14T22:13:20.100Z,
+    through: 2023-11-14T22:13:25Z,
+    checksum: "a1ee8529",
+    version: 4,
+    codec: "gzip",
+  },
+  deleted_by: [
+    {
+      request_id: "del-nginx",
+      query: "{app=\"nginx\"}",
+      start: 2023-11-14T22:13:20Z,
+      end: 2023-11-14T22:13:26Z,
+      status: "received",
+      created_at: 2023-11-14T22:15:00Z,
+      exact: true,
+    },
+  ],
+}
+{
+  timestamp: 2023-11-14T22:13:30Z,
+  labels: {
+    app: "nginx",
+    env: "prod",
+  },
+  line: "GET /metrics 200",
+  structured_metadata: null,
+  tenant: "team-a",
+  chunk: {
+    key: "team-a/1111/18bcfe57b88:18bcfe58f10:6ba5adb5",
+    fingerprint: "1111",
+    from: 2023-11-14T22:13:25Z,
+    through: 2023-11-14T22:13:30Z,
+    checksum: "6ba5adb5",
+    version: 4,
+    codec: "flate",
+  },
+  deleted_by: null,
+}
+{
+  timestamp: 2023-11-14T22:13:40Z,
+  labels: {
+    app: "worker",
+    env: "staging",
+  },
+  line: "job completed",
+  structured_metadata: null,
+  tenant: "team-a",
+  chunk: {
+    key: "team-a/2222/18bcfe5b620:18bcfe5b620:8afea958",
+    fingerprint: "2222",
+    from: 2023-11-14T22:13:40Z,
+    through: 2023-11-14T22:13:40Z,
+    checksum: "8afea958",
+    version: 3,
+    codec: "none",
+  },
+  deleted_by: null,
+}
+{
+  timestamp: 2023-11-14T22:13:22Z,
+  labels: {
+    app: "billing",
+    env: "prod",
+  },
+  line: "charge ok user=pii",
+  structured_metadata: null,
+  tenant: "team-b",
+  chunk: {
+    key: "team-b/3333/18bcfe56fd0:18bcfe5dd30:43cb825f",
+    fingerprint: "3333",
+    from: 2023-11-14T22:13:22Z,
+    through: 2023-11-14T22:13:50Z,
+    checksum: "43cb825f",
+    version: 2,
+    codec: "snappy",
+  },
+  deleted_by: [
+    {
+      request_id: "del-billing",
+      query: "{app=\"billing\"} |= \"pii\"",
+      start: 2023-11-14T22:13:20Z,
+      end: 2023-11-14T22:13:30Z,
+      status: "processed",
+      created_at: 2023-11-14T22:15:20Z,
+      exact: true,
+    },
+  ],
+}
+{
+  timestamp: 2023-11-14T22:13:23Z,
+  labels: {
+    app: "billing",
+    env: "prod",
+  },
+  line: "charge ok public",
+  structured_metadata: null,
+  tenant: "team-b",
+  chunk: {
+    key: "team-b/3333/18bcfe56fd0:18bcfe5dd30:43cb825f",
+    fingerprint: "3333",
+    from: 2023-11-14T22:13:22Z,
+    through: 2023-11-14T22:13:50Z,
+    checksum: "43cb825f",
+    version: 2,
+    codec: "snappy",
+  },
+  deleted_by: null,
+}
+{
+  timestamp: 2023-11-14T22:13:50Z,
+  labels: {
+    app: "billing",
+    env: "prod",
+  },
+  line: "invoice sent",
+  structured_metadata: null,
+  tenant: "team-b",
+  chunk: {
+    key: "team-b/3333/18bcfe56fd0:18bcfe5dd30:43cb825f",
+    fingerprint: "3333",
+    from: 2023-11-14T22:13:22Z,
+    through: 2023-11-14T22:13:50Z,
+    checksum: "43cb825f",
+    version: 2,
+    codec: "snappy",
+  },
+  deleted_by: null,
+}

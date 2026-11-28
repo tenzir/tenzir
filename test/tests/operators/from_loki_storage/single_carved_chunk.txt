@@ -1,0 +1,33 @@
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:20.100000001Z,
+  labels: {
+    app: "nginx",
+    env: "prod",
+  },
+  line: "GET /health 200",
+  structured_metadata: {
+    trace_id: "t1",
+    method: "GET",
+  },
+  chunk: {
+    version: 4,
+    codec: "gzip",
+  },
+}
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:25Z,
+  labels: {
+    app: "nginx",
+    env: "prod",
+  },
+  line: "POST /login 401",
+  structured_metadata: {
+    trace_id: "t2",
+  },
+  chunk: {
+    version: 4,
+    codec: "gzip",
+  },
+}

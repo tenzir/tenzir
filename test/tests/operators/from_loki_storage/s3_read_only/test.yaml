@@ -1,0 +1,7 @@
+suite: from-loki-storage-s3-read-only
+fixtures: [loki_s3]
+timeout: 60
+assertions:
+  fixtures:
+    loki_s3:
+      read_only: true

@@ -1,0 +1,3 @@
+from_loki_storage f"{env("TENZIR_INPUTS")}/loki/multiline_delete_archive", deletes="apply"
+select labels.app, timestamp, line
+sort timestamp

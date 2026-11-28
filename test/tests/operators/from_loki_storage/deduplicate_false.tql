@@ -1,0 +1,3 @@
+from_loki_storage f"{env("TENZIR_INPUTS")}/loki/archive", deduplicate=false, deletes="ignore", tenant="team-a", query=r#"{app="nginx"}"#
+select timestamp, line, chunk.codec
+sort timestamp, chunk.codec

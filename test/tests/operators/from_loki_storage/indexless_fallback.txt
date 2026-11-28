@@ -1,0 +1,52 @@
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:40Z,
+  labels: {
+    app: "worker",
+    env: "staging",
+  },
+  line: "job completed",
+  chunk: {
+    version: 3,
+    codec: "none",
+  },
+}
+{
+  tenant: "team-b",
+  timestamp: 2023-11-14T22:13:22Z,
+  labels: {
+    app: "billing",
+    env: "prod",
+  },
+  line: "charge ok user=pii",
+  chunk: {
+    version: 2,
+    codec: "snappy",
+  },
+}
+{
+  tenant: "team-b",
+  timestamp: 2023-11-14T22:13:23Z,
+  labels: {
+    app: "billing",
+    env: "prod",
+  },
+  line: "charge ok public",
+  chunk: {
+    version: 2,
+    codec: "snappy",
+  },
+}
+{
+  tenant: "team-b",
+  timestamp: 2023-11-14T22:13:50Z,
+  labels: {
+    app: "billing",
+    env: "prod",
+  },
+  line: "invoice sent",
+  chunk: {
+    version: 2,
+    codec: "snappy",
+  },
+}

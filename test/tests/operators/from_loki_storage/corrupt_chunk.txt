@@ -1,0 +1,11 @@
+warning: skipping corrupt Loki chunk `team-b/3333/18bcfe56fd0:18bcfe5dd30:43cb825f`: Loki chunk object checksum mismatch: expected 0x43cb825f, got 0xb512337d
+ --> tests/operators/from_loki_storage/corrupt_chunk.tql:1:1
+  |
+1 | from_loki_storage f"{env("TENZIR_INPUTS")}/loki/corrupt", deletes="ignore"
+  | ~~~~~~~~~~~~~~~~~
+  |
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:40Z,
+  line: "job completed",
+}

@@ -1,0 +1,7 @@
+error: invalid `tenant` value `bad tenant`
+ --> tests/operators/from_loki_storage/error_invalid_tenant.tql:5:66
+  |
+5 | from_loki_storage f"{env("TENZIR_INPUTS")}/loki/archive", tenant="bad tenant"
+  |                                                                  ^^^^^^^^^^^^
+  |
+  = hint: tenant IDs must be 1–150 bytes of `[a-zA-Z0-9!\-_.*'()]` and must not be `.` or `..`

@@ -1,0 +1,27 @@
+{
+  tenant: "team-a",
+  labels: {
+    app: "nginx",
+    env: "prod",
+  },
+  timestamp: 2023-11-14T22:13:20.100000001Z,
+  line: "GET /health 200",
+}
+{
+  tenant: "team-a",
+  labels: {
+    app: "nginx",
+    env: "prod",
+  },
+  timestamp: 2023-11-14T22:13:25Z,
+  line: "POST /login 401",
+}
+{
+  tenant: "team-a",
+  labels: {
+    app: "nginx",
+    env: "prod",
+  },
+  timestamp: 2023-11-14T22:13:30Z,
+  line: "GET /metrics 200",
+}

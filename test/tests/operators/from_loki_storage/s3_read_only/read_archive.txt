@@ -1,0 +1,32 @@
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:30Z,
+  labels: {
+    app: "nginx",
+  },
+  line: "GET /metrics 200",
+}
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:40Z,
+  labels: {
+    app: "worker",
+  },
+  line: "job completed",
+}
+{
+  tenant: "team-b",
+  timestamp: 2023-11-14T22:13:23Z,
+  labels: {
+    app: "billing",
+  },
+  line: "charge ok public",
+}
+{
+  tenant: "team-b",
+  timestamp: 2023-11-14T22:13:50Z,
+  labels: {
+    app: "billing",
+  },
+  line: "invoice sent",
+}

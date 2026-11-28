@@ -1,0 +1,7 @@
+error: failed to read Loki delete requests `index/delete_requests/delete_requests.gz`: incomplete BoltDB delete request shard `team-a/orphan-req` (missing details entry)
+ --> tests/operators/from_loki_storage/deletes_apply_incomplete_bolt.tql:5:1
+  |
+5 | from_loki_storage f"{env("TENZIR_INPUTS")}/loki/incomplete_bolt_archive", deletes="apply"
+  | ^^^^^^^^^^^^^^^^^
+  |
+  = hint: pass `deletes="ignore"` to read chunks without applying delete requests

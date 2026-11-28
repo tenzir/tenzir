@@ -1,0 +1,14 @@
+{
+  labels: {
+    app: "ml",
+  },
+  timestamp: 2023-11-14T22:13:21Z,
+  line: "a\nb",
+}
+{
+  labels: {
+    app: "ml2",
+  },
+  timestamp: 2023-11-14T22:13:24Z,
+  line: "aXb",
+}

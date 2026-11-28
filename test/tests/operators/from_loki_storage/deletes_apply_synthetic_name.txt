@@ -1,0 +1,9 @@
+{
+  tenant: "team-a",
+  labels: {
+    app: "worker",
+    env: "staging",
+  },
+  timestamp: 2023-11-14T22:13:40Z,
+  line: "job completed",
+}

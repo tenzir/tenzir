@@ -1,0 +1,5 @@
+from_loki_storage f"s3://{env("LOKI_S3_BUCKET")}?endpoint_override={env("LOKI_S3_ENDPOINT")}&scheme=http",
+  anonymous=true,
+  deletes="apply"
+select tenant, timestamp, labels.app, line
+sort tenant, timestamp

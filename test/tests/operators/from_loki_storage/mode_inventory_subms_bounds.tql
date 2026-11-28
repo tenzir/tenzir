@@ -1,0 +1,5 @@
+from_loki_storage f"{env("TENZIR_INPUTS")}/loki/archive",
+  mode="inventory",
+  start=2023-11-14T22:13:40.000001Z
+select tenant, period, from, through
+sort tenant

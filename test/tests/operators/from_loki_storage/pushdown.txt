@@ -1,0 +1,9 @@
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:30Z,
+  labels: {
+    app: "nginx",
+    env: "prod",
+  },
+  line: "GET /metrics 200",
+}

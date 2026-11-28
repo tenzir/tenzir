@@ -1,0 +1,22 @@
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:20.100000001Z,
+  line: "GET /health 200",
+  deleted_by: [
+    {
+      request_id: "bolt-req",
+      query: "{app=\"nginx\"}",
+      start: 2023-11-14T22:13:20Z,
+      end: 2023-11-14T22:13:22Z,
+      status: "received",
+      created_at: 2023-11-14T22:16:40Z,
+      exact: true,
+    },
+  ],
+}
+{
+  tenant: "team-a",
+  timestamp: 2023-11-14T22:13:25Z,
+  line: "POST /login 401",
+  deleted_by: null,
+}
