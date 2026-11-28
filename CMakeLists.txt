@@ -1235,12 +1235,16 @@ install(
         "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
   DESTINATION "${CMAKE_INSTALL_DOCDIR}"
   COMPONENT Runtime)
+set(_tenzir_has_proprietary OFF)
 if (TENZIR_ENABLE_DEPLOYMENT
-    AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../deployment/LICENSE")
+    OR TENZIR_PLATFORM_CLI_PATH
+    OR TENZIR_PLUGINS MATCHES "(^|;)extra-plugins/")
+  set(_tenzir_has_proprietary ON)
+endif ()
+if (_tenzir_has_proprietary)
   install(
-    FILES "${CMAKE_CURRENT_SOURCE_DIR}/../deployment/LICENSE"
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/LICENSE-PROPRIETARY"
     DESTINATION "${CMAKE_INSTALL_DOCDIR}"
-    RENAME "LICENSE-PROPRIETARY"
     COMPONENT Runtime)
 endif ()
 

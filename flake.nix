@@ -75,7 +75,7 @@
             let
               name = nixpkgs.lib.getName pkg;
             in
-            name == "tenzir" || nixpkgs.lib.hasPrefix "tenzir-plugin-" name;
+            name == "tenzir" || name == "tenzir-platform" || nixpkgs.lib.hasPrefix "tenzir-plugin-" name;
         };
         platformCli =
           if builtins.pathExists ../platform then

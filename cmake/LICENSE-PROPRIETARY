@@ -1,0 +1,12 @@
+Copyright (c) 2026 Tenzir GmbH
+All rights reserved.
+
+Official prebuilt Tenzir distributions combine the open-source Tenzir engine
+(licensed under the Apache License, Version 2.0; see LICENSE and NOTICE) with
+proprietary deployment, platform, and plugin components owned by Tenzir GmbH.
+
+Use of the proprietary components in prebuilt packages is governed by the
+Tenzir Terms and Conditions:
+https://tenzir.com/legal/terms-and-conditions
+
+For licensing inquiries, contact legal@tenzir.com.

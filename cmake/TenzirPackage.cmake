@@ -85,10 +85,9 @@ if (APPLE)
   set(CPACK_RESOURCE_FILE_LICENSE
       "${CMAKE_CURRENT_SOURCE_DIR}/scripts/macOS/installer/license.html")
 else ()
-  if (TENZIR_ENABLE_DEPLOYMENT
-      AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../deployment/LICENSE")
+  if (_tenzir_has_proprietary)
     set(CPACK_RESOURCE_FILE_LICENSE
-        "${CMAKE_CURRENT_SOURCE_DIR}/../deployment/LICENSE")
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/LICENSE-PROPRIETARY")
     set(CPACK_RPM_PACKAGE_LICENSE "Apache-2.0 AND Proprietary")
   else ()
     set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")

@@ -43,7 +43,11 @@ let
 
       version = (builtins.fromJSON (builtins.readFile ./../../version.json)).tenzir-version;
 
-      hasProprietary = tenzir-plugins-source != null || deployment-source != null || extraPlugins != [ ];
+      hasProprietary =
+        tenzir-plugins-source != null
+        || deployment-source != null
+        || platformCli != null
+        || extraPlugins != [ ];
       extraPlugins' = map (x: "extra-plugins/${baseNameOf x}") extraPlugins;
       privatePluginNames = import ./plugins/names.nix;
       # Snowflake loads a shared ADBC driver, unavailable in static builds.

@@ -85,6 +85,7 @@ stdenvNoCC.mkDerivation {
 
   meta = {
     description = "Command-line client for the Tenzir Platform";
+    license = lib.licenses.unfree;
     mainProgram = "tenzir-platform";
     platforms = lib.platforms.linux ++ [ "aarch64-darwin" ];
   };
