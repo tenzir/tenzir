@@ -8,6 +8,7 @@
 
 #include "tenzir/amazon.hpp"
 
+#include "tenzir/async/blocking_executor.hpp"
 #include "tenzir/detail/env.hpp"
 #include "tenzir/diagnostics.hpp"
 
@@ -268,7 +269,11 @@ auto SignedHttpClient::raw_post(std::string path, std::string body,
     = [this, path = std::move(path), body = body, headers = std::move(headers),
        operation = std::string{
          operation}]() -> Task<Result<std::vector<http::Header>, std::string>> {
-    co_return sign_request(path, body, headers, operation);
+    // Signing hashes the body, and it refreshes expired credentials
+    // synchronously, which may take seconds of network calls.
+    co_return co_await spawn_blocking([&] {
+      return sign_request(path, body, headers, operation);
+    });
   };
   auto response = co_await pool_->post(std::move(pool_path), std::move(body),
                                        std::move(make_headers));
@@ -306,7 +311,11 @@ auto SignedHttpClient::stream_post(std::string path, std::string body,
     = [this, path = std::move(path), body = body, headers = std::move(headers),
        operation = std::string{
          operation}]() -> Task<Result<std::vector<http::Header>, std::string>> {
-    co_return sign_request(path, body, headers, operation);
+    // Signing hashes the body, and it refreshes expired credentials
+    // synchronously, which may take seconds of network calls.
+    co_return co_await spawn_blocking([&] {
+      return sign_request(path, body, headers, operation);
+    });
   };
   co_return co_await pool_->stream_post(std::move(pool_path), std::move(body),
                                         std::move(make_headers),

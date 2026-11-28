@@ -8,6 +8,7 @@
 
 #include "tenzir/azure_auth.hpp"
 
+#include "tenzir/async/blocking_executor.hpp"
 #include "tenzir/concept/printable/tenzir/json.hpp"
 #include "tenzir/curl.hpp"
 #include "tenzir/detail/assert.hpp"
@@ -358,7 +359,11 @@ auto AzureTokenProvider::refresh(OpCtx& ctx, HttpPoolConfig const& config)
   // endpoint's own host.
   auto token_config = config;
   token_config.tls = config.tls.without_client_identity();
-  auto pool = HttpPool::make(ctx.io_executor(), url, std::move(token_config));
+  // Creating a pool resolves the host and loads the CA bundles synchronously.
+  auto io_executor = ctx.io_executor();
+  auto pool = co_await spawn_blocking([&] {
+    return HttpPool::make(std::move(io_executor), url, std::move(token_config));
+  });
   if (pool.is_err()) {
     co_return Err{diagnostic::error("failed to fetch Azure access token: {}",
                                     std::move(pool).unwrap_err())
