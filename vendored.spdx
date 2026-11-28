@@ -243,14 +243,16 @@ LicenseComments: Adapted from the Apache Arrow library.
 
 Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-src-detail-tdigest-cpp
 
-FileName: ./libtenzir/builtins/formats/grok-patterns/*
-SPDXID: SPDXRef-file-libtenzir-builtins-formats-grok-patterns
+FileName: ./libtenzir/builtins/formats/grok-patterns/patterns.inc
+SPDXID: SPDXRef-file-libtenzir-builtins-formats-grok-patterns-patterns-inc
+FileChecksum: SHA1: e65317b1c37b9e32ba5700456edf557f3a3d60bc
+FileChecksum: SHA256: f4abd3c98d8e2d3633537bae7d3122eafb3f928368e02d58387a0b2cba3e2b02
 FileCopyrightText: Copyright 2012-2015 Elasticsearch; Copyright 2020 Elastic and contributors
 LicenseConcluded: Apache-2.0
 LicenseInfoInFile: Apache-2.0
 LicenseComments: Grok patterns from Logstash, https://github.com/logstash-plugins/logstash-patterns-core
 
-Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-builtins-formats-grok-patterns
+Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-builtins-formats-grok-patterns-patterns-inc
 
 FileName: ./plugins/fluent-bit/include/fluent-bit/fluent-bit-minimal.h
 SPDXID: SPDXRef-file-plugins-fluent-bit-include-fluent-bit-fluent-bit-minimal-h
@@ -263,20 +265,79 @@ LicenseComments: Derived from include/fluent-bit/flb_lib.h of https://github.com
 
 Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-plugins-fluent-bit-include-fluent-bit-fluent-bit-minimal-h
 
-FileName: ./plugins/prometheus/proto/*
-SPDXID: SPDXRef-file-plugins-prometheus-proto
+FileName: ./plugins/prometheus/proto/io/prometheus/write/v2/types.proto
+SPDXID: SPDXRef-file-plugins-prometheus-proto-io-prometheus-write-v2-types-proto
+FileChecksum: SHA1: 87501a952b79238cf721ecd9f5d7e3a32ca45c3b
+FileChecksum: SHA256: 3fb9fd24ce204f6b73cfc01bea02b275d8f514d269f3717fe4cd5d3918551e05
 FileCopyrightText: Copyright 2016-2024 Prometheus Team
 LicenseConcluded: Apache-2.0
 LicenseInfoInFile: Apache-2.0
 LicenseComments: Protocol definitions from https://github.com/prometheus/prometheus
 
-Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-plugins-prometheus-proto
+Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-plugins-prometheus-proto-io-prometheus-write-v2-types-proto
 
-FileName: ./test/fixtures/protos/google/*
-SPDXID: SPDXRef-file-test-fixtures-protos-google
+FileName: ./plugins/prometheus/proto/prometheus/remote.proto
+SPDXID: SPDXRef-file-plugins-prometheus-proto-prometheus-remote-proto
+FileChecksum: SHA1: 19176ff79ef3aefaa3d8989fedd95198f4f59a88
+FileChecksum: SHA256: ccf91a65607d7dd0838e0328475756a4b06560350c02cb38857a449200fe3c88
+FileCopyrightText: Copyright 2016-2024 Prometheus Team
+LicenseConcluded: Apache-2.0
+LicenseInfoInFile: Apache-2.0
+LicenseComments: Protocol definitions from https://github.com/prometheus/prometheus
+
+Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-plugins-prometheus-proto-prometheus-remote-proto
+
+FileName: ./plugins/prometheus/proto/prometheus/types.proto
+SPDXID: SPDXRef-file-plugins-prometheus-proto-prometheus-types-proto
+FileChecksum: SHA1: 1d96abcfa918b19f82983cdccf99f95eeeb123c7
+FileChecksum: SHA256: 7d133a503f330a16d4c98181e48cd6b1021c073ace61b2d49cb2b94d20e45014
+FileCopyrightText: Copyright 2016-2024 Prometheus Team
+LicenseConcluded: Apache-2.0
+LicenseInfoInFile: Apache-2.0
+LicenseComments: Protocol definitions from https://github.com/prometheus/prometheus
+
+Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-plugins-prometheus-proto-prometheus-types-proto
+
+FileName: ./test/fixtures/protos/google/logging/type/http_request.proto
+SPDXID: SPDXRef-file-test-fixtures-protos-google-logging-type-http-request-proto
+FileChecksum: SHA1: a710c132e5883dbeb2af09579b520d43f5e58ce5
+FileChecksum: SHA256: cf16052273c8732143ad6418c0de059aa49a3b2f402f62e6a7c63491436cc465
 FileCopyrightText: Copyright 2025 Google LLC
 LicenseConcluded: Apache-2.0
 LicenseInfoInFile: Apache-2.0
 LicenseComments: Test fixtures from https://github.com/googleapis/googleapis
 
-Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-test-fixtures-protos-google
+Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-test-fixtures-protos-google-logging-type-http-request-proto
+
+FileName: ./test/fixtures/protos/google/logging/type/log_severity.proto
+SPDXID: SPDXRef-file-test-fixtures-protos-google-logging-type-log-severity-proto
+FileChecksum: SHA1: 022bd2d5c660c929c8ceb548cb89f00168acc979
+FileChecksum: SHA256: cea9c15d29125773c61b4b018ddbc9b3d7f088a2f737d6a74e38f1b607dda51e
+FileCopyrightText: Copyright 2025 Google LLC
+LicenseConcluded: Apache-2.0
+LicenseInfoInFile: Apache-2.0
+LicenseComments: Test fixtures from https://github.com/googleapis/googleapis
+
+Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-test-fixtures-protos-google-logging-type-log-severity-proto
+
+FileName: ./test/fixtures/protos/google/logging/v2/log_entry.proto
+SPDXID: SPDXRef-file-test-fixtures-protos-google-logging-v2-log-entry-proto
+FileChecksum: SHA1: 910854468573fee571df65e59ac4c90fda924203
+FileChecksum: SHA256: 5e30c10f4150d0ff2099bbe259616913ab63ca8d3c4a99365e7942d2c54d825a
+FileCopyrightText: Copyright 2025 Google LLC
+LicenseConcluded: Apache-2.0
+LicenseInfoInFile: Apache-2.0
+LicenseComments: Test fixtures from https://github.com/googleapis/googleapis
+
+Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-test-fixtures-protos-google-logging-v2-log-entry-proto
+
+FileName: ./test/fixtures/protos/google/logging/v2/logging.proto
+SPDXID: SPDXRef-file-test-fixtures-protos-google-logging-v2-logging-proto
+FileChecksum: SHA1: c83ceec78e2d5f78589e99484c6d103248eceaa0
+FileChecksum: SHA256: 5dfa5e74fc92503ba5e9d5e9764ada4a97f72663aff025ac39176e722c161df8
+FileCopyrightText: Copyright 2025 Google LLC
+LicenseConcluded: Apache-2.0
+LicenseInfoInFile: Apache-2.0
+LicenseComments: Test fixtures from https://github.com/googleapis/googleapis
+
+Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-test-fixtures-protos-google-logging-v2-logging-proto
