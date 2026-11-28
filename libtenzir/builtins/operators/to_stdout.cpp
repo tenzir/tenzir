@@ -7,6 +7,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "tenzir/async.hpp"
+#include "tenzir/async/blocking_executor.hpp"
 #include "tenzir/tql2/resolve.hpp"
 
 #include <tenzir/arc.hpp>
@@ -19,6 +20,7 @@
 #include <tenzir/tql2/parser.hpp>
 
 #include <folly/CancellationToken.h>
+#include <folly/FileUtil.h>
 #include <folly/coro/Baton.h>
 #include <folly/coro/BoundedQueue.h>
 #include <folly/coro/Error.h>
@@ -26,6 +28,7 @@
 #include <folly/io/async/AsyncPipe.h>
 #include <folly/io/async/AsyncSocketException.h>
 #include <folly/net/NetworkSocket.h>
+#include <sys/stat.h>
 
 #include <fcntl.h>
 #include <memory>
@@ -111,7 +114,18 @@ private:
   int orig_flags_ = -1;
 };
 
-auto write_chunk(folly::AsyncPipeWriter& writer, chunk_ptr chunk)
+/// Whether stdout is a regular file or block device. Writes to these never
+/// report `EAGAIN`, so an event base would wait for the disk.
+auto stdout_waits_for_disk() -> bool {
+  struct stat st{};
+  if (::fstat(STDOUT_FILENO, &st) != 0) {
+    return false;
+  }
+  return S_ISREG(st.st_mode) or S_ISBLK(st.st_mode);
+}
+
+auto write_buffer(folly::AsyncPipeWriter& writer,
+                  std::unique_ptr<folly::IOBuf> buffer)
   -> Task<Option<std::string>> {
   using ResultQueue = folly::coro::BoundedQueue<Option<std::string>>;
 
@@ -136,14 +150,97 @@ auto write_chunk(folly::AsyncPipeWriter& writer, chunk_ptr chunk)
     Arc<ResultQueue> result_queue_;
   };
 
-  TENZIR_ASSERT(chunk);
   auto result_queue = Arc<ResultQueue>{std::in_place, 1};
   auto write_callback = std::make_unique<WriteCallback>(result_queue);
-  auto buffer = folly::IOBuf::copyBuffer(chunk->data(), chunk->size());
   writer.write(std::move(buffer), write_callback.get());
   std::ignore = write_callback.release();
   co_return co_await result_queue->dequeue();
 }
+
+/// Writes chunks to stdout without blocking an I/O thread.
+///
+/// Pipes, terminals, and sockets go through an `AsyncPipeWriter`, which must
+/// only be used and destroyed on the event base it was created for. Regular
+/// files and block devices go through the blocking pool instead.
+///
+/// Writes must not overlap: each one completes before the next one starts.
+class StdoutWriter {
+public:
+  StdoutWriter() = default;
+  StdoutWriter(StdoutWriter const&) = delete;
+  auto operator=(StdoutWriter const&) -> StdoutWriter& = delete;
+  StdoutWriter(StdoutWriter&&) noexcept = default;
+  auto operator=(StdoutWriter&&) noexcept -> StdoutWriter& = default;
+
+  ~StdoutWriter() {
+    close();
+  }
+
+  /// Prepares stdout for writing, or returns why that failed.
+  auto open(folly::EventBase& evb) -> Option<std::string> {
+    TENZIR_ASSERT(not is_open());
+    if (stdout_waits_for_disk()) {
+      blocking_ = true;
+      return None{};
+    }
+    if (auto error = nonblocking_.activate()) {
+      return error;
+    }
+    evb_ = folly::getKeepAliveToken(evb);
+    writer_ = folly::AsyncPipeWriter::newWriter(
+      &evb, folly::NetworkSocket::fromFd(STDOUT_FILENO));
+    // Avoid closing the process-global stdout when the writer shuts down.
+    writer_->setCloseCallback([](folly::NetworkSocket) {});
+    return None{};
+  }
+
+  auto is_open() const -> bool {
+    return blocking_ or writer_ != nullptr;
+  }
+
+  /// Writes the chunk completely, or returns why that failed.
+  auto write(chunk_ptr chunk) -> Task<Option<std::string>> {
+    TENZIR_ASSERT(chunk);
+    TENZIR_ASSERT(is_open());
+    if (blocking_) {
+      auto write_all = [chunk = std::move(chunk)]() -> Option<std::string> {
+        if (folly::writeFull(STDOUT_FILENO, chunk->data(), chunk->size()) < 0) {
+          return detail::describe_errno();
+        }
+        return None{};
+      };
+      co_return co_await spawn_blocking(std::move(write_all));
+    }
+    // Copy here rather than on the event base.
+    auto buffer = folly::IOBuf::copyBuffer(chunk->data(), chunk->size());
+    co_return co_await folly::coro::co_withExecutor(
+      evb_, write_buffer(*writer_, std::move(buffer)));
+  }
+
+  /// Releases stdout. Must not overlap with a write.
+  auto close() -> void {
+    blocking_ = false;
+    if (writer_) {
+      // The writer unregisters from its event base when destroyed, which only
+      // that event base's thread may do. Until then, it may still flush
+      // buffered output, so stdout stays non-blocking until it is gone.
+      evb_->runInEventBaseThread(
+        [writer = std::move(writer_), nonblocking
+                                      = std::move(nonblocking_)]() mutable {
+          writer.reset();
+          nonblocking.restore();
+        });
+      evb_.reset();
+    }
+    nonblocking_.restore();
+  }
+
+private:
+  bool blocking_ = false;
+  StdoutNonblockingGuard nonblocking_;
+  folly::Executor::KeepAlive<folly::EventBase> evb_;
+  folly::AsyncPipeWriter::UniquePtr writer_;
+};
 
 template <class Events>
 class ToStdout final : public Operator<Events, void> {
@@ -171,17 +268,11 @@ public:
       = ctx.make_counter(MetricsLabel{"operator", "to_stdout"},
                          MetricsDirection::write, MetricsVisibility::external_,
                          MetricsUnit::events);
-    if (auto error = stdout_nonblocking_.activate()) {
+    if (auto error = stdout_.open(*ctx.io_executor()->getEventBase())) {
       diagnostic::error("{}", *error).primary(args_.self).emit(ctx);
       done_ = true;
       co_return;
     }
-    io_executor_ = ctx.io_executor();
-    writer_ = folly::AsyncPipeWriter::newWriter(
-      io_executor_->getEventBase(),
-      folly::NetworkSocket::fromFd(STDOUT_FILENO));
-    // Avoid closing the process-global stdout when the writer shuts down.
-    writer_->setCloseCallback([](folly::NetworkSocket) {});
     if (not co_await ctx.plan_and_spawn_sub<Events>(caf::none,
                                                     std::move(pipe))) {
       done_ = true;
@@ -230,12 +321,11 @@ public:
   }
 
   auto process_sub(SubKeyView, chunk_ptr chunk, OpCtx&) -> Task<void> override {
-    if (not writer_) {
+    if (not stdout_.is_open()) {
       co_return;
     }
     const auto bytes = chunk->size();
-    auto error = co_await folly::coro::co_withExecutor(
-      io_executor_, write_chunk(*writer_, std::move(chunk)));
+    auto error = co_await stdout_.write(std::move(chunk));
     if (error) {
       auto write_error = std::move(*error);
       // Only the first write error matters; blocking here would let concurrent
@@ -259,14 +349,12 @@ public:
       // reports `finish_sub()`.
       co_return FinalizeBehavior::continue_;
     }
-    writer_.reset();
-    stdout_nonblocking_.restore();
+    stdout_.close();
     co_return FinalizeBehavior::done;
   }
 
   auto finish_sub(SubKeyView, OpCtx&) -> Task<void> override {
-    writer_.reset();
-    stdout_nonblocking_.restore();
+    stdout_.close();
     done_ = true;
     co_return;
   }
@@ -275,9 +363,7 @@ private:
   using ErrorQueue = folly::coro::BoundedQueue<std::string>;
 
   ToStdoutArgs args_;
-  folly::Executor::KeepAlive<folly::IOExecutor> io_executor_;
-  StdoutNonblockingGuard stdout_nonblocking_;
-  folly::AsyncPipeWriter::UniquePtr writer_;
+  StdoutWriter stdout_;
   // `process_sub()` reports the first stdout write error back to the main
   // loop, which owns the operator lifecycle state.
   mutable Box<ErrorQueue> queue_{std::in_place, error_queue_capacity};
@@ -296,17 +382,10 @@ public:
       = ctx.make_counter(MetricsLabel{"operator", "save_stdout"},
                          MetricsDirection::write, MetricsVisibility::external_,
                          MetricsUnit::bytes);
-    if (auto error = stdout_nonblocking_.activate()) {
+    if (auto error = stdout_.open(*ctx.io_executor()->getEventBase())) {
       diagnostic::error("{}", *error).primary(args_.self).emit(ctx);
       done_ = true;
-      co_return;
     }
-    io_executor_ = ctx.io_executor();
-    writer_ = folly::AsyncPipeWriter::newWriter(
-      io_executor_->getEventBase(),
-      folly::NetworkSocket::fromFd(STDOUT_FILENO));
-    // Avoid closing the process-global stdout when the writer shuts down.
-    writer_->setCloseCallback([](folly::NetworkSocket) {});
     co_return;
   }
 
@@ -325,12 +404,11 @@ public:
   }
 
   auto process(chunk_ptr chunk, OpCtx&) -> Task<void> override {
-    if (done_ or not writer_) {
+    if (done_ or not stdout_.is_open()) {
       co_return;
     }
     const auto bytes = chunk->size();
-    auto error = co_await folly::coro::co_withExecutor(
-      io_executor_, write_chunk(*writer_, std::move(chunk)));
+    auto error = co_await stdout_.write(std::move(chunk));
     if (error) {
       auto write_error = std::move(*error);
       // Only the first write error matters; blocking here would let concurrent
@@ -347,8 +425,7 @@ public:
   }
 
   auto finalize(OpCtx&) -> Task<FinalizeBehavior> override {
-    writer_.reset();
-    stdout_nonblocking_.restore();
+    stdout_.close();
     co_return FinalizeBehavior::done;
   }
 
@@ -356,9 +433,7 @@ private:
   using ErrorQueue = folly::coro::BoundedQueue<std::string>;
 
   SaveStdoutArgs args_;
-  folly::Executor::KeepAlive<folly::IOExecutor> io_executor_;
-  StdoutNonblockingGuard stdout_nonblocking_;
-  folly::AsyncPipeWriter::UniquePtr writer_;
+  StdoutWriter stdout_;
   // `process()` reports the first stdout write error back to the main loop,
   // which owns the operator lifecycle state.
   mutable Box<ErrorQueue> queue_{std::in_place, error_queue_capacity};

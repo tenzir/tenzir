@@ -357,23 +357,34 @@ reaching for `folly::getGlobalIOExecutor()` directly.
 ### KeepAlive pattern
 
 `ctx.io_executor()` returns a
-`folly::Executor::KeepAlive<folly::IOExecutor>`. If an operator keeps using the
-executor after `start()`, store that `KeepAlive` handle as a member. Use
-`io_executor_->getEventBase()` only for APIs that require a raw `EventBase*`.
-Do not keep only a raw `EventBase*`.
+`folly::Executor::KeepAlive<folly::IOExecutor>` for the whole I/O pool.
+Scheduling work on it runs that work on some pool thread, which is not
+necessarily the event base of an object created earlier. Pass the pool handle to
+helpers that take it, such as `HttpPool` and `CurlSession`.
+
+An object bound to an event base, such as a socket, transport, or pipe writer,
+must only be used and destroyed on that event base. Pick the event base once
+with `getEventBase()`, store a `folly::Executor::KeepAlive<folly::EventBase>`
+to it as a member, and schedule every operation on it. Do not keep only a raw
+`EventBase*`.
 
 ```cpp
-io_executor_ = ctx.io_executor();
+auto* evb = ctx.io_executor()->getEventBase();
+evb_ = folly::getKeepAliveToken(*evb);
 writer_ = folly::AsyncPipeWriter::newWriter(
-  io_executor_->getEventBase(), folly::NetworkSocket::fromFd(fd));
-co_await folly::coro::co_withExecutor(io_executor_, do_io());
+  evb, folly::NetworkSocket::fromFd(fd));
+co_await folly::coro::co_withExecutor(evb_, do_io());
 ```
 
 Use `co_withExecutor` to schedule each call there:
 
 ```cpp
-auto n = co_await co_withExecutor(io_executor_, transport_->read(buf, timeout));
+auto n = co_await co_withExecutor(evb_, transport_->read(buf, timeout));
 ```
+
+Event bases are shared by all pipelines. Keep only socket operations and small
+bookkeeping on them: parse, compress, and loop on the operator's executor, and
+move blocking calls to `spawn_blocking(...)`.
 
 Do not use `co_viaIfAsync` — it only controls where the caller resumes, not
 where the task executes. Do not use the deprecated `.scheduleOn()` method.
@@ -381,7 +392,7 @@ where the task executes. Do not use the deprecated `.scheduleOn()` method.
 For multi-statement blocks, wrap with `co_invoke`:
 
 ```cpp
-co_await co_withExecutor(io_executor_,
+co_await co_withExecutor(evb_,
   folly::coro::co_invoke([&]() -> folly::coro::Task<folly::Unit> {
     ssl_ptr->sslConn(&cb);
     co_await cb.wait();
