@@ -8,6 +8,7 @@ version = "7.0.0rc9"
 description = "Tenzir Python operator runtime"
 requires-python = ">=3.10"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 readme = { file = "README.md", content-type = "text/markdown" }
 authors = [
   { name = "Tenzir", email = "engineering@tenzir.com" },
