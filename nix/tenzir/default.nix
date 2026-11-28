@@ -219,6 +219,7 @@ let
             "-DTENZIR_GRPC_CPP_PLUGIN=${lib.getBin pkgsBuildHost.grpc}/bin/grpc_cpp_plugin"
             "-DTENZIR_ENABLE_DEPLOYMENT=${lib.boolToString (deployment-source != null)}"
             "-DTENZIR_ENABLE_DEPLOYMENT_TESTS=${lib.boolToString deploymentTests}"
+            "-DTENZIR_PACKAGE_PROPRIETARY=${lib.boolToString hasProprietary}"
             # Resolves time zones in the build sandbox and in images without a
             # system time zone database.
             "-DTENZIR_ZONEINFO_DIR=${tzdata}/share/zoneinfo"

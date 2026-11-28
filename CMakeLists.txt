@@ -1235,8 +1235,14 @@ install(
         "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
   DESTINATION "${CMAKE_INSTALL_DOCDIR}"
   COMPONENT Runtime)
+# Packagers that bundle proprietary components CMake cannot recognize, such as
+# out-of-tree plugins, declare them explicitly.
+option(TENZIR_PACKAGE_PROPRIETARY
+       "Mark packages as containing proprietary components" OFF)
 set(_tenzir_has_proprietary OFF)
-if (TENZIR_ENABLE_DEPLOYMENT OR TENZIR_PLATFORM_CLI_PATH)
+if (TENZIR_PACKAGE_PROPRIETARY
+    OR TENZIR_ENABLE_DEPLOYMENT
+    OR TENZIR_PLATFORM_CLI_PATH)
   set(_tenzir_has_proprietary ON)
 endif ()
 if (NOT _tenzir_has_proprietary
