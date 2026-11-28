@@ -18,8 +18,8 @@ Relationship: SPDXRef-DOCUMENT DESCRIBES SPDXRef-Tenzir
 
 FileName: ./cmake/CodeCoverage.cmake
 SPDXID: SPDXRef-file-cmake-codecoverage-cmake
-FileChecksum: SHA1: 22e30e6d74845356bdc9a74afec2cbc2a59281b1
-FileChecksum: SHA256: e132107515504c614eeaf90141a49b45db21ac2cf36cbfd4753c8a2dab1f3697
+FileChecksum: SHA1: 751cb2bffd30f61c47df73e543ea3490ba130a66
+FileChecksum: SHA256: fbc2b5228f31031fb6f0470d4c3c112c6a3d9ce3fff6b8f1a9b781801c05f4a3
 FileCopyrightText: Copyright (C) 2018-2020 by George Cave - gcave@stablecoder.ca
 LicenseConcluded: Apache-2.0
 LicenseInfoInFile: Apache-2.0
@@ -49,8 +49,8 @@ Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-aux-robin-map
 
 FileName: ./libtenzir/src/hash/crc.cpp
 SPDXID: SPDXRef-file-libtenzir-src-hash-crc-cpp
-FileChecksum: SHA1: 2ec58db0f49f967e9864acfcf99750346684f05e
-FileChecksum: SHA256: f1dff0712a18e444b50cf7c2cf321e699e968eec52c795d1315b1a1c73fc78b0
+FileChecksum: SHA1: 4e7aca4826236abd5f85ecba9801eb22318f4182
+FileChecksum: SHA256: ef4ce4a926a7baf3928d06e82de83daa60dda1c682a87c243d1988239a93f0b9
 FileCopyrightText: (C) 1995-2013 Jean-loup Gailly and Mark Adler
 LicenseConcluded: Zlib
 LicenseInfoInFile: Zlib
@@ -59,8 +59,8 @@ Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-src-hash-crc-cpp
 
 FileName: ./libtenzir/include/tenzir/detail/narrow.hpp
 SPDXID: SPDXRef-file-libtenzir-include-tenzir-detail-narrow-hpp
-FileChecksum: SHA1: 7836229c59a1149f88596c97e94f163c92fe2056
-FileChecksum: SHA256: 21f01658be9b2937e17946e4bba88c3e5ab9deec1d3b2f744e47b40275dd2cbf
+FileChecksum: SHA1: 2fef998067405dcfcd70002bdfa152253e0cab34
+FileChecksum: SHA256: f21466e28b7f5f91ba2931cb30fa1b925a790e07d55e2542397d494eb0f6fdcf
 FileCopyrightText: (c) 2015 Microsoft Corporation
 LicenseConcluded: MIT
 LicenseInfoInFile: MIT
@@ -70,8 +70,8 @@ Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-include-tenzir-deta
 
 FileName: ./libtenzir/include/tenzir/detail/math.hpp
 SPDXID: SPDXRef-file-libtenzir-include-tenzir-detail-math-hpp
-FileChecksum: SHA1: 59d435f25a5190adfc34bd4415bd2ae655f3e2e9
-FileChecksum: SHA256: 0fc495ac74e782250ae4da177efdab5cff838d84b7134ec228bb3d4b415dc746
+FileChecksum: SHA1: 8dbd862affffff4b8fcc5ecb65fef4dc10e8be80
+FileChecksum: SHA256: 9693d6295e4e3df00e098ca5705a0758f5ca5b84f70af0a304f13860a505ff49
 FileCopyrightText: (c) 2015 Orson Peters
 LicenseConcluded: Zlib
 LicenseInfoInFile: Zlib
@@ -80,8 +80,8 @@ Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-include-tenzir-deta
 
 FileName: ./libtenzir/include/tenzir/detail/short_alloc.hpp
 SPDXID: SPDXRef-file-libtenzir-include-tenzir-detail-short-alloc-hpp
-FileChecksum: SHA1: 93da4fe4bb86947219f753d53c14748834115137
-FileChecksum: SHA256: be54b8e3aff2e4b548083c294ae57ca93a4f7b1ecbd64ffd9b287f8d5d0a018a
+FileChecksum: SHA1: 8b9e1730a6cd36582d2a354fc9b4fd264d803a5d
+FileChecksum: SHA256: 19d73eec3bcedf9bdcaaaa41c048ed16eda35217a23b5814a8fe1b146025fba0
 FileCopyrightText: (c) 2015 Howard Hinnant
 LicenseConcluded: MIT
 LicenseInfoInFile: MIT
@@ -91,8 +91,8 @@ Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-include-tenzir-deta
 
 FileName: ./libtenzir/include/tenzir/detail/tracepoint.hpp
 SPDXID: SPDXRef-file-libtenzir-include-tenzir-detail-tracepoint-hpp
-FileChecksum: SHA1: b2a9792dfd1bb297442c2f0cd198e378c7158edf
-FileChecksum: SHA256: 2937b8c2455c31c55481f411b4e7cd79e64c2e3d61aa7789a3ade785ec6531f3
+FileChecksum: SHA1: 077454630038587d1bb7c543d2cbda2fd3fccc89
+FileChecksum: SHA256: f4e7a28c3827d009996936340d5dcf04c7fdafb79b8d7adf37d7bdf2fd362a5a
 FileCopyrightText: (c) 2016 Facebook, Inc. and its affiliates
 LicenseConcluded: Apache-2.0
 LicenseInfoInFile: Apache-2.0
@@ -100,21 +100,10 @@ LicenseComments: Modified from Folly with downstream changes documented in the f
 
 Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-include-tenzir-detail-tracepoint-hpp
 
-FileName: ./libtenzir/include/tenzir/detail/zip_iterator.hpp
-SPDXID: SPDXRef-file-libtenzir-include-tenzir-detail-zip-iterator-hpp
-FileChecksum: SHA1: 6373e1380dabb95b400f1c41b01d6c96fddfb40d
-FileChecksum: SHA256: 65e0536047c918c86cd1b016974c74312e422ceffac2a6ab5a92d996e5683244
-FileCopyrightText: (c) 2019 Dario Pellegrini <pellegrini.dario@gmail.com>
-LicenseConcluded: CC0-1.0
-LicenseInfoInFile: CC0-1.0
-LicenseComments: See https://codereview.stackexchange.com/questions/231352/ and https://github.com/dpellegr/ZipIterator/blob/master/LICENSE.md
-
-Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-include-tenzir-detail-zip-iterator-hpp
-
 FileName: ./libtenzir/include/tenzir/detail/lru_cache.hpp
 SPDXID: SPDXRef-file-libtenzir-include-tenzir-detail-lru-cache-hpp
-FileChecksum: SHA1: 62c1cb0e625711d7c8d901ca3af568300702e132
-FileChecksum: SHA256: 39c65432243d48a5c4dba98a7f63b3040b523a94841a26a0f40d578046507013
+FileChecksum: SHA1: 679bdf3c51045801e26a67ea3c99e1449f55bf1a
+FileChecksum: SHA256: 336b7001757bcde65756df6073d98266db3849155679b969c936922a1e819d76
 FileCopyrightText: (c) 2014, lamerman (Alexander Ponomarev)
 LicenseConcluded: BSD-3-clause
 LicenseInfoInFile: BSD-3-clause
@@ -124,8 +113,8 @@ Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-include-tenzir-deta
 
 FileName: ./libtenzir/src/detail/base64.cpp
 SPDXID: SPDXRef-file-libtenzir-include-tenzir-detail-base64-hpp
-FileChecksum: SHA1: e958e7d369c066a9c65031dc51edbab862fdf4fd
-FileChecksum: SHA256: 2fcf23e6f8da5252371e9762f65e8636f55ec18bc330af016d65ed7fff1b4a08
+FileChecksum: SHA1: f2d1bbf49daedfa825a3606c45ccb4cd270b303b
+FileChecksum: SHA256: ba81aeeeb21dc1e126cdefff18accb0ca106c1039b0fd50bcd07c11a3fee0adf
 FileCopyrightText: (c) 2016-2019 Vinnie Falco (vinnie dot falco at gmail dot com)
 LicenseConcluded: BSL-1.0
 LicenseInfoInFile: BSL-1.0
@@ -135,8 +124,8 @@ Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-include-tenzir-deta
 
 FileName: ./libtenzir/include/tenzir/detail/function.hpp
 SPDXID: SPDXRef-file-libtenzir-include-tenzir-function-hpp
-FileChecksum: SHA1: df858d8f235e489ed72448726b827b83199fcf8b
-FileChecksum: SHA256: e2d1dbb9aa4779d08ba117ed2fc92f6b4288ed1f7c6ff7480fca8431fe402034
+FileChecksum: SHA1: 02b6a8e5dbe5d1ae9c3a30e3ff3cf0316dbe64ef
+FileChecksum: SHA256: c5800329414823bb948af7284d4df66d113054d422c1202866804b8234b92c16
 FileCopyrightText: (c) 2015-2020 Denis Blank <denis.blank at outlook dot com>
 LicenseConcluded: BSL-1.0
 LicenseInfoInFile: BSL-1.0
@@ -146,8 +135,8 @@ Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-include-tenzir-func
 
 FileName: ./libtenzir/include/tenzir/generator.hpp
 SPDXID: SPDXRef-file-libtenzir-include-tenzir-generator-hpp
-FileChecksum: SHA1: e131f23b99a569cf5a8e7e5fa03d064577acfdf5
-FileChecksum: SHA256: d07d7e8d34e6b72d51917cc1f8bb4d9278e9652db021250f6893960575d48bfd
+FileChecksum: SHA1: 6602cbe8e74caac65233b2901eebc2b45fe10060
+FileChecksum: SHA256: 9fa099311a8d4c8a3f9d14b1c4d0d74bb7b9f13490e3ec26292c2721f23a7eec
 FileCopyrightText: (c) 2017 Lewis Baker
 LicenseConcluded: MIT
 LicenseInfoInFile: MIT
@@ -157,8 +146,8 @@ Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-include-tenzir-gene
 
 FileName: ./libtenzir/include/tenzir/detail/worm.hpp
 SPDXID: SPDXRef-file-libtenzir-include-tenzir-worm-hpp
-FileChecksum: SHA1: ff112373b036f2d67d6a1aa78a143ae770ee2b16
-FileChecksum: SHA256: d50f682f240172d309c1c285467a5bc17dda6d22420e48b891138a829d80340c
+FileChecksum: SHA1: d2366f1547a512b4f56ea03396432950034fb849
+FileChecksum: SHA256: 8ae588ee26438d93ebe12abf2370a4c00fae4ea83c881e92bf89054f1f7e4755
 FileCopyrightText: (c) Peter C. Dillinger, (c) Facebook, Inc. and its affiliates.
 LicenseConcluded: MIT
 LicenseInfoInFile: MIT
@@ -168,8 +157,8 @@ Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-include-tenzir-worm
 
 FileName: ./plugins/web/include/web/mime.hpp
 SPDXID: SPDXRef-file-plugins-web-include-web-mime-hpp
-FileChecksum: SHA1: e169eac06ccb8c235a9a6ebc8ab7b19e765325a9
-FileChecksum: SHA256: 7d5f296a6f8d8e5e77ffd6cedf6f71700eea379fdb11d1502a35b2ac0a72d918
+FileChecksum: SHA1: 1ce19735296874c1fbf29c00dd57fab15fb227bb
+FileChecksum: SHA256: e719d4521cb7926b3eaa5484cdecde61466bd931417573aadbc78b27d28f4bf6
 FileCopyrightText: Copyright (c) 2017-2022 Stiffstream <info@stiffstream.com>
 LicenseConcluded: BSD-3-Clause
 LicenseInfoInFile: BSD-3-Clause
@@ -177,21 +166,10 @@ LicenseComments: https://github.com/Stiffstream/restinio
 
 Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-plugins-web-include-web-mime-hpp
 
-FileName: ./plugins/velociraptor/cmake/protobuf-generate.cmake
-SPDXID: SPDXRef-file-plugins-velociraptor-cmake-protobuf-generate-cmake
-FileChecksum: SHA1: 653e4eaf8fb14152c5bdee8246aac809b1a2d18e
-FileChecksum: SHA256: 6bfb30947d358b420bc929954d4f0700ff45b068ee23ceb74323ea767402f06a
-FileCopyrightText: Copyright 2008 Google Inc.  All rights reserved.
-LicenseConcluded: BSD-3-Clause
-LicenseInfoInFile: BSD-3-Clause
-LicenseComments: Includes code from https://github.com/protocolbuffers/protobuf
-
-Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-plugins-velociraptor-cmake-protobuf-generate-cmake
-
 FileName: ./libtenzir/include/tenzir/detail/croncpp.hpp
 SPDXID: SPDXRef-file-libtenzir-include-tenzir-croncpp-hpp
-FileChecksum: SHA1: ad4eefa47a40f96557e8b9ff8404c849f37a760f
-FileChecksum: SHA256: 6ade4ac5a116784dec22ba9c8036b255b690ca40223ea5fce2e54e8bf807d8ca
+FileChecksum: SHA1: 7bbd183164cdcdca9f60381574de04a7b9eda8f7
+FileChecksum: SHA256: 06a740f297fe28ecb4451bee2c2d7a1476d07571501cc697603e34e16396064c
 FileCopyrightText: (c) Marius Bancila
 LicenseConcluded: MIT
 LicenseInfoInFile: MIT
@@ -212,8 +190,8 @@ Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-src-detail-subnet-t
 
 FileName: ./libtenzir/src/detail/geodesic.cpp
 SPDXID: SPDXRef-file-libtenzir-src-detail-geodesic-cpp
-FileChecksum: SHA1: c4017281a3ee364446f756a1d628dcbecac37231
-FileChecksum: SHA256: 39b950dbb1814760dcb0bcccf75dd72fc45075c273a9c55f0622f023a08819c7
+FileChecksum: SHA1: 658e309f3c8e78b1130dd7b43ff50cf71e74f543
+FileChecksum: SHA256: ca94a5c01e6e98568a66f3260da235b7eadaab76c5cf05d9ee11270d7c73b4cb
 FileCopyrightText: (c) Charles Karney (2012-2025)
 LicenseConcluded: MIT
 LicenseInfoInFile: MIT
@@ -223,8 +201,8 @@ Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-src-detail-geodesic
 
 FileName: ./libtenzir/include/tenzir/detail/tdigest.hpp
 SPDXID: SPDXRef-file-libtenzir-include-tenzir-detail-tdigest-hpp
-FileChecksum: SHA1: 4930548fa7829c4ca310854dcf6becedd4631461
-FileChecksum: SHA256: 10134723776647af380ce17bf06b4fc1021f58413aad398f5d08356400c3173b
+FileChecksum: SHA1: 766939b776744478a54c174c2a0960487e01926b
+FileChecksum: SHA256: f1feec80e6f745573e9870b9c48334fd9168a72c9a71c583563aa44400b39061
 FileCopyrightText: Copyright (C) Apache Software Foundation
 LicenseConcluded: Apache-2.0
 LicenseInfoInFile: Apache-2.0
@@ -234,8 +212,8 @@ Relationship: SPDXRef-Tenzir CONTAINS SPDXRef-file-libtenzir-include-tenzir-deta
 
 FileName: ./libtenzir/src/detail/tdigest.cpp
 SPDXID: SPDXRef-file-libtenzir-src-detail-tdigest-cpp
-FileChecksum: SHA1: 9bbaec861027068689d40034b6f895e204eecf8a
-FileChecksum: SHA256: 786a717f1ddd4f2b58644f80a99375d59943b3ec233b27c3e92c53adc0b130d5
+FileChecksum: SHA1: 737329e614fbf495969be5dfedbac8e1c10bc247
+FileChecksum: SHA256: e63c725e6b5cec73d5a76c7e60201668ef1e27a8db76c69508d4d58e15ad846b
 FileCopyrightText: Copyright (C) Apache Software Foundation
 LicenseConcluded: Apache-2.0
 LicenseInfoInFile: Apache-2.0
