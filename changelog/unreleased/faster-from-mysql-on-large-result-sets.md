@@ -6,4 +6,4 @@ authors:
 created: 2026-11-27T14:23:47.124058Z
 ---
 
-The `from_mysql` operator now reads query results in larger blocks instead of making two network reads per row. This makes reading large result sets faster and reduces the load on network threads that other pipelines share.
+Reading large result sets with `from_mysql` is now faster. While such a query runs, other pipelines on the same node also see less delay in their network traffic.
