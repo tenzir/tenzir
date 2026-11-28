@@ -215,7 +215,7 @@ struct LogFieldSelection {
 };
 
 auto compute_log_fields(Option<ir::OptimizeProjection> const& projection,
-                        ir::OptimizeFilter const& filters)
+                        std::vector<ast::expression> const& filters)
   -> LogFieldSelection {
   auto cols = pushdown::read_projection(projection, filters);
   if (not cols) {
@@ -1566,8 +1566,8 @@ auto run_reader_task(ReaderConfig cfg, std::shared_ptr<RuntimeState> runtime)
 }
 
 auto extract_plan_filters_and_limit(std::span<ir::QueryStage const> stages)
-  -> std::pair<ir::OptimizeFilter, Option<uint64_t>> {
-  auto filters = ir::OptimizeFilter{};
+  -> std::pair<std::vector<ast::expression>, Option<uint64_t>> {
+  auto filters = std::vector<ast::expression>{};
   auto limit = Option<uint64_t>{};
   for (auto const& stage : stages) {
     match(
@@ -1836,7 +1836,7 @@ public:
 
 private:
   FromLokiStorageArgs args_;
-  ir::OptimizeFilter filter_;
+  std::vector<ast::expression> filter_;
   Option<uint64_t> remaining_;
   std::vector<nova::Evaluator> filters_;
   std::shared_ptr<RuntimeState> runtime_;
