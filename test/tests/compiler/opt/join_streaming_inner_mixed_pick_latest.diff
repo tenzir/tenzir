@@ -1,0 +1,401 @@
+ {
+   lets: [
+     
+   ],
+   operators: [
+     GenericIr {
+       desc: "export",
+       store: {
+         op: {
+           path: [
+             `export` @ [1]:338..344 from 0
+           ],
+           ref: std::export/op
+         },
+         args: [
+           
+         ],
+         named_args: [
+           
+         ]
+       },
+       filter: [
+-        
+-      ],
+-      order: "ordered"
++        binary_expr {
++          left: unary_expr {
++            op: "move",
++            expr: root_field {
++              id: `tag` @ [1]:480..483 from 0,
++              has_question_mark: false
++            },
++            location: [1]:475..483 from 0
++          },
++          op: "eq",
++          right: constant string "a" @ [1]:488..491 from 0,
++          location: [1]:475..491 from 0
++        },
++        binary_expr {
++          left: root_field {
++            id: `id` @ [1]:498..500 from 0,
++            has_question_mark: false
++          },
++          op: "eq",
++          right: constant int64 1 @ [1]:504..505 from 0,
++          location: [1]:498..505 from 0
++        }
++      ],
++      order: "ordered",
++      projection: [
++        {
++          expr: root_field {
++            id: `id` @ [1]:513..515 from 0,
++            has_question_mark: false
++          },
++          has_this: false,
++          path: [
++            {
++              id: `id` @ [1]:513..515 from 0,
++              has_question_mark: false
++            }
++          ]
++        },
++        {
++          expr: root_field {
++            id: `tag` @ [1]:480..483 from 0,
++            has_question_mark: false
++          },
++          has_this: false,
++          path: [
++            {
++              id: `tag` @ [1]:480..483 from 0,
++              has_question_mark: false
++            }
++          ]
++        },
++        {
++          expr: root_field {
++            id: `left_raw` @ [1]:427..435 from 0,
++            has_question_mark: false
++          },
++          has_this: false,
++          path: [
++            {
++              id: `left_raw` @ [1]:427..435 from 0,
++              has_question_mark: false
++            }
++          ]
++        }
++      ]
+     },
+     join_ir {
+       args: {
+         op: {
+           path: [
+             `join` @ [1]:345..349 from 0
+           ],
+           ref: std::join/op
+         },
+         args: [
+           expression binary_expr {
+             left: root_field {
+               id: `id` @ [1]:350..352 from 0,
+               has_question_mark: false
+             },
+             op: "eq",
+             right: root_field {
+               id: `uid` @ [1]:356..359 from 0,
+               has_question_mark: false
+             },
+             location: [1]:350..359 from 0
+           }
+         ],
+         named_args: [
+           {
+             index: 6,
+             value: located "5min" @ [1]:368..370 from 0
+           },
+           {
+             index: 0,
+             value: located "inner" @ [1]:377..384 from 0
+           },
+           {
+             index: 10,
+             value: located "latest" @ [1]:391..399 from 0
+           },
+           {
+             index: 1,
+             value: field_path {
+               expr: root_field {
+                 id: `r` @ [1]:406..407 from 0,
+                 has_question_mark: false
+               },
+               has_this: false,
+               path: [
+                 {
+                   id: `r` @ [1]:406..407 from 0,
+                   has_question_mark: false
+                 }
+               ]
+             }
+           }
+         ],
+         pipeline: {
+           pipeline: {
+             lets: [
+               
+             ],
+             operators: [
+               GenericIr {
+                 desc: "export",
+                 store: {
+                   op: {
+                     path: [
+                       `export` @ [1]:412..418 from 0
+                     ],
+                     ref: std::export/op
+                   },
+                   args: [
+                     
+                   ],
+                   named_args: [
+                     
+                   ]
+                 },
+                 filter: [
+-                  
++                  binary_expr {
++                    left: root_field {
++                      id: `uid` @ [1]:356..359 from 0,
++                      has_question_mark: false
++                    },
++                    op: "eq",
++                    right: constant int64 1 @ [1]:504..505 from 0,
++                    location: [1]:498..505 from 0
++                  }
+                 ],
+-                order: "ordered"
++                order: "ordered",
++                projection: [
++                  {
++                    expr: root_field {
++                      id: `role` @ [1]:524..528 from 0,
++                      has_question_mark: false
++                    },
++                    has_this: false,
++                    path: [
++                      {
++                        id: `role` @ [1]:524..528 from 0,
++                        has_question_mark: false
++                      }
++                    ]
++                  },
++                  {
++                    expr: root_field {
++                      id: `uid` @ [1]:356..359 from 0,
++                      has_question_mark: false
++                    },
++                    has_this: false,
++                    path: [
++                      {
++                        id: `uid` @ [1]:356..359 from 0,
++                        has_question_mark: false
++                      }
++                    ]
++                  }
++                ]
+               }
+             ],
+             definition_location: [1]:412..418 from 0
+           } @ [1]:408..420 from 0,
+           let_ids: {
+             
+           }
+         }
+       }
+     },
+     where_ir {
+       op: {
+         path: [
+-          `where` @ [1]:421..426 from 0
+-        ],
+-        ref: std::where/op
++          
++        ],
++        ref: unresolved
+       },
+       args: [
+-        expression binary_expr {
++        Incomplete binary_expr {
+           left: function_call {
+             fn: {
+               path: [
+                 `int` @ [1]:436..439 from 0
+               ],
+               ref: std::int/fn
+             },
+             args: [
+               root_field {
+                 id: `left_raw` @ [1]:427..435 from 0,
+                 has_question_mark: false
+               }
+             ],
+             method: true,
+             location: [1]:427..441 from 0
+           },
+           op: "gt",
+           right: constant int64 0 @ [1]:444..445 from 0,
+           location: [1]:427..445 from 0
+         }
+       ],
+       named_args: [
+         
+       ]
+     },
+     where_ir {
+       op: {
+         path: [
+-          `where` @ [1]:446..451 from 0
+-        ],
+-        ref: std::where/op
++          
++        ],
++        ref: unresolved
+       },
+       args: [
+-        expression binary_expr {
++        Incomplete binary_expr {
+           left: field_access {
+             left: root_field {
+               id: `r` @ [1]:452..453 from 0,
+               has_question_mark: false
+             },
+             has_question_mark: false,
+             name: `role` @ [1]:454..458 from 0,
+             location: [1]:452..458 from 0
+           },
+           op: "eq",
+           right: constant string "web" @ [1]:462..467 from 0,
+           location: [1]:452..467 from 0
+-        }
+-      ],
+-      named_args: [
+-        
+-      ]
+-    },
+-    where_ir {
+-      op: {
+-        path: [
+-          `where` @ [1]:468..473 from 0
+-        ],
+-        ref: std::where/op
+-      },
+-      args: [
+-        expression binary_expr {
+-          left: unary_expr {
+-            op: "move",
+-            expr: root_field {
+-              id: `tag` @ [1]:480..483 from 0,
+-              has_question_mark: false
+-            },
+-            location: [1]:475..483 from 0
+-          },
+-          op: "eq",
+-          right: constant string "a" @ [1]:488..491 from 0,
+-          location: [1]:475..491 from 0
+-        }
+-      ],
+-      named_args: [
+-        
+-      ]
+-    },
+-    where_ir {
+-      op: {
+-        path: [
+-          `where` @ [1]:492..497 from 0
+-        ],
+-        ref: std::where/op
+-      },
+-      args: [
+-        expression binary_expr {
+-          left: root_field {
+-            id: `id` @ [1]:498..500 from 0,
+-            has_question_mark: false
+-          },
+-          op: "eq",
+-          right: constant int64 1 @ [1]:504..505 from 0,
+-          location: [1]:498..505 from 0
+         }
+       ],
+       named_args: [
+         
+       ]
+     },
+     SetIr {
+       assignments: [
+         {
+           left: this_ [0]:0..0 from 0,
+           right: record {
+             begin: [0]:0..0 from 0,
+             items: [
+               
+             ],
+             end: [0]:0..0 from 0
+           },
+           location: [0]:0..0 from 0
+         },
+         {
+           left: root_field {
+             id: `id` @ [1]:513..515 from 0,
+             has_question_mark: false
+           },
+           right: root_field {
+             id: `id` @ [1]:513..515 from 0,
+             has_question_mark: false
+           },
+           location: [1]:513..515 from 0
+         },
+         {
+           left: root_field {
+             id: `role` @ [1]:517..521 from 0,
+             has_question_mark: false
+           },
+           right: field_access {
+             left: root_field {
+               id: `r` @ [1]:522..523 from 0,
+               has_question_mark: false
+             },
+             has_question_mark: false,
+             name: `role` @ [1]:524..528 from 0,
+             location: [1]:522..528 from 0
+           },
+           location: [1]:517..528 from 0
+         }
+       ],
+       order: "ordered"
++    },
++    GenericIr {
++      desc: "to_stdout",
++      store: {
++        op: {
++          path: [
++            `to_stdout` @ [1]:528..528 from 0
++          ],
++          ref: std::to_stdout/op
++        },
++        args: [
++          
++        ],
++        named_args: [
++          
++        ]
++      },
++      filter: [
++        
++      ],
++      order: "ordered"
+     }
+   ],
+   definition_location: [1]:338..528 from 0
+ }

@@ -78,7 +78,7 @@ struct ScanOptions {
   /// TQL predicates translated conservatively into Iceberg filter expressions
   /// for manifest and data-file pruning. Residual filters are always ignored
   /// because Tenzir runs exact TQL filters locally.
-  ir::OptimizeFilter filter;
+  std::vector<ast::expression> filter;
   /// Whether `plan_snapshot_scan` may answer a local scan without a filter and
   /// without columns from table metadata, as one synthetic task instead of one
   /// task per data file. Callers that resume from checkpoints must persist

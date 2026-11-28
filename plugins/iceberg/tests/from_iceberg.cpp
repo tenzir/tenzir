@@ -824,7 +824,7 @@ auto set_filter_arg(Description const& desc, Any& args, std::string_view source)
   REQUIRE(expr);
   REQUIRE(resolve_entities(*expr, ExternPrelude::empty(), ctx));
   REQUIRE(desc.set_filter.has_value());
-  (*desc.set_filter)(args, ir::OptimizeFilter{std::move(*expr)});
+  (*desc.set_filter)(args, std::vector<ast::expression>{std::move(*expr)});
 }
 
 auto ids_between(int64_t first, int64_t last) -> std::vector<int64_t> {

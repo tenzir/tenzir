@@ -1,0 +1,15 @@
+// Processing-time streaming left join with `pick="latest"` has `zero_or_one`
+// on the left leg (buffered keyed rows may stay pending while a later
+// ineligible-key row emits and downstream cancels via `head`). Fallible
+// predicates stay behind, infallible predicates (including non-duplicable
+// `(move tag) == "a"`) push left, and `head` is withheld.
+export
+join id == uid, within=5m, kind="left", pick="latest", into=r {
+  export
+}
+where s.slice(stride=-1) == [1] or random() < 0.5
+where s.slice(stride=-1) == [1]
+where (move tag) == "a"
+where id == 1
+select id, role=r.role?
+head 2

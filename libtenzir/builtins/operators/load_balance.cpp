@@ -433,19 +433,21 @@ public:
     for (auto const& let : pipe_.inner.lets) {
       touched.let_ids.push_back(let.id);
     }
-    auto [independent, dependent]
-      = ir::split_filter_by_dependents(std::move(sub.filter), touched);
-    for (auto const& expr : dependent) {
-      ir::add_refs_to_projection(sub.projection, expr);
+    auto const traits = ir::PushdownTraits::one_to_one(
+      /*preserves_prefix=*/false);
+    auto part = ir::partition_filter(std::move(sub.filter), traits, octx.reg,
+                                     touched, sub.limit);
+    for (auto const& clause : part.kept) {
+      ir::add_refs_to_projection(sub.projection, clause.expr());
     }
-    pipe_.inner.prepend(std::move(dependent), octx.reg);
+    pipe_.inner.prepend(std::move(part.kept), octx.reg);
     auto replacement = ir::pipeline{};
     replacement.operators.push_back(std::move(*this).move());
     return {
-      .filter = std::move(independent),
+      .filter = std::move(part.pushed),
       .order = EventOrder::unordered,
       .replacement = std::move(replacement),
-      .limit = None{},
+      .limit = part.limit,
       .projection = std::move(sub.projection),
     };
   }

@@ -228,7 +228,7 @@ auto field_path_of(std::initializer_list<std::string_view> segments)
   return std::move(*fp);
 }
 
-auto parse_filter(std::string_view source) -> ir::OptimizeFilter {
+auto parse_filter(std::string_view source) -> std::vector<ast::expression> {
   auto dh = null_diagnostic_handler{};
   auto sp = session_provider::make(dh, test::builtin_registry());
   auto ctx = sp.as_session();
@@ -236,7 +236,7 @@ auto parse_filter(std::string_view source) -> ir::OptimizeFilter {
     = parse_expression_with_location_override(source, location::unknown, ctx);
   REQUIRE(expr);
   REQUIRE(resolve_entities(*expr, ExternPrelude::empty(), ctx));
-  return ir::OptimizeFilter{std::move(*expr)};
+  return std::vector<ast::expression>{std::move(*expr)};
 }
 
 struct CollectedRows {

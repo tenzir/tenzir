@@ -95,7 +95,7 @@ auto slice_from(int64_t start) -> table_slice {
 
 TEST("reader projection includes filter columns and retains top-level "
      "records") {
-  auto filter = ir::OptimizeFilter{};
+  auto filter = std::vector<ast::expression>{};
   filter.push_back(expression_from("nested.x >= 4"));
   auto result = pushdown::read_projection(projection_from("id"), filter);
   REQUIRE(result);
@@ -121,7 +121,7 @@ TEST("named arguments label parameters rather than reference fields") {
 
 TEST("reader projection tracks function arguments and stays conservative on "
      "whole events and dynamic indices") {
-  auto filter = ir::OptimizeFilter{};
+  auto filter = std::vector<ast::expression>{};
   filter.push_back(expression_from("string(other) == \"4\""));
   auto columns = pushdown::read_projection(projection_from("id"), filter);
   REQUIRE(columns);
@@ -138,7 +138,7 @@ TEST("reader projection tracks function arguments and stays conservative on "
 
 TEST("path-preserving reader projection keeps nested paths and filter "
      "fields") {
-  auto filter = ir::OptimizeFilter{};
+  auto filter = std::vector<ast::expression>{};
   filter.push_back(expression_from("nested.y >= 4"));
   auto result
     = pushdown::read_projection_paths(projection_from("nested.x"), filter);
@@ -160,7 +160,7 @@ TEST("path-preserving reader projection keeps nested paths and filter "
 }
 
 TEST("reader limit counts matching rows across batches") {
-  auto filter = ir::OptimizeFilter{};
+  auto filter = std::vector<ast::expression>{};
   filter.push_back(expression_from("id >= 4"));
   auto remaining = Option<uint64_t>{3};
   auto dh = collecting_diagnostic_handler{};
@@ -251,7 +251,7 @@ TEST("projection intersection compares path segments rather than dotted "
 TEST("refined reader projection includes accumulated filter dependencies") {
   auto projection = projection_from({"id", "unused"});
   ir::intersect_projection(projection, projection_from("id"));
-  auto filter = ir::OptimizeFilter{};
+  auto filter = std::vector<ast::expression>{};
   filter.push_back(expression_from("nested.x >= 4"));
   filter.push_back(expression_from("other == 1"));
   auto columns = pushdown::read_projection(projection, filter);
@@ -265,7 +265,8 @@ TEST("runtime reader planning preserves pushed hints including after "
   auto provider = session_provider::make(dh, test::builtin_registry());
   auto ctx = base_ctx{dh, provider.as_session().reg()};
   auto filter = ir::OptimizeFilter{};
-  filter.push_back(expression_from("nested.x >= 4"));
+  filter.push_back(ir::FilterClause::make(expression_from("nested.x >= 4"),
+                                          test::builtin_registry()));
   auto optimized = compile_reader(ctx).optimize(
     ir::OptimizeRequest{.filter = std::move(filter),
                         .order = EventOrder::ordered,
@@ -295,8 +296,10 @@ TEST("repeated reader optimization accumulates all inputs across "
   auto dh = collecting_diagnostic_handler{};
   auto provider = session_provider::make(dh, test::builtin_registry());
   auto ctx = base_ctx{dh, provider.as_session().reg()};
-  auto first = expression_from("nested.x >= 4");
-  auto second = expression_from("id <= 7");
+  auto first = ir::FilterClause::make(expression_from("nested.x >= 4"),
+                                      test::builtin_registry());
+  auto second = ir::FilterClause::make(expression_from("id <= 7"),
+                                       test::builtin_registry());
   auto expected = compile_reader(ctx).optimize(
     ir::OptimizeRequest{.filter = {first, second},
                         .order = EventOrder::unordered,

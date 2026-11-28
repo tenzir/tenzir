@@ -24,7 +24,7 @@ namespace tenzir::plugins::iceberg {
 /// `filter` in TQL (or emit a runtime warning/diagnostic when evaluated in
 /// TQL), the returned expression must NOT cause Iceberg's evaluators to prune
 /// that manifest or data file. Every predicate still runs locally in Tenzir.
-auto translate_filter(ir::OptimizeFilter const& filter,
+auto translate_filter(std::vector<ast::expression> const& filter,
                       ::iceberg::Schema const& schema)
   -> std::shared_ptr<::iceberg::Expression>;
 
@@ -34,7 +34,7 @@ auto translate_filter(ir::OptimizeFilter const& filter,
 /// tightens from optional to required along any segment of the path stays
 /// conservative. Use this when the scan binds the expression against another
 /// schema than the one whose names the events carry.
-auto translate_filter(ir::OptimizeFilter const& filter,
+auto translate_filter(std::vector<ast::expression> const& filter,
                       ::iceberg::Schema const& schema,
                       ::iceberg::Schema const& bind_schema)
   -> std::shared_ptr<::iceberg::Expression>;

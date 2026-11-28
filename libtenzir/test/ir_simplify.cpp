@@ -60,8 +60,16 @@ auto render(std::string_view source) -> std::string {
 
 auto render_chain(ir::OptimizeFilter const& filter) -> std::string {
   auto result = std::string{};
-  for (auto const& predicate : filter) {
-    result += fmt::format("{:?}\n", predicate);
+  for (auto const& clause : filter) {
+    result += fmt::format("{:?}\n", clause.expr());
+  }
+  return result;
+}
+
+auto render_exprs(std::vector<ast::expression> const& exprs) -> std::string {
+  auto result = std::string{};
+  for (auto const& expr : exprs) {
+    result += fmt::format("{:?}\n", expr);
   }
   return result;
 }
@@ -70,10 +78,23 @@ auto parse_chain(std::vector<std::string_view> const& sources)
   -> ir::OptimizeFilter {
   auto filter = ir::OptimizeFilter{};
   for (auto source : sources) {
-    filter.push_back(parse(source));
+    filter.push_back(
+      ir::FilterClause::make(parse(source), test::builtin_registry()));
   }
   return filter;
 }
+
+auto to_clauses(std::vector<ast::expression> exprs) -> ir::OptimizeFilter {
+  auto result = ir::OptimizeFilter{};
+  result.reserve(exprs.size());
+  for (auto& expr : exprs) {
+    result.push_back(
+      ir::FilterClause::make(std::move(expr), test::builtin_registry()));
+  }
+  return result;
+}
+
+inline constexpr auto one_to_one_traits = ir::PushdownTraits::one_to_one();
 
 auto simplify_filter(std::vector<std::string_view> const& sources)
   -> std::string {
@@ -125,7 +146,8 @@ auto simplify_filter_with_secret(std::vector<std::string_view> const& sources)
   -> std::string {
   auto filter = ir::OptimizeFilter{};
   for (auto source : sources) {
-    filter.push_back(parse_with_secret(source));
+    filter.push_back(ir::FilterClause::make(parse_with_secret(source),
+                                            test::builtin_registry()));
   }
   return render_chain(
     ir::simplify_filter(std::move(filter), test::builtin_registry()));
@@ -299,8 +321,11 @@ TEST("branch lifting keeps constants that the evaluator rejects") {
     not ir::analyze(parse_with_secret("{a: s} == x"), reg).is_tql_infallible());
   CHECK(
     not ir::analyze(parse_with_secret("[s] == x"), reg).is_tql_infallible());
-  auto chain = ir::OptimizeFilter{parse("x == 1"), parse_with_secret("s == y")};
-  CHECK_EQUAL(fmt::format("{:?}", ir::conjoin_filter(std::move(chain), reg)),
+  auto chain = ir::OptimizeFilter{
+    ir::FilterClause::make(parse("x == 1"), reg),
+    ir::FilterClause::make(parse_with_secret("s == y"), reg),
+  };
+  CHECK_EQUAL(fmt::format("{:?}", ir::conjoin_filter(std::move(chain))),
               render_with_secret("s == y if x == 1 else false"));
 }
 
@@ -323,10 +348,13 @@ TEST("simplify keeps constants that the evaluator rejects") {
   CHECK_EQUAL(simplify_with_secret("s and true"), render_with_secret("s"));
   CHECK_EQUAL(simplify_with_secret("(null else s) == x"),
               render_with_secret("s == x"));
-  CHECK_EQUAL(simplify_filter_with_secret({"s", "x == 1", "false", "s"}),
-              render_chain(ir::OptimizeFilter{parse_with_secret("s"),
-                                              parse("false"),
-                                              parse_with_secret("s")}));
+  CHECK_EQUAL(
+    simplify_filter_with_secret({"s", "x == 1", "false", "s"}),
+    render_chain(ir::OptimizeFilter{
+      ir::FilterClause::make(parse_with_secret("s"), test::builtin_registry()),
+      ir::FilterClause::make(parse("false"), test::builtin_registry()),
+      ir::FilterClause::make(parse_with_secret("s"), test::builtin_registry()),
+    }));
 }
 
 TEST("simplify keeps assignments in place of values") {
@@ -414,22 +442,23 @@ TEST("substitution stops when the predicate grows beyond the bound") {
     }
     return ast::binary_expr{field.inner(), ast::binary_op::add, parse("y.z")};
   };
-  auto predicate = parse("x == 1");
+  auto predicate
+    = ir::FilterClause::make(parse("x == 1"), test::builtin_registry());
   auto steps = 0;
   while (true) {
-    auto split = ir::split_filter_by_substitution(
-      {predicate}, test::builtin_registry(), growing);
-    if (split.independent.empty()) {
+    auto part = ir::partition_filter_by_substitution(
+      {predicate}, one_to_one_traits, test::builtin_registry(), growing);
+    if (part.pushed.empty()) {
       break;
     }
-    predicate = std::move(split.independent.front());
+    predicate = std::move(part.pushed.front());
     ++steps;
   }
   // After `n` steps, the predicate has `3n + 3` nodes, and the bound is 4096
   // nodes.
   auto const& reg = test::builtin_registry();
   CHECK_EQUAL(steps, 1364);
-  CHECK_EQUAL(ir::analyze(predicate, reg).node_count, uint32_t{4095});
+  CHECK_EQUAL(predicate.props().node_count, uint32_t{4095});
   // A substitution that does not grow the predicate may exceed the bound.
   auto const rename = [](ast::field_path const&) -> Option<ast::expression> {
     return ast::root_field{ast::identifier{"y", location::unknown}};
@@ -439,12 +468,13 @@ TEST("substitution stops when the predicate grows beyond the bound") {
     large = ast::binary_expr{large, ast::binary_op::add, large};
   }
   large = ast::binary_expr{large, ast::binary_op::eq, parse("1")};
-  REQUIRE_GREATER(ir::analyze(large, reg).node_count, uint32_t{4096});
-  auto split = ir::split_filter_by_substitution(
-    {large}, test::builtin_registry(), rename);
-  REQUIRE_EQUAL(split.independent.size(), size_t{1});
-  CHECK_EQUAL(ir::analyze(split.independent.front(), reg).node_count,
-              ir::analyze(large, reg).node_count);
+  auto large_clause = ir::FilterClause::make(large, reg);
+  REQUIRE_GREATER(large_clause.props().node_count, uint32_t{4096});
+  auto part = ir::partition_filter_by_substitution(
+    {large_clause}, one_to_one_traits, reg, rename);
+  REQUIRE_EQUAL(part.pushed.size(), size_t{1});
+  CHECK_EQUAL(part.pushed.front().props().node_count,
+              large_clause.props().node_count);
 }
 
 TEST("plain and cheap expressions") {
@@ -481,12 +511,12 @@ TEST("substitution copies plain values freely") {
   auto const rename = [](ast::field_path const&) -> Option<ast::expression> {
     return parse("y.z");
   };
-  auto split = ir::split_filter_by_substitution(
-    parse_chain({"x == 1 or x == 2", "x != 3"}), test::builtin_registry(),
-    rename);
-  CHECK_EQUAL(render_chain(split.independent),
+  auto part = ir::partition_filter_by_substitution(
+    parse_chain({"x == 1 or x == 2", "x != 3"}), one_to_one_traits,
+    test::builtin_registry(), rename);
+  CHECK_EQUAL(render_chain(part.pushed),
               render_filter({"y.z == 1 or y.z == 2", "y.z != 3"}));
-  CHECK(split.dependent.empty());
+  CHECK(part.kept.empty());
 }
 
 TEST("substitution copies literals of constants freely") {
@@ -498,27 +528,27 @@ TEST("substitution copies literals of constants freely") {
     }
     return field.inner();
   };
-  auto split = ir::split_filter_by_substitution(
+  auto part = ir::partition_filter_by_substitution(
     parse_chain({R"(m.profiles == ["a"] or m.profiles == ["b"])",
                  R"(x in m.profiles or y in m.profiles)"}),
-    test::builtin_registry(), literal);
-  CHECK_EQUAL(split.independent.size(), size_t{2});
-  CHECK(split.dependent.empty());
+    one_to_one_traits, test::builtin_registry(), literal);
+  CHECK_EQUAL(part.pushed.size(), size_t{2});
+  CHECK(part.kept.empty());
 }
 
 TEST("substitution does not copy expensive function calls") {
   auto const call = [](ast::field_path const&) -> Option<ast::expression> {
     return parse("y.parse_json()");
   };
-  auto split = ir::split_filter_by_substitution(parse_chain({"x == 1"}),
-                                                test::builtin_registry(), call);
-  CHECK(split.independent.empty());
-  CHECK_EQUAL(render_chain(split.dependent), render_filter({"x == 1"}));
+  auto part = ir::partition_filter_by_substitution(
+    parse_chain({"x == 1"}), one_to_one_traits, test::builtin_registry(), call);
+  CHECK(part.pushed.empty());
+  CHECK_EQUAL(render_chain(part.kept), render_filter({"x == 1"}));
   // This holds below an expensive call that the predicate makes already.
-  split = ir::split_filter_by_substitution(
-    parse_chain({R"(x.replace("a", "b") == "c")"}), test::builtin_registry(),
-    call);
-  CHECK(split.independent.empty());
+  part = ir::partition_filter_by_substitution(
+    parse_chain({R"(x.replace("a", "b") == "c")"}), one_to_one_traits,
+    test::builtin_registry(), call);
+  CHECK(part.pushed.empty());
   // An expensive part that the substitution makes constant does not make up
   // for one that it copies.
   auto const mixed
@@ -528,30 +558,32 @@ TEST("substitution does not copy expensive function calls") {
     }
     return parse("raw.parse_json()");
   };
-  split = ir::split_filter_by_substitution(
-    parse_chain({"y.foo == 1 and x.parse_json() == [1]"}),
+  part = ir::partition_filter_by_substitution(
+    parse_chain({"y.foo == 1 and x.parse_json() == [1]"}), one_to_one_traits,
     test::builtin_registry(), mixed);
-  CHECK(split.independent.empty());
+  CHECK(part.pushed.empty());
   // A format string is expensive as well.
   auto const format = [](ast::field_path const&) -> Option<ast::expression> {
     return parse(R"(f"{y}")");
   };
-  split = ir::split_filter_by_substitution(parse_chain({R"(x == "a")"}),
-                                           test::builtin_registry(), format);
-  CHECK(split.independent.empty());
+  part = ir::partition_filter_by_substitution(parse_chain({R"(x == "a")"}),
+                                              one_to_one_traits,
+                                              test::builtin_registry(), format);
+  CHECK(part.pushed.empty());
   // A cheap function call counts as a computed value.
   auto const conversion
     = [](ast::field_path const&) -> Option<ast::expression> {
     return parse("y.ip()");
   };
-  split = ir::split_filter_by_substitution(
-    parse_chain({"x == 1.2.3.4"}), test::builtin_registry(), conversion);
-  CHECK_EQUAL(render_chain(split.independent),
-              render_filter({"y.ip() == 1.2.3.4"}));
-  split = ir::split_filter_by_substitution(
-    parse_chain({"x == 1.2.3.4 or x == 5.6.7.8"}), test::builtin_registry(),
-    conversion);
-  CHECK(split.independent.empty());
+  part = ir::partition_filter_by_substitution(parse_chain({"x == 1.2.3.4"}),
+                                              one_to_one_traits,
+                                              test::builtin_registry(),
+                                              conversion);
+  CHECK_EQUAL(render_chain(part.pushed), render_filter({"y.ip() == 1.2.3.4"}));
+  part = ir::partition_filter_by_substitution(
+    parse_chain({"x == 1.2.3.4 or x == 5.6.7.8"}), one_to_one_traits,
+    test::builtin_registry(), conversion);
+  CHECK(part.pushed.empty());
 }
 
 TEST("substitution reads a described member of an expensive value once") {
@@ -561,15 +593,15 @@ TEST("substitution reads a described member of an expensive value once") {
     return parse(
       fmt::format("ocsf_cast(this).{}", field.path().back().id.name));
   };
-  auto split = ir::split_filter_by_substitution(
+  auto part = ir::partition_filter_by_substitution(
     parse_chain({"x.activity_id == 1", "x.severity_id == 2"}),
-    test::builtin_registry(), cast);
-  CHECK_EQUAL(split.independent.size(), size_t{2});
-  CHECK(split.dependent.empty());
-  split = ir::split_filter_by_substitution(parse_chain({"x.activity_id == 1 or "
-                                                        "x.activity_id == 2"}),
-                                           test::builtin_registry(), cast);
-  CHECK(split.independent.empty());
+    one_to_one_traits, test::builtin_registry(), cast);
+  CHECK_EQUAL(part.pushed.size(), size_t{2});
+  CHECK(part.kept.empty());
+  part = ir::partition_filter_by_substitution(
+    parse_chain({"x.activity_id == 1 or x.activity_id == 2"}),
+    one_to_one_traits, test::builtin_registry(), cast);
+  CHECK(part.pushed.empty());
 }
 
 TEST("substitution copies a computed value at most once") {
@@ -588,48 +620,57 @@ TEST("substitution copies a computed value at most once") {
     }
     return field.inner();
   };
-  auto split = ir::split_filter_by_substitution(
-    parse_chain({"x == 1", "z == 2"}), test::builtin_registry(), computed);
-  CHECK_EQUAL(render_chain(split.independent),
-              render_filter({"y + 1 == 1", "z == 2"}));
-  CHECK(split.dependent.empty());
-  // Only the first predicate that reads `x` moves.
-  split = ir::split_filter_by_substitution(
-    parse_chain({"x > 1", "x < 10", "z == 2"}), test::builtin_registry(),
-    computed);
-  CHECK_EQUAL(render_chain(split.independent),
-              render_filter({"y + 1 > 1", "z == 2"}));
-  CHECK_EQUAL(render_chain(split.dependent), render_filter({"x < 10"}));
-  // A predicate that stays for another reason does not count as a read.
-  split = ir::split_filter_by_substitution(
-    parse_chain({"p == 1", "x.int() == 1", "x == 2"}), test::builtin_registry(),
-    computed);
-  CHECK_EQUAL(render_chain(split.independent), render_filter({"y + 1 == 2"}));
-  CHECK_EQUAL(render_chain(split.dependent),
-              render_filter({"p == 1", "x.int() == 1"}));
-  split = ir::split_filter_by_substitution(parse_chain({"x == 1 or x == 2"}),
+  auto part
+    = ir::partition_filter_by_substitution(parse_chain({"x == 1", "z == 2"}),
+                                           one_to_one_traits,
                                            test::builtin_registry(), computed);
-  CHECK(split.independent.empty());
+  CHECK_EQUAL(render_chain(part.pushed),
+              render_filter({"y + 1 == 1", "z == 2"}));
+  CHECK(part.kept.empty());
+  // Only the first predicate that reads `x` moves.
+  part = ir::partition_filter_by_substitution(
+    parse_chain({"x > 1", "x < 10", "z == 2"}), one_to_one_traits,
+    test::builtin_registry(), computed);
+  CHECK_EQUAL(render_chain(part.pushed),
+              render_filter({"y + 1 > 1", "z == 2"}));
+  CHECK_EQUAL(render_chain(part.kept), render_filter({"x < 10"}));
+  // A predicate that stays for another reason does not count as a read.
+  part = ir::partition_filter_by_substitution(
+    parse_chain({"p == 1", "x.int() == 1", "x == 2"}), one_to_one_traits,
+    test::builtin_registry(), computed);
+  CHECK_EQUAL(render_chain(part.pushed), render_filter({"y + 1 == 2"}));
+  CHECK_EQUAL(render_chain(part.kept),
+              render_filter({"p == 1", "x.int() == 1"}));
+  part
+    = ir::partition_filter_by_substitution(parse_chain({"x == 1 or x == 2"}),
+                                           one_to_one_traits,
+                                           test::builtin_registry(), computed);
+  CHECK(part.pushed.empty());
   // Members of the same computed value read it as well.
-  split = ir::split_filter_by_substitution(
-    parse_chain({"w.a == 1 or w.b == 2"}), test::builtin_registry(), computed);
-  CHECK(split.independent.empty());
+  part = ir::partition_filter_by_substitution(
+    parse_chain({"w.a == 1 or w.b == 2"}), one_to_one_traits,
+    test::builtin_registry(), computed);
+  CHECK(part.pushed.empty());
   // Doubling the field in every step therefore stops after one step.
   auto const doubling
     = [](ast::field_path const& field) -> Option<ast::expression> {
     return ast::binary_expr{field.inner(), ast::binary_op::add, field.inner()};
   };
-  split = ir::split_filter_by_substitution(parse_chain({"x == 1"}),
+  part
+    = ir::partition_filter_by_substitution(parse_chain({"x == 1"}),
+                                           one_to_one_traits,
                                            test::builtin_registry(), doubling);
-  REQUIRE_EQUAL(split.independent.size(), size_t{1});
-  split = ir::split_filter_by_substitution(std::move(split.independent),
+  REQUIRE_EQUAL(part.pushed.size(), size_t{1});
+  part
+    = ir::partition_filter_by_substitution(std::move(part.pushed),
+                                           one_to_one_traits,
                                            test::builtin_registry(), doubling);
-  CHECK(split.independent.empty());
+  CHECK(part.pushed.empty());
 }
 
 TEST("split conjunctions") {
   auto const split = [](std::string_view source) {
-    return render_chain(ir::split_conjunction(parse(source)));
+    return render_exprs(ir::split_conjunction(parse(source)));
   };
   CHECK_EQUAL(split("x == 1"), render_filter({"x == 1"}));
   CHECK_EQUAL(split("a and b"), render_filter({"a", "b"}));
@@ -651,18 +692,17 @@ TEST("split conjunctions move the operands that a substitution rewrites") {
     }
     return field.inner();
   };
-  auto split = ir::split_filter_by_substitution(
-    ir::split_conjunction(parse("x == 1 and t > 0 and y == 2")),
-    test::builtin_registry(), keep_others);
-  CHECK_EQUAL(render_chain(split.independent),
-              render_filter({"x == 1", "y == 2"}));
-  CHECK_EQUAL(render_chain(split.dependent), render_filter({"t > 0"}));
+  auto part = ir::partition_filter_by_substitution(
+    to_clauses(ir::split_conjunction(parse("x == 1 and t > 0 and y == 2"))),
+    one_to_one_traits, test::builtin_registry(), keep_others);
+  CHECK_EQUAL(render_chain(part.pushed), render_filter({"x == 1", "y == 2"}));
+  CHECK_EQUAL(render_chain(part.kept), render_filter({"t > 0"}));
   // An operand that could fail stays behind one that stays.
-  split = ir::split_filter_by_substitution(
-    ir::split_conjunction(parse("t > 0 and x.length() == 1")),
-    test::builtin_registry(), keep_others);
-  CHECK(split.independent.empty());
-  CHECK_EQUAL(render_chain(split.dependent),
+  part = ir::partition_filter_by_substitution(
+    to_clauses(ir::split_conjunction(parse("t > 0 and x.length() == 1"))),
+    one_to_one_traits, test::builtin_registry(), keep_others);
+  CHECK(part.pushed.empty());
+  CHECK_EQUAL(render_chain(part.kept),
               render_filter({"t > 0", "x.length() == 1"}));
 }
 
@@ -672,16 +712,18 @@ TEST("predicates that could fail stay behind the ones that stay") {
   // `c` drops.
   auto const touched = ast::collect_refs(parse("c"));
   REQUIRE(touched);
-  auto split = ir::split_filter_by_dependents(
-    parse_chain({"c", "x.slice(stride=-1) == \"\"", "y == 1"}), *touched);
-  CHECK_EQUAL(render_chain(split.independent), render_filter({"y == 1"}));
-  CHECK_EQUAL(render_chain(split.dependent),
+  auto part = ir::partition_filter(
+    parse_chain({"c", "x.slice(stride=-1) == \"\"", "y == 1"}),
+    one_to_one_traits, test::builtin_registry(), *touched);
+  CHECK_EQUAL(render_chain(part.pushed), render_filter({"y == 1"}));
+  CHECK_EQUAL(render_chain(part.kept),
               render_filter({"c", "x.slice(stride=-1) == \"\""}));
-  split = ir::split_filter_by_dependents(
-    parse_chain({"x.slice(stride=-1) == \"\"", "c"}), *touched);
-  CHECK_EQUAL(render_chain(split.independent),
+  part = ir::partition_filter(parse_chain({"x.slice(stride=-1) == \"\"", "c"}),
+                              one_to_one_traits, test::builtin_registry(),
+                              *touched);
+  CHECK_EQUAL(render_chain(part.pushed),
               render_filter({"x.slice(stride=-1) == \"\""}));
-  CHECK_EQUAL(render_chain(split.dependent), render_filter({"c"}));
+  CHECK_EQUAL(render_chain(part.kept), render_filter({"c"}));
   // The same holds for a substitution that has no replacement for `c`.
   auto const keep_others
     = [](ast::field_path const& field) -> Option<ast::expression> {
@@ -690,11 +732,11 @@ TEST("predicates that could fail stay behind the ones that stay") {
     }
     return field.inner();
   };
-  split = ir::split_filter_by_substitution(
+  part = ir::partition_filter_by_substitution(
     parse_chain({"c", "x.slice(stride=-1) == \"\"", "y == 1"}),
-    test::builtin_registry(), keep_others);
-  CHECK_EQUAL(render_chain(split.independent), render_filter({"y == 1"}));
-  CHECK_EQUAL(render_chain(split.dependent),
+    one_to_one_traits, test::builtin_registry(), keep_others);
+  CHECK_EQUAL(render_chain(part.pushed), render_filter({"y == 1"}));
+  CHECK_EQUAL(render_chain(part.kept),
               render_filter({"c", "x.slice(stride=-1) == \"\""}));
 }
 
@@ -733,44 +775,45 @@ TEST("simplify keeps fields of call results that it cannot rewrite") {
   CHECK_EQUAL(simplify("merge(x, y).a == 1"), render("merge(x, y).a == 1"));
 }
 
-TEST("split_filter_by_rewrite enforces rejection, size bound, and "
+TEST("partition_filter rewrite enforces rejection, size bound, and "
      "infallibility") {
+  auto const& reg = test::builtin_registry();
   // Rejected predicates stay unchanged; infallible predicates after them move
   // while fallible ones stay behind.
-  auto const rewrite
-    = [](ast::expression const& expr) -> Option<ast::expression> {
-    if (auto const* field = try_as<ast::root_field>(expr);
+  auto const rewrite = [](ir::FilterClause const& clause) -> ir::FilterRewrite {
+    if (auto const* field = try_as<ast::root_field>(clause.expr());
         field and field->id.name == "c") {
-      return None{};
+      return ir::FilterRewrite::keep();
     }
-    return expr;
+    return ir::FilterRewrite::pass_through();
   };
-  auto split = ir::split_filter_by_rewrite(
-    parse_chain({"c", R"(x.slice(stride=-1) == "")", "y == 1"}), rewrite);
-  CHECK_EQUAL(render_chain(split.independent), render_filter({"y == 1"}));
-  CHECK_EQUAL(render_chain(split.dependent),
+  auto part = ir::partition_filter(
+    parse_chain({"c", R"(x.slice(stride=-1) == "")", "y == 1"}),
+    one_to_one_traits, reg, rewrite);
+  CHECK_EQUAL(render_chain(part.pushed), render_filter({"y == 1"}));
+  CHECK_EQUAL(render_chain(part.kept),
               render_filter({"c", R"(x.slice(stride=-1) == "")"}));
   // Repeated growth stops at `max_rewritten_predicate_size`.
   auto const guard_step
-    = [](ast::expression const& expr) -> Option<ast::expression> {
-    return ast::binary_expr{
+    = [](ir::FilterClause const& clause) -> ir::FilterRewrite {
+    return ir::FilterRewrite::rewritten(ast::binary_expr{
       ast::binary_expr{ast::constant{false, location::unknown},
                        ast::binary_op::if_, parse(R"(x == "-")")},
-      ast::binary_op::else_, expr};
+      ast::binary_op::else_, clause.expr()});
   };
-  auto predicate = parse("x != null");
+  auto predicate = ir::FilterClause::make(parse("x != null"), reg);
   auto steps = size_t{0};
   while (true) {
-    auto step = ir::split_filter_by_rewrite({predicate}, guard_step);
-    if (step.independent.empty()) {
+    auto step
+      = ir::partition_filter({predicate}, one_to_one_traits, reg, guard_step);
+    if (step.pushed.empty()) {
       break;
     }
-    predicate = std::move(step.independent.front());
+    predicate = std::move(step.pushed.front());
     ++steps;
   }
-  auto const& reg = test::builtin_registry();
   CHECK_GREATER(steps, size_t{0});
-  CHECK_LESS_EQUAL(ir::analyze(predicate, reg).node_count,
+  CHECK_LESS_EQUAL(predicate.props().node_count,
                    ir::max_rewritten_predicate_size);
   // A non-growing rewrite is allowed even above the bound.
   auto large = parse("x");
@@ -778,12 +821,16 @@ TEST("split_filter_by_rewrite enforces rejection, size bound, and "
     large = ast::binary_expr{large, ast::binary_op::add, large};
   }
   large = ast::binary_expr{large, ast::binary_op::eq, parse("1")};
-  REQUIRE_GREATER(ir::analyze(large, reg).node_count,
+  auto large_clause = ir::FilterClause::make(large, reg);
+  REQUIRE_GREATER(large_clause.props().node_count,
                   ir::max_rewritten_predicate_size);
-  split = ir::split_filter_by_rewrite({large}, rewrite);
-  REQUIRE_EQUAL(split.independent.size(), size_t{1});
-  CHECK_EQUAL(ir::analyze(split.independent.front(), reg).node_count,
-              ir::analyze(large, reg).node_count);
+  part = ir::partition_filter(
+    {large_clause}, one_to_one_traits, reg, [](ir::FilterClause const& clause) {
+      return ir::FilterRewrite::rewritten(clause.expr());
+    });
+  REQUIRE_EQUAL(part.pushed.size(), size_t{1});
+  CHECK_EQUAL(part.pushed.front().props().node_count,
+              large_clause.props().node_count);
 }
 
 TEST("long chains of replace operators stay within the size bound") {
@@ -812,10 +859,9 @@ TEST("long chains of replace operators stay within the size bound") {
     source += "where x != null\n";
     return source;
   };
-  auto const& reg = test::builtin_registry();
   auto opt = optimize(make_distinct(100));
   REQUIRE_EQUAL(opt.filter.size(), size_t{1});
-  CHECK_LESS_EQUAL(ir::analyze(opt.filter.front(), reg).node_count,
+  CHECK_LESS_EQUAL(opt.filter.front().props().node_count,
                    ir::max_rewritten_predicate_size);
   opt = optimize(make_distinct(750));
   CHECK(opt.filter.empty());
@@ -838,7 +884,7 @@ TEST("long chains of replace operators stay within the size bound") {
   folding += "where x == \"a\"\n";
   opt = optimize(folding);
   REQUIRE_EQUAL(opt.filter.size(), size_t{1});
-  CHECK_EQUAL(ir::analyze(opt.filter.front(), reg).node_count, uint32_t{3});
+  CHECK_EQUAL(opt.filter.front().props().node_count, uint32_t{3});
 }
 
 TEST("replace guarded conditionals preserve secret and cross-type semantics") {

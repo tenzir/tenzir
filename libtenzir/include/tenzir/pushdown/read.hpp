@@ -51,13 +51,13 @@ auto required_fields(ast::expression const& expr) -> std::vector<RequiredField>;
 /// Returns `None` when the reader must retain all columns, for example when
 /// the projection or a filter references `this` or an ambiguous index.
 auto read_projection(Option<ir::OptimizeProjection> projection,
-                     ir::OptimizeFilter const& filter)
+                     std::vector<ast::expression> const& filter)
   -> Option<std::vector<std::string>>;
 
 /// Like `read_projection`, but keeps complete field paths, for readers that
 /// can decode the fields of records selectively.
 auto read_projection_paths(Option<ir::OptimizeProjection> projection,
-                           ir::OptimizeFilter const& filter)
+                           std::vector<ast::expression> const& filter)
   -> Option<ir::OptimizeProjection>;
 
 /// Builds a decode projection tree covering `projection`, or returns `None`
@@ -68,7 +68,7 @@ auto make_projection_tree(Option<ir::OptimizeProjection> projection)
 /// Apply pushed-down filter predicates and then the remaining row limit.
 /// The limit counts only events that survive every predicate, and `remaining`
 /// is decremented by the number of rows returned.
-auto apply_read(table_slice slice, ir::OptimizeFilter const& filter,
+auto apply_read(table_slice slice, std::vector<ast::expression> const& filter,
                 Option<uint64_t>& remaining, base_ctx ctx) -> table_slice;
 
 /// Apply prepared predicates and the remaining limit by narrowing the active

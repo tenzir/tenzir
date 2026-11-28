@@ -339,7 +339,7 @@ public:
           });
       if (not all_empty) {
         auto const cond_props = ir::analyze(args_.condition, octx.reg);
-        if (cond_props.is_duplicable() and cond_props.is_cheap()) {
+        if (cond_props.can_duplicate(1)) {
           auto branches = std::vector<ir::RoutedBranch>{};
           branches.push_back({args_.condition, branch_filters[0]});
           branches.push_back({None{}, branch_filters[1]});
@@ -366,8 +366,8 @@ public:
     }
     auto replacement = std::vector<Box<ir::Operator>>{};
     replacement.push_back(std::move(*this).move());
-    for (auto& expr : kept) {
-      replacement.push_back(make_where_ir(std::move(expr), octx.reg));
+    for (auto& clause : kept) {
+      replacement.push_back(make_where_ir(std::move(clause), octx.reg));
     }
     // The branches may change the number of events, so no limit passes `if`.
     return {

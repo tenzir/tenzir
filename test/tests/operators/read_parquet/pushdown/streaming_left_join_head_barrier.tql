@@ -1,0 +1,13 @@
+// Barrier control for `streaming_left_join_head.tql`.
+from_file f"{env("READ_PUSHDOWN_ROOT")}/clean" {
+  read_parquet
+}
+optimize_barrier
+set k = null if id == 1 else id
+join k == id, within=1h, kind="left", into=r {
+  every 10ms {
+    from {id: 999}
+  }
+}
+select id, r
+head 1

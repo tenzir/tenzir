@@ -139,25 +139,23 @@ auto make_key(ast::expression const& expr) -> caf::byte_buffer {
 }
 
 auto keeps_none(ir::OptimizeFilter const& filter) -> bool {
-  return filter.size() == 1 and as_bool(filter.front()) == false;
+  return filter.size() == 1 and as_bool(filter.front().expr()) == false;
 }
 
 auto make_keys(ir::OptimizeFilter const& filter)
   -> std::vector<caf::byte_buffer> {
   auto keys = std::vector<caf::byte_buffer>{};
   keys.reserve(filter.size());
-  for (auto const& predicate : filter) {
-    keys.push_back(make_key(predicate));
+  for (auto const& clause : filter) {
+    keys.push_back(make_key(clause.expr()));
   }
   return keys;
 }
 
-auto filter_size(ir::OptimizeFilter const& filter, registry const& reg)
-  -> size_t {
+auto filter_size(ir::OptimizeFilter const& filter) -> size_t {
   auto result = size_t{0};
-  for (auto const& predicate : filter) {
-    result = detail::saturating_add<size_t>(
-      result, ir::analyze(predicate, reg).node_count);
+  for (auto const& clause : filter) {
+    result = detail::saturating_add<size_t>(result, clause.props().node_count);
   }
   return result;
 }
@@ -237,8 +235,8 @@ auto routing_predicate(ast::expression condition) -> ast::expression {
 
 auto filter_location(ir::OptimizeFilter const& filter) -> location {
   auto result = location::unknown;
-  for (auto const& predicate : filter) {
-    result = result.combine(predicate.get_location());
+  for (auto const& clause : filter) {
+    result = result.combine(clause.expr().get_location());
   }
   return result;
 }
@@ -294,7 +292,7 @@ auto ir::same_filter(OptimizeFilter const& lhs, OptimizeFilter const& rhs)
     return false;
   }
   for (auto i = size_t{0}; i < lhs.size(); ++i) {
-    if (make_key(lhs[i]) != make_key(rhs[i])) {
+    if (make_key(lhs[i].expr()) != make_key(rhs[i].expr())) {
       return false;
     }
   }
@@ -353,7 +351,7 @@ auto ir::lift_common_branch_filters(std::vector<OptimizeFilter>& filters,
     }
     if (not in_all
         or (not at_front_of_all
-            and not ir::analyze(first_filter[idx], reg).is_tql_infallible())) {
+            and not first_filter[idx].props().is_tql_infallible())) {
       ++idx;
       continue;
     }
@@ -376,7 +374,7 @@ auto ir::lift_branch_filters(std::vector<RoutedBranch> routed,
   for (auto& branch : routed) {
     auto const last = filters.size() + 1 == routed.size();
     TENZIR_ASSERT(last != branch.condition.has_value());
-    largest = std::max(largest, filter_size(branch.filter, reg));
+    largest = std::max(largest, filter_size(branch.filter));
     filters.push_back(std::move(branch.filter));
   }
   auto prefix = lift_common_branch_filters(filters, reg);
@@ -449,18 +447,19 @@ auto ir::lift_branch_filters(std::vector<RoutedBranch> routed,
     routed_filter = std::move(branches.back().filter);
   } else {
     auto rest_source = filter_location(branches.back().filter);
-    auto rest = conjoin_filter(std::move(branches.back().filter), reg);
+    auto rest = conjoin_filter(std::move(branches.back().filter));
     for (auto& branch : std::views::reverse(branches) | std::views::drop(1)) {
       auto condition = std::move(*branch.condition);
       auto const source = filter_location(branch.filter);
       if (as_bool(rest) == false) {
-        branch.filter.insert(branch.filter.begin(),
-                             routing_predicate(std::move(condition)));
+        branch.filter.insert(
+          branch.filter.begin(),
+          FilterClause::make(routing_predicate(std::move(condition)), reg));
         if (&branch == &branches.front()) {
           routed_filter = std::move(branch.filter);
           break;
         }
-        rest = conjoin_filter(std::move(branch.filter), reg);
+        rest = conjoin_filter(std::move(branch.filter));
         relocate(rest, source);
         rest_source = source;
       } else if (branch.filter.empty()) {
@@ -469,13 +468,13 @@ auto ir::lift_branch_filters(std::vector<RoutedBranch> routed,
                        rest_source);
       } else {
         rest_source = source.combine(rest_source);
-        rest = make_if_else(conjoin_filter(std::move(branch.filter), reg),
+        rest = make_if_else(conjoin_filter(std::move(branch.filter)),
                             std::move(condition), std::move(rest), source,
                             rest_source);
       }
     }
     if (routed_filter.empty()) {
-      routed_filter.push_back(std::move(rest));
+      routed_filter.push_back(FilterClause::make(std::move(rest), reg));
     }
   }
   auto result = std::move(prefix);
@@ -484,8 +483,7 @@ auto ir::lift_branch_filters(std::vector<RoutedBranch> routed,
   result.insert(result.end(), std::move_iterator{suffix.begin()},
                 std::move_iterator{suffix.end()});
   result = simplify_filter(std::move(result), reg);
-  if (filter_size(result, reg)
-      > std::max(max_rewritten_predicate_size, largest)) {
+  if (filter_size(result) > std::max(max_rewritten_predicate_size, largest)) {
     return None{};
   }
   return result;

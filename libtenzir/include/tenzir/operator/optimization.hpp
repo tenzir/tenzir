@@ -21,7 +21,7 @@ struct Order {
 struct Filter {
   /// Accepted predicates, in execution order. The runtime must enforce these:
   /// their downstream `where` operators have been removed.
-  ir::OptimizeFilter filter;
+  std::vector<ast::expression> filter;
 };
 
 struct Limit {

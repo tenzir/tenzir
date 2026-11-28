@@ -1,0 +1,9 @@
+// Barrier control for `set_unused_fallible_projection.tql`: blocking
+// projection pushdown before `set` must produce the exact same output.
+from_file f"{env("READ_PUSHDOWN_ROOT")}/clean" {
+  read_parquet
+}
+optimize_barrier
+set unused = "s".slice(stride=-1) if import_time? == null
+select id
+head 2

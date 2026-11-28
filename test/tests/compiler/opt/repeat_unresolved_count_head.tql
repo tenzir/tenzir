@@ -1,0 +1,10 @@
+// An unresolved `repeat $n` count stays an opaque barrier for both filters and
+// limits until instantiation, while forwarding the downstream projection
+// because `repeat` reads no fields.
+export
+each $n=n {
+  export
+  repeat $n
+  select y
+  head 2
+}

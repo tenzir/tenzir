@@ -42,8 +42,9 @@
 
 namespace tenzir {
 
-auto ir::split_conjunction(ast::expression predicate) -> OptimizeFilter {
-  auto result = OptimizeFilter{};
+auto ir::split_conjunction(ast::expression predicate)
+  -> std::vector<ast::expression> {
+  auto result = std::vector<ast::expression>{};
   // Visits the operands from left to right, which keeps their order.
   auto split = [&](this auto const& self, ast::expression expr) -> void {
     if (auto* binary = try_as<ast::binary_expr>(expr);
@@ -58,71 +59,50 @@ auto ir::split_conjunction(ast::expression predicate) -> OptimizeFilter {
   return result;
 }
 
-auto ir::split_filter(
-  ir::OptimizeFilter filter,
-  std::function<auto(ast::expression const&)->bool> const& movable)
-  -> ir::split_filter_result {
-  auto result = ir::split_filter_result{};
-  for (auto& expr : filter) {
-    // A predicate behind one that stays must not move past it if it could fail
-    // for the events that the other one drops.
-    if (not movable(expr)
-        or (not result.dependent.empty()
-            and not detail::analyze_expr_without_registry(expr)
-                      .is_tql_infallible())) {
-      result.dependent.push_back(std::move(expr));
-    } else {
-      result.independent.push_back(std::move(expr));
-    }
-  }
-  return result;
-}
-
-auto ir::split_filter_by_dependents(ir::OptimizeFilter filter,
-                                    const ast::ExprRefs& touched)
-  -> ir::split_filter_result {
-  if (touched.let_ids.empty() and touched.field_paths.empty()) {
-    return {.independent = std::move(filter), .dependent = {}};
-  }
-  return split_filter(std::move(filter), [&](ast::expression const& expr) {
-    auto refs = ast::collect_refs(expr);
-    return refs and not refs->overlaps(touched);
-  });
-}
-
-auto ir::split_filter_by_rewrite(
-  OptimizeFilter filter,
-  std::function<auto(ast::expression const&)->Option<ast::expression>> const&
-    rewrite) -> split_filter_result {
-  auto result = split_filter_result{};
-  for (auto& expr : filter) {
-    auto rewritten = rewrite(expr);
-    if (not rewritten) {
-      result.dependent.push_back(std::move(expr));
-      continue;
-    }
-    // A predicate that grows past the bound stays behind the operator.
-    auto const rewritten_props
-      = detail::analyze_expr_without_registry(*rewritten);
-    if (rewritten_props.node_count > max_rewritten_predicate_size
-        and rewritten_props.node_count
-              > detail::analyze_expr_without_registry(expr).node_count) {
-      result.dependent.push_back(std::move(expr));
-      continue;
-    }
-    // As in `split_filter`, a predicate must not move past one that stays if
-    // it could fail for the events that the other one drops.
-    if (not result.dependent.empty()
-        and not rewritten_props.is_tql_infallible()) {
-      result.dependent.push_back(std::move(expr));
-      continue;
-    }
-    result.independent.push_back(std::move(*rewritten));
-  }
-  return result;
-}
-
 namespace {
+
+/// Central legality predicate: whether a candidate clause (`cand_props`,
+/// originating from `orig_props`) may move upstream across an operator with
+/// `traits` when `any_kept` indicates whether an earlier clause in the chain
+/// stayed behind the operator.
+auto can_push_clause(ir::PushdownTraits traits, ir::ExprProps const& orig_props,
+                     ir::ExprProps const& cand_props, bool any_kept) -> bool {
+  TENZIR_ASSERT(traits.barrier == ir::FilterBarrier::none);
+  TENZIR_ASSERT(traits.cardinality != ir::OutputCardinality::none);
+  TENZIR_ASSERT(orig_props.node_count > 0);
+  TENZIR_ASSERT(cand_props.node_count > 0);
+  if (orig_props.has_non_value or orig_props.has_bare_assignment
+      or cand_props.has_non_value or cand_props.has_bare_assignment) {
+    return false;
+  }
+  if (traits.duplicates()
+      and not(orig_props.is_duplicable() and cand_props.is_duplicable())) {
+    return false;
+  }
+  if ((traits.drops() or any_kept) and not cand_props.is_tql_infallible()) {
+    return false;
+  }
+  return true;
+}
+
+/// Derives the upstream limit hint from operator traits, downstream limit, and
+/// whether all downstream predicates moved upstream.
+auto derive_limit(ir::PushdownTraits traits, Option<uint64_t> downstream_limit,
+                  bool kept_empty) -> Option<uint64_t> {
+  // Opaque barriers never forward or invent limits.
+  if (traits.barrier == ir::FilterBarrier::opaque) {
+    return None{};
+  }
+  // Non-opaque `OutputCardinality::none` emits 0 outputs regardless of input
+  // or kept predicates.
+  if (traits.cardinality == ir::OutputCardinality::none) {
+    return uint64_t{0};
+  }
+  if (not kept_empty or not traits.preserves_prefix or traits.drops()) {
+    return None{};
+  }
+  return downstream_limit;
+}
 
 /// Identifies the value that a replacement computes. Replacements for
 /// different members of the same assigned value compute the same value, so the
@@ -149,28 +129,133 @@ auto computation_key(ast::expression const& replacement, bool members = false)
 
 } // namespace
 
-auto ir::split_filter_by_substitution(OptimizeFilter filter,
-                                      registry const& reg,
-                                      ast::FieldSubstitution const& fields,
-                                      ast::MetaSubstitution const& meta)
-  -> split_filter_result {
+auto ir::keep_all(OptimizeFilter filter, PushdownTraits traits,
+                  Option<uint64_t> downstream_limit) -> PartitionResult {
+  auto result = PartitionResult{};
+  result.kept = std::move(filter);
+  result.limit = derive_limit(traits, downstream_limit, result.kept.empty());
+  return result;
+}
+
+auto ir::partition_filter(OptimizeFilter filter, PushdownTraits traits,
+                          registry const& reg, FilterRewriter const& rewrite,
+                          Option<uint64_t> downstream_limit)
+  -> PartitionResult {
+  if (traits.barrier != FilterBarrier::none
+      or traits.cardinality == OutputCardinality::none) {
+    return keep_all(std::move(filter), traits, downstream_limit);
+  }
+  auto result = PartitionResult{};
+  for (auto& clause : filter) {
+    TENZIR_ASSERT_EXPENSIVE(clause.props() == ir::analyze(clause.expr(), reg));
+    // Short-circuit clauses that cannot move regardless of rewrite.
+    if (clause.props().has_non_value or clause.props().has_bare_assignment
+        or (traits.duplicates() and not clause.props().is_duplicable())) {
+      result.kept.push_back(std::move(clause));
+      continue;
+    }
+    auto action = rewrite(clause);
+    TENZIR_ASSERT_EXPENSIVE(clause.props() == ir::analyze(clause.expr(), reg));
+    switch (action.kind) {
+      case FilterRewrite::Kind::keep:
+        result.kept.push_back(std::move(clause));
+        continue;
+      case FilterRewrite::Kind::pass_through:
+        if (can_push_clause(traits, clause.props(), clause.props(),
+                            not result.kept.empty())) {
+          result.pushed.push_back(std::move(clause));
+        } else {
+          result.kept.push_back(std::move(clause));
+        }
+        continue;
+      case FilterRewrite::Kind::rewritten: {
+        auto cand = FilterClause::make(std::move(action.expr), reg);
+        // A predicate that grows past the bound stays behind the operator.
+        if (cand.props().node_count > max_rewritten_predicate_size
+            and cand.props().node_count > clause.props().node_count) {
+          result.kept.push_back(std::move(clause));
+          continue;
+        }
+        if (not can_push_clause(traits, clause.props(), cand.props(),
+                                not result.kept.empty())) {
+          result.kept.push_back(std::move(clause));
+          continue;
+        }
+        result.pushed.push_back(std::move(cand));
+        continue;
+      }
+    }
+    TENZIR_UNREACHABLE();
+  }
+  result.limit = derive_limit(traits, downstream_limit, result.kept.empty());
+  return result;
+}
+
+auto ir::partition_filter(OptimizeFilter filter, PushdownTraits traits,
+                          registry const& reg, ast::ExprRefs const& touched,
+                          Option<uint64_t> downstream_limit)
+  -> PartitionResult {
+  auto const empty_touched
+    = touched.let_ids.empty() and touched.field_paths.empty();
+  return partition_filter(
+    std::move(filter), traits, reg,
+    [&](FilterClause const& clause) -> FilterRewrite {
+      if (empty_touched) {
+        return FilterRewrite::pass_through();
+      }
+      auto refs = ast::collect_refs(clause.expr());
+      if (refs and not refs->overlaps(touched)) {
+        return FilterRewrite::pass_through();
+      }
+      return FilterRewrite::keep();
+    },
+    downstream_limit);
+}
+
+auto ir::partition_filter(OptimizeFilter filter, PushdownTraits traits,
+                          registry const& reg,
+                          Option<uint64_t> downstream_limit)
+  -> PartitionResult {
+  return partition_filter(std::move(filter), traits, reg, ast::ExprRefs{},
+                          downstream_limit);
+}
+
+auto ir::partition_filter_by_substitution(
+  OptimizeFilter filter, PushdownTraits traits, registry const& reg,
+  ast::FieldSubstitution const& fields, ast::MetaSubstitution const& meta,
+  Option<uint64_t> downstream_limit) -> PartitionResult {
+  if (traits.barrier != FilterBarrier::none
+      or traits.cardinality == OutputCardinality::none) {
+    return keep_all(std::move(filter), traits, downstream_limit);
+  }
+  auto result = PartitionResult{};
   // Returns the simplified predicate with a placeholder field in place of every
   // expensive replacement. Its expensive parts are those that the predicate has
   // without copying any, after the substitution of the other replacements,
   // which may make some of its own parts constant.
+  auto const replace_expensive
+    = [&](Option<ast::expression> replacement) -> Option<ast::expression> {
+    if (replacement and not ir::analyze(*replacement, reg).is_cheap()) {
+      return ast::root_field{
+        ast::identifier{"__expensive", replacement->get_location()},
+        false,
+      };
+    }
+    return replacement;
+  };
   auto const without_expensive = [&](ast::expression const& expr) {
     auto const placeholder = ast::FieldSubstitution{
       [&](ast::field_path const& field) -> Option<ast::expression> {
-        auto replacement = fields(field);
-        if (replacement and not ir::analyze(*replacement, reg).is_cheap()) {
-          return ast::root_field{
-            ast::identifier{"__expensive", replacement->get_location()},
-            false,
-          };
-        }
-        return replacement;
+        return replace_expensive(fields(field));
       }};
-    auto substituted = ast::substitute_refs(expr, reg, placeholder, meta);
+    auto const placeholder_meta
+      = meta ? ast::MetaSubstitution{[&](ast::meta const& m)
+                                       -> Option<ast::expression> {
+          return replace_expensive(meta(m));
+        }}
+             : ast::MetaSubstitution{};
+    auto substituted
+      = ast::substitute_refs(expr, reg, placeholder, placeholder_meta);
     TENZIR_ASSERT(substituted);
     return simplify_predicate(std::move(*substituted), reg);
   };
@@ -182,31 +267,46 @@ auto ir::split_filter_by_substitution(OptimizeFilter filter,
   // The simplifier may describe an expensive call by its arguments, such as a
   // field of `ocsf_cast(this)` by the input, in which case the predicate moves
   // if it reads that field once.
-  auto result = split_filter_result{};
-  // The reads of computed values by the predicates that moved.
   auto reads = std::map<caf::byte_buffer, size_t>{};
-  for (auto& expr : filter) {
+  for (auto& clause : filter) {
+    TENZIR_ASSERT_EXPENSIVE(clause.props() == ir::analyze(clause.expr(), reg));
+    if (clause.props().has_non_value or clause.props().has_bare_assignment
+        or (traits.duplicates() and not clause.props().is_duplicable())) {
+      result.kept.push_back(std::move(clause));
+      continue;
+    }
     auto computed = std::map<caf::byte_buffer, size_t>{};
     auto expensive = false;
+    auto const account
+      = [&](Option<ast::expression> replacement) -> Option<ast::expression> {
+      if (replacement) {
+        auto const props = ir::analyze(*replacement, reg);
+        if (not props.is_plain()) {
+          // The simplifier may describe a member of an expensive value by a
+          // cheap computation of only that member, such as `ocsf_cast(this).a`
+          // by `_ocsf_cast_field(…)`, so each member counts on its own.
+          auto const cheap = props.is_cheap();
+          expensive = expensive or not cheap;
+          ++computed[computation_key(*replacement, not cheap)];
+        }
+      }
+      return replacement;
+    };
     auto const counting = ast::FieldSubstitution{
       [&](ast::field_path const& field) -> Option<ast::expression> {
-        auto replacement = fields(field);
-        if (replacement) {
-          auto const props = ir::analyze(*replacement, reg);
-          if (not props.is_plain()) {
-            // The simplifier may describe a member of an expensive value by a
-            // cheap computation of only that member, such as `ocsf_cast(this).a`
-            // by `_ocsf_cast_field(…)`, so each member counts on its own.
-            auto const cheap = props.is_cheap();
-            expensive = expensive or not cheap;
-            ++computed[computation_key(*replacement, not cheap)];
-          }
-        }
-        return replacement;
+        return account(fields(field));
       }};
-    auto substituted = ast::substitute_refs(expr, reg, counting, meta);
+    auto const counting_meta
+      = meta ? ast::MetaSubstitution{[&](ast::meta const& m)
+                                       -> Option<ast::expression> {
+          return account(meta(m));
+        }}
+             : ast::MetaSubstitution{};
+    auto substituted
+      = ast::substitute_refs(clause.expr(), reg, counting, counting_meta);
+    TENZIR_ASSERT_EXPENSIVE(clause.props() == ir::analyze(clause.expr(), reg));
     if (not substituted) {
-      result.dependent.push_back(std::move(expr));
+      result.kept.push_back(std::move(clause));
       continue;
     }
     auto const copied = std::ranges::any_of(computed, [&](auto const& entry) {
@@ -214,35 +314,35 @@ auto ir::split_filter_by_substitution(OptimizeFilter filter,
       return entry.second + (it == reads.end() ? 0 : it->second) > 1;
     });
     if (copied) {
-      result.dependent.push_back(std::move(expr));
+      result.kept.push_back(std::move(clause));
       continue;
     }
-    auto predicate = simplify_predicate(std::move(*substituted), reg);
-    auto const predicate_props = ir::analyze(predicate, reg);
+    auto cand = FilterClause::make(
+      simplify_predicate(std::move(*substituted), reg), reg);
     if (expensive
-        and predicate_props.expensive_ops
-              > ir::analyze(without_expensive(expr), reg).expensive_ops) {
-      result.dependent.push_back(std::move(expr));
+        and cand.props().expensive_ops
+              > ir::analyze(without_expensive(clause.expr()), reg)
+                  .expensive_ops) {
+      result.kept.push_back(std::move(clause));
       continue;
     }
     // A predicate that grows past the bound stays behind the operator.
-    if (predicate_props.node_count > max_rewritten_predicate_size
-        and predicate_props.node_count > ir::analyze(expr, reg).node_count) {
-      result.dependent.push_back(std::move(expr));
+    if (cand.props().node_count > max_rewritten_predicate_size
+        and cand.props().node_count > clause.props().node_count) {
+      result.kept.push_back(std::move(clause));
       continue;
     }
-    // As in `split_filter_by_dependents`, a predicate must not move past one
-    // that stays if it could fail for the events that the other one drops.
-    if (not result.dependent.empty()
-        and not predicate_props.is_tql_infallible()) {
-      result.dependent.push_back(std::move(expr));
+    if (not can_push_clause(traits, clause.props(), cand.props(),
+                            not result.kept.empty())) {
+      result.kept.push_back(std::move(clause));
       continue;
     }
     for (auto const& [key, count] : computed) {
       reads[key] += count;
     }
-    result.independent.push_back(std::move(predicate));
+    result.pushed.push_back(std::move(cand));
   }
+  result.limit = derive_limit(traits, downstream_limit, result.kept.empty());
   return result;
 }
 
@@ -376,13 +476,13 @@ auto ir::intersect_projection(Option<OptimizeProjection>& projection,
   projection = std::move(result);
 }
 
-auto make_where_ir(ast::expression filter, registry const& reg)
+auto make_where_ir(ir::FilterClause filter, registry const& reg)
   -> Box<ir::Operator> {
   // TODO: This should just be a `where_ir{std::move(filter)}`.
   const auto* where = plugins::find<operator_compiler_plugin>("where");
   TENZIR_ASSERT(where);
   auto args = std::vector<ast::expression>{};
-  args.push_back(std::move(filter));
+  args.push_back(std::move(filter).take_expr());
   // TODO: This is a terrible workaround. We are discarding diagnostics and
   // creating a new compile context, which should be created only once.
   auto dh = null_diagnostic_handler{};
@@ -618,8 +718,8 @@ auto ir::pipeline::prepend(pipeline other) -> void {
 auto ir::pipeline::prepend(OptimizeFilter filter, registry const& reg) -> void {
   operators.insert_range(operators.begin(),
                          filter | std::views::as_rvalue
-                           | std::views::transform([&](ast::expression expr) {
-                               return make_where_ir(std::move(expr), reg);
+                           | std::views::transform([&](FilterClause clause) {
+                               return make_where_ir(std::move(clause), reg);
                              }));
 }
 
@@ -633,8 +733,8 @@ auto ir::pipeline::append(pipeline other) -> void {
 auto ir::pipeline::append(OptimizeFilter filter, registry const& reg) -> void {
   operators.insert_range(operators.end(),
                          filter | std::views::as_rvalue
-                           | std::views::transform([&](ast::expression expr) {
-                               return make_where_ir(std::move(expr), reg);
+                           | std::views::transform([&](FilterClause clause) {
+                               return make_where_ir(std::move(clause), reg);
                              }));
 }
 
@@ -845,8 +945,8 @@ auto ir::Operator::optimize(OptimizeRequest req,
                             const OptimizeCtx& octx) && -> OptimizeResult {
   auto replacement = std::vector<Box<Operator>>{};
   replacement.push_back(std::move(*this).move());
-  for (auto& expr : req.filter) {
-    replacement.push_back(make_where_ir(std::move(expr), octx.reg));
+  for (auto& clause : req.filter) {
+    replacement.push_back(make_where_ir(std::move(clause), octx.reg));
   }
   return {
     OptimizeFilter{},

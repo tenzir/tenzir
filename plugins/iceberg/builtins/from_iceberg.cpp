@@ -1574,7 +1574,7 @@ private:
 
   FromIcebergArgs args_;
   DecimalFormat decimal_format_ = DecimalFormat::string;
-  ir::OptimizeFilter filter_;
+  std::vector<ast::expression> filter_;
   Option<uint64_t> remaining_;
   Option<ir::OptimizeProjection> projection_;
   std::vector<nova::Evaluator> filters_;

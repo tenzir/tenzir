@@ -861,7 +861,7 @@ TEST("SetIr does not substitute literal secret constants across set") {
   }}};
   auto opt = std::move(set_op).optimize(
     ir::OptimizeRequest{
-      .filter = {parse("x == \"***\"")},
+      .filter = {ir::FilterClause::make(parse("x == \"***\""), reg)},
       .order = EventOrder::ordered,
     },
     ir::OptimizeCtx{.reg = reg});
@@ -891,25 +891,6 @@ TEST("join key and on= timestamp validation reject runtime-evaluable "
                                          "on={...{k: 1}, ...{j: 2}}.k { from "
                                          "{id: 1} }"),
               "`on` timestamp expression must reference an event field");
-}
-
-TEST("analyze_expr_without_registry degrades function calls conservatively") {
-  auto const& reg = test::builtin_registry();
-  auto const plain = parse("x.y[\"z\"]");
-  CHECK_EQUAL(detail::analyze_expr_without_registry(plain),
-              ir::analyze(plain, reg));
-  auto const cheap_call = parse("x.ip()");
-  auto const p_with = ir::analyze(cheap_call, reg);
-  auto const p_without = detail::analyze_expr_without_registry(cheap_call);
-  CHECK_EQUAL(p_with.node_count, p_without.node_count);
-  CHECK_EQUAL(p_without.volatility, Volatility::volatile_);
-  CHECK_EQUAL(p_without.fallibility, Fallibility::fails);
-  CHECK_EQUAL(p_without.cost, Cost::expensive);
-  CHECK_EQUAL(p_without.expensive_ops, uint32_t{1});
-  CHECK(p_without.has_function_call);
-  CHECK(not p_without.is_pure_constant());
-  auto const sec_call = parse("secret(\"k\")");
-  CHECK(detail::analyze_expr_without_registry(sec_call).has_secret);
 }
 
 TEST("simplify does not invoke field-rewrite hooks on malformed named-arg "

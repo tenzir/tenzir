@@ -576,14 +576,14 @@ auto total_rows(std::vector<nova::Events> const& batches) -> uint64_t {
   return result;
 }
 
-auto id_filter(std::string_view text) -> ast::expression {
+auto id_filter(std::string_view text) -> ir::FilterClause {
   auto dh = collecting_diagnostic_handler{};
   auto provider = session_provider::make(dh, test::builtin_registry());
   auto s = session{provider};
   auto filter
     = parse_expression_with_location_override(text, location::unknown, s);
   REQUIRE(filter);
-  return std::move(*filter);
+  return ir::FilterClause::make(std::move(*filter), test::builtin_registry());
 }
 
 } // namespace

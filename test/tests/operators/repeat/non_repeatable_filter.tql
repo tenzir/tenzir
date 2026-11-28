@@ -1,0 +1,8 @@
+// A non-repeatable filter behind `repeat` must evaluate once per copy rather
+// than once per input event. Over 1000 copies, the probability that
+// `random() < 0.5` yields all true or all false is 2^-999.
+from {x: 1}
+repeat 1000
+where random() < 0.5
+summarize n=count()
+select in_range=(n > 0 and n < 1000)

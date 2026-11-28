@@ -240,6 +240,76 @@ using PartitionKeys
 
 using MaxParallelism = std::function<auto(const Any&)->size_t>;
 
+/// Consumed optimization hints materialized into an operator's runtime
+/// `OptimizationArgs` bundle. Uses raw `ast::expression` predicates rather than
+/// optimizer-internal `FilterClause`s so spawning never reconstructs or
+/// re-analyzes `ExprProps`.
+struct ConsumedOptimization {
+  std::vector<ast::expression> filter = {};
+  EventOrder order = EventOrder::ordered;
+  Option<uint64_t> limit = None{};
+  Option<ir::OptimizeProjection> projection = None{};
+};
+
+/// Declarative pushdown specification for `Describer`-based operators.
+///
+/// Defaults to a genuine fail-closed barrier (`FilterBarrier::opaque`,
+/// `reads_all_fields = true`, `requires_ordered_input = true`, no limit
+/// forwarded). Use `PushdownSpec::stateless(cardinality)` as the starting point
+/// for stateless per-event operators.
+struct PushdownSpec {
+  /// Stream cardinality, filter barrier, and prefix-order guarantee.
+  ir::PushdownTraits traits = {};
+  /// Specific input fields read by the operator (added to upstream projection).
+  std::vector<ast::field_path> read_fields = {};
+  /// Arbitrary expressions evaluated against the input event (their referenced
+  /// fields are added to upstream projection).
+  std::vector<ast::expression> read_exprs = {};
+  /// When true, the operator may read any input field, clearing upstream
+  /// projection to `None`.
+  bool reads_all_fields = true;
+  /// Fields modified in place whose prior values may still matter to downstream
+  /// consumers or diagnostics: blocks filters overlapping these paths without
+  /// stripping them from upstream projection or reporting `produced`.
+  std::vector<ast::field_path> written_fields = {};
+  /// Fields newly produced/overwritten by the operator: blocks filters
+  /// overlapping these paths, strips descendants from upstream projection (via
+  /// `ir::project_assignment`, keeping nested parents), and populates
+  /// `Optimization::produced`.
+  std::vector<ast::field_path> produced_fields = {};
+  /// When true, the operator may modify any field, keeping all downstream
+  /// filters behind it (still deriving limits via `ir::keep_all`).
+  bool writes_all_fields = false;
+  /// When true, forces upstream input to remain `EventOrder::ordered`; when
+  /// false, forwards `req.order`. Distinct from
+  /// `PushdownTraits::preserves_prefix`, which governs limit forwarding.
+  bool requires_ordered_input = true;
+
+  /// Fail-closed barrier (`order = ordered`, all filters kept, no limit, no
+  /// projection). Set `.requires_ordered_input = false` to forward `req.order`.
+  static auto barrier() -> PushdownSpec {
+    return {};
+  }
+
+  /// Stateless per-event starting point (`FilterBarrier::none`,
+  /// `reads_all_fields = false`, `requires_ordered_input = false`).
+  ///
+  /// Callers must declare every input field the operator reads via
+  /// `read_fields`, `read_exprs`, or `reads_all_fields = true`.
+  static auto stateless(ir::OutputCardinality cardinality,
+                        bool preserves_prefix = true) -> PushdownSpec {
+    return {
+      .traits = ir::PushdownTraits::stateless(cardinality, preserves_prefix),
+      .reads_all_fields = false,
+      .requires_ordered_input = false,
+    };
+  }
+};
+
+/// Evaluates `spec` against `ctx` and `req` to produce an `Optimization`.
+auto apply_pushdown_spec(PushdownSpec spec, DescribeCtx& ctx,
+                         ir::OptimizeRequest req) -> Optimization;
+
 struct Description {
   std::string name;
   std::string docs;
@@ -251,7 +321,7 @@ struct Description {
   std::vector<Named> named;
   Option<Validator> validator;
   Option<Optimizer> optimizer;
-  Option<Setter<ir::OptimizeFilter>> set_filter;
+  Option<Setter<std::vector<ast::expression>>> set_filter;
   Option<Setter<Option<uint64_t>>> set_limit;
   Option<Setter<Option<ir::OptimizeProjection>>> set_projection;
   Option<Setter<location>> set_operator_location;
@@ -725,7 +795,7 @@ public:
   /// `consumed` holds the parts of the optimization request that the operator
   /// took over from downstream, which the description maps onto `Args`, and
   /// `plan` the stages that it took over, if any.
-  auto materialize(const Description& desc, ir::OptimizeRequest consumed = {},
+  auto materialize(const Description& desc, ConsumedOptimization consumed = {},
                    Option<ir::QueryPlan> plan = None{}) const -> Any;
 
   /// Returns whether `materialize` can run, which requires every argument
@@ -833,6 +903,12 @@ public:
   /// Resolves the arguments that have become constant and validates them.
   auto substitute(substitute_ctx ctx, bool instantiate) -> failure_or<void> {
     return store_.substitute(description(), ctx, instantiate);
+  }
+
+  /// Returns whether all non-expression arguments are resolved and ready for
+  /// `get()`.
+  auto is_resolved() const -> bool {
+    return store_.is_resolved(description());
   }
 
   /// Materializes the typed arguments.
@@ -1451,7 +1527,7 @@ public:
     }
     if constexpr (Bundle::template contains<opt::Filter>) {
       TENZIR_ASSERT(not desc_.set_filter);
-      desc_.set_filter = [ptr](Any& args, ir::OptimizeFilter value) {
+      desc_.set_filter = [ptr](Any& args, std::vector<ast::expression> value) {
         (args.as<Args>().*ptr).filter = std::move(value);
       };
     }
@@ -1555,6 +1631,33 @@ public:
     return std::move(desc_);
   }
 
+  /// Declares this operator's pushdown semantics via a `PushdownSpec`
+  /// callback, routing filter partitioning, limit forwarding, and projection
+  /// derivation through the centralized `ir::partition_filter` logic.
+  ///
+  /// Unlike the free function `pushdown::add_pushdown(d, ...)`, which lets
+  /// sources absorb downstream query stages, this method declares what
+  /// optimization hints may pass through an intermediate operator.
+  template <class F>
+    requires concepts::invokable_r<PushdownSpec, F&, DescribeCtx&>
+  auto pushdown(F&& make_spec) -> Description {
+    return optimize(
+      [make_spec = std::forward<F>(make_spec)](
+        DescribeCtx& ctx, ir::OptimizeRequest req) mutable -> Optimization {
+        return apply_pushdown_spec(make_spec(ctx), ctx, std::move(req));
+      });
+  }
+
+  /// Overload of `pushdown` for operators whose `PushdownSpec` does not depend
+  /// on `DescribeCtx`.
+  auto pushdown(PushdownSpec spec) -> Description {
+    return optimize(
+      [spec = std::move(spec)](DescribeCtx& ctx,
+                               ir::OptimizeRequest req) -> Optimization {
+        return apply_pushdown_spec(spec, ctx, std::move(req));
+      });
+  }
+
   /// Finalizes a description that is only used for argument parsing.
   ///
   /// Operators that use `OperatorArguments` implement `optimize()` themselves,
@@ -1570,13 +1673,7 @@ public:
   /// This concerns the optimization walk only. Stages still reach the
   /// operator through `query_plan`, `query_stage`, and `rewrite_aggregate`.
   auto without_optimize() -> Description {
-    return optimize(
-      [](DescribeCtx&, EventOrder, ir::OptimizeFilter filter) -> Optimization {
-        return {
-          .order = EventOrder::ordered,
-          .filter_self = std::move(filter),
-        };
-      });
+    return pushdown(PushdownSpec::barrier());
   }
 
   /// Declares that the operator is invariant to filtering.
@@ -1584,32 +1681,20 @@ public:
   /// Filter from downstream will be pushed upstream.
   /// Upstream is required to produce ordered events.
   auto invariant_filter() -> Description {
-    return optimize([](DescribeCtx& ctx, EventOrder,
-                       ir::OptimizeFilter filter) -> Optimization {
-      auto touched = ast::ExprRefs{.let_ids = ctx.pipeline_let_ids()};
-      auto [independent, dependent]
-        = ir::split_filter_by_dependents(std::move(filter), touched);
-      return {
-        .order = EventOrder::ordered,
-        .filter_upstream = std::move(independent),
-        .filter_self = std::move(dependent),
-      };
-    });
+    auto spec = PushdownSpec::stateless(ir::OutputCardinality::exactly_one,
+                                        /*preserves_prefix=*/false);
+    spec.reads_all_fields = true;
+    spec.requires_ordered_input = true;
+    return pushdown(std::move(spec));
   }
 
   /// Declares that the operator is invariant to ordering and filtering.
   auto invariant_order_filter() -> Description {
-    return optimize([](DescribeCtx& ctx, EventOrder order,
-                       ir::OptimizeFilter filter) -> Optimization {
-      auto touched = ast::ExprRefs{.let_ids = ctx.pipeline_let_ids()};
-      auto [independent, dependent]
-        = ir::split_filter_by_dependents(std::move(filter), touched);
-      return {
-        .order = order,
-        .filter_upstream = std::move(independent),
-        .filter_self = std::move(dependent),
-      };
-    });
+    auto spec = PushdownSpec::stateless(ir::OutputCardinality::exactly_one,
+                                        /*preserves_prefix=*/false);
+    spec.reads_all_fields = true;
+    spec.requires_ordered_input = false;
+    return pushdown(std::move(spec));
   }
 
   /// Declares that the operator forwards events 1:1, in order, and modifies
@@ -1627,56 +1712,35 @@ public:
     requires concepts::invokable_r<Option<std::vector<ast::field_path>>, F&,
                                    DescribeCtx&>
   auto field_local(F&& touched_fields) -> Description {
-    return optimize([touched_fields = std::forward<F>(touched_fields)](
-                      DescribeCtx& ctx,
-                      ir::OptimizeRequest req) mutable -> Optimization {
+    return pushdown([touched_fields = std::forward<F>(touched_fields)](
+                      DescribeCtx& ctx) mutable -> PushdownSpec {
+      auto spec = PushdownSpec::stateless(ir::OutputCardinality::exactly_one);
       auto fields = touched_fields(ctx);
-      auto projection = std::move(req.projection);
-      auto split = ir::split_filter_result{};
       if (not fields) {
-        split.dependent = std::move(req.filter);
-        projection = None{};
-      } else {
-        for (const auto& path : *fields) {
-          ir::add_to_projection(projection, path);
-        }
-        auto touched = ast::ExprRefs{.field_paths = std::move(*fields),
-                                     .let_ids = ctx.pipeline_let_ids()};
-        split = ir::split_filter_by_dependents(std::move(req.filter), touched);
+        spec.reads_all_fields = true;
+        spec.writes_all_fields = true;
+        return spec;
       }
-      // A carried limit counts events after the whole filter chain. If we
-      // keep predicates behind us, upstream can no longer honor it.
-      auto limit = split.dependent.empty() ? req.limit : Option<uint64_t>{};
-      return {
-        .order = req.order,
-        .filter_upstream = std::move(split.independent),
-        .filter_self = std::move(split.dependent),
-        .limit_upstream = limit,
-        .projection_upstream = std::move(projection),
-      };
+      spec.read_fields = *fields;
+      spec.written_fields = std::move(*fields);
+      return spec;
     });
   }
 
   /// Declares that the operator forwards events 1:1, in order, and unchanged.
   /// All downstream hints pass through.
   auto transparent() -> Description {
-    return field_local(
-      [](DescribeCtx&) -> Option<std::vector<ast::field_path>> {
-        return std::vector<ast::field_path>{};
-      });
+    return pushdown(
+      PushdownSpec::stateless(ir::OutputCardinality::exactly_one));
   }
 
   /// Declares that the operator is invariant to ordering.
   ///
   /// Filters are not propagated upstream.
   auto invariant_order() -> Description {
-    return optimize([](DescribeCtx&, EventOrder order,
-                       ir::OptimizeFilter filter) -> Optimization {
-      return {
-        .order = order,
-        .filter_self = std::move(filter),
-      };
-    });
+    auto spec = PushdownSpec::barrier();
+    spec.requires_ordered_input = false;
+    return pushdown(std::move(spec));
   }
 
   /// Declares that the operator can always consume unordered upstream input.
@@ -1708,6 +1772,7 @@ using _::operator_plugin::OperatorArguments;
 using _::operator_plugin::OperatorPlugin;
 using _::operator_plugin::Optimization;
 using _::operator_plugin::Optimizer;
+using _::operator_plugin::PushdownSpec;
 using _::operator_plugin::Spawn;
 using _::operator_plugin::SpawnFn;
 using _::operator_plugin::SpawnWith;

@@ -69,7 +69,7 @@ auto is_secret_call(ast::function_call const& call) -> bool {
 
 class Analyzer {
 public:
-  explicit Analyzer(registry const* reg) : reg_{reg} {
+  explicit Analyzer(registry const& reg) : reg_{reg} {
   }
 
   auto run(ast::expression const& expr) -> ir::ExprProps {
@@ -210,15 +210,8 @@ private:
           result.expensive_ops = 1;
           result.has_non_value = true;
           result.pure_constant = false;
-        } else if (reg_ == nullptr) {
-          result.volatility = Volatility::volatile_;
-          result.fallibility = Fallibility::fails;
-          result.cost = Cost::expensive;
-          result.expensive_ops = 1;
-          result.has_secret = is_secret_call(x);
-          result.pure_constant = false;
         } else {
-          auto const& plugin = reg_->get(x);
+          auto const& plugin = reg_.get(x);
           auto const fn_vol = plugin.volatility();
           auto const fn_fall = plugin.fallibility();
           auto const fn_cost = plugin.cost();
@@ -419,7 +412,7 @@ private:
       });
   }
 
-  registry const* reg_ = nullptr;
+  registry const& reg_;
   std::vector<std::string_view> bound_params_;
 };
 
@@ -427,12 +420,7 @@ private:
 
 auto ir::analyze(ast::expression const& expr, registry const& reg)
   -> ExprProps {
-  return Analyzer{&reg}.run(expr);
-}
-
-auto detail::analyze_expr_without_registry(ast::expression const& expr)
-  -> ir::ExprProps {
-  return Analyzer{nullptr}.run(expr);
+  return Analyzer{reg}.run(expr);
 }
 
 } // namespace tenzir

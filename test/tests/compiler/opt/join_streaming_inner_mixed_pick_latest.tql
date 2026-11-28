@@ -1,0 +1,14 @@
+// Processing-time inner join with `pick="latest"` has `zero_or_one` on the left
+// leg (allowing non-duplicable infallible `(move tag) == "a"` and `id == 1`)
+// and blocks direct right pushdown (`r.role == "web"` stays behind because
+// filtering right candidates changes the winner), while still inferring
+// `uid == 1` from `id == 1`.
+export
+join id == uid, within=5m, kind="inner", pick="latest", into=r {
+  export
+}
+where left_raw.int() > 0
+where r.role == "web"
+where (move tag) == "a"
+where id == 1
+select id, role=r.role

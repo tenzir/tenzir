@@ -1365,13 +1365,13 @@ private:
 /// This covers `select`, which desugars to `this = {}` followed by `x = x`.
 auto projection_for_set(const std::vector<ast::assignment>& assignments,
                         Option<ir::OptimizeProjection> downstream,
-                        const ir::OptimizeFilter& filter_self)
-  -> Option<ir::OptimizeProjection> {
+                        const ir::OptimizeFilter& filter_self,
+                        registry const& reg) -> Option<ir::OptimizeProjection> {
   // Fields of our output that downstream needs, or `None` for all of them.
   // Predicates kept behind us run on our output, so they count as downstream.
   auto survivors = std::move(downstream);
-  for (const auto& expr : filter_self) {
-    ir::add_refs_to_projection(survivors, expr);
+  for (const auto& clause : filter_self) {
+    ir::add_refs_to_projection(survivors, clause.expr());
   }
   // Fields of our input that the relevant right-hand sides reference.
   auto extra = Option<ir::OptimizeProjection>{ir::OptimizeProjection{}};
@@ -1402,6 +1402,11 @@ auto projection_for_set(const std::vector<ast::assignment>& assignments,
                    or ir::is_field_path_prefix(survivor, *path);
           });
       if (not needed) {
+        // The assignment still runs at runtime, so keep its inputs whenever
+        // evaluating the right-hand side is not proven infallible.
+        if (not ir::analyze(assignment.right, reg).is_tql_infallible()) {
+          ir::add_refs_to_projection(extra, assignment.right);
+        }
         continue;
       }
       // Downstream reads the assigned value, not the input. Drop the survivors
@@ -1423,30 +1428,29 @@ auto ir::SetIr::optimize(ir::OptimizeRequest req,
   order_ = weaker_event_order(order_, req.order);
   // Predicates that we can rewrite over our input move upstream.
   auto rewrite = SetRewrite{assignments_, octx.reg};
-  auto [filter_upstream, filter_self] = ir::split_filter_by_substitution(
-    std::move(req.filter), octx.reg,
+  auto const traits = PushdownTraits::one_to_one();
+  auto part = ir::partition_filter_by_substitution(
+    std::move(req.filter), traits, octx.reg,
     [&](ast::field_path const& field) {
       return rewrite.resolve(field);
     },
     [&](ast::meta const& meta) {
       return rewrite.resolve_meta(meta);
-    });
-  // A carried limit counts events after the whole filter chain. If we keep
-  // predicates behind us, upstream can no longer honor it.
-  auto limit = filter_self.empty() ? req.limit : Option<uint64_t>{};
-  auto projection
-    = projection_for_set(assignments_, std::move(req.projection), filter_self);
+    },
+    req.limit);
+  auto projection = projection_for_set(assignments_, std::move(req.projection),
+                                       part.kept, octx.reg);
   auto ops = std::vector<Box<ir::Operator>>{};
-  ops.reserve(1 + filter_self.size());
+  ops.reserve(1 + part.kept.size());
   ops.emplace_back(ir::SetIr{std::move(*this)});
-  for (auto& expr : filter_self) {
-    ops.push_back(make_where_ir(expr, octx.reg));
+  for (auto& clause : part.kept) {
+    ops.push_back(make_where_ir(std::move(clause), octx.reg));
   }
   return {
-    .filter = std::move(filter_upstream),
+    .filter = std::move(part.pushed),
     .order = order_,
     .replacement = ir::pipeline{{}, std::move(ops)},
-    .limit = limit,
+    .limit = part.limit,
     .projection = std::move(projection),
   };
 }

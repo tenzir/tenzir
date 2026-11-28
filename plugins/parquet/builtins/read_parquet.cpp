@@ -308,7 +308,7 @@ protected:
 
   Option<StartupArgument<nova::Secret>> encryption_key_;
   std::shared_ptr<::parquet::FileDecryptionProperties> decryption_;
-  ir::OptimizeFilter filter_;
+  std::vector<ast::expression> filter_;
   Option<uint64_t> remaining_;
   decimal_format decimal_format_ = decimal_format::string;
   /// The fields to read, including those that the filter needs.
@@ -1236,7 +1236,7 @@ private:
   std::shared_ptr<::parquet::FileDecryptionProperties> decryption_;
   decimal_format decimal_format_ = decimal_format::string;
   std::vector<chunk_ptr> chunks_;
-  ir::OptimizeFilter filter_;
+  std::vector<ast::expression> filter_;
   Option<uint64_t> remaining_;
   Option<std::vector<std::string>> projection_;
 };

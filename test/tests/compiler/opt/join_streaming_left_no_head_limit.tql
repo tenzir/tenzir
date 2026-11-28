@@ -1,0 +1,9 @@
+// A streaming left join can emit an ineligible-key row ahead of a buffered
+// earlier row awaiting window expiry, so a downstream `head` limit must not be
+// pushed to the left leg.
+export
+join id == uid, within=5m, kind="left", into=asset {
+  export
+}
+select id, role=asset.role?
+head 2

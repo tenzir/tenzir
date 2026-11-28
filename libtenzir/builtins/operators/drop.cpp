@@ -213,7 +213,12 @@ public:
       [=](DescribeCtx& ctx, ir::OptimizeRequest req) -> Optimization {
         auto dropped = std::vector<ast::field_path>{};
         for (auto& field : ctx.get_all(fields)) {
-          TENZIR_ASSERT(field);
+          if (not field) {
+            return {
+              .order = EventOrder::ordered,
+              .filter_self = std::move(req.filter),
+            };
+          }
           dropped.push_back(std::move(*field));
         }
         // Fields other than the dropped ones pass through unchanged, so the
@@ -224,18 +229,18 @@ public:
         for (auto const& path : dropped) {
           ir::add_to_projection(projection, path);
         }
-        auto split = ir::split_filter_by_substitution(
-          std::move(req.filter), ctx.reg(), [&](ast::field_path const& field) {
+        auto const traits = ir::PushdownTraits::one_to_one();
+        auto part = ir::partition_filter_by_substitution(
+          std::move(req.filter), traits, ctx.reg(),
+          [&](ast::field_path const& field) {
             return resolve_dropped(dropped, field);
-          });
-        // A carried limit counts events after the whole filter chain. If we
-        // keep predicates behind us, upstream can no longer honor it.
-        auto limit = split.dependent.empty() ? req.limit : Option<uint64_t>{};
+          },
+          {}, req.limit);
         return {
           .order = req.order,
-          .filter_upstream = std::move(split.independent),
-          .filter_self = std::move(split.dependent),
-          .limit_upstream = limit,
+          .filter_upstream = std::move(part.pushed),
+          .filter_self = std::move(part.kept),
+          .limit_upstream = part.limit,
           .projection_upstream = std::move(projection),
         };
       });

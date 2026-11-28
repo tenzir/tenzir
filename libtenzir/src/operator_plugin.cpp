@@ -577,7 +577,7 @@ auto select_spawn(const std::vector<AnySpawn>& spawns, element_type_tag input,
 } // namespace
 
 auto ArgumentStore::materialize(const Description& desc,
-                                ir::OptimizeRequest consumed,
+                                ConsumedOptimization consumed,
                                 Option<ir::QueryPlan> plan) const -> Any {
   auto args = desc.make_args();
   for (auto [idx, arg] : detail::enumerate(args_)) {
@@ -679,7 +679,10 @@ public:
   }
 
   auto max_parallelism() const -> size_t override {
-    if (desc_->max_parallelism) {
+    // Do not materialize incomplete arguments when optimizing an uninstantiated
+    // subpipeline under parallelism > 1; conservatively preserve order until
+    // instantiation.
+    if (desc_->max_parallelism and store_.is_resolved(*desc_)) {
       return (*desc_->max_parallelism)(materialize_args());
     }
     return ir::Operator::max_parallelism();
@@ -730,7 +733,7 @@ public:
 
   auto materialize_args() const -> Any {
     return store_.materialize(*desc_,
-                              ir::OptimizeRequest{
+                              ConsumedOptimization{
                                 .filter = filter_,
                                 .order = order_,
                                 .limit = limit_,
@@ -865,7 +868,9 @@ public:
     order_ = weaker_event_order(order_, order);
     // extract filters into the operator
     if (desc_->set_filter) {
-      filter_.append_range(filter | std::views::as_rvalue);
+      for (auto& clause : filter) {
+        filter_.push_back(std::move(clause).take_expr());
+      }
       filter = ir::OptimizeFilter{};
     }
     // extract limit and projection into the operator
@@ -898,12 +903,12 @@ public:
     // A projection pushed upstream must cover the references of the predicates
     // kept behind this operator, because those run on upstream's fields. Fields
     // that the operator produces itself are exempt.
-    for (const auto& expr : optimization.filter_self) {
+    for (const auto& clause : optimization.filter_self) {
       auto& projection = optimization.projection_upstream;
       if (not projection) {
         break;
       }
-      auto refs = ast::collect_refs(expr);
+      auto refs = ast::collect_refs(clause.expr());
       if (not refs) {
         projection = None{};
         break;
@@ -930,8 +935,8 @@ public:
     if (not optimization.drop) {
       replacement.emplace_back(std::move(*this));
     }
-    for (auto& expr : optimization.filter_self) {
-      replacement.push_back(make_where_ir(expr, octx.reg));
+    for (auto& clause : optimization.filter_self) {
+      replacement.push_back(make_where_ir(std::move(clause), octx.reg));
     }
     return {
       .filter = std::move(optimization.filter_upstream),
@@ -1019,7 +1024,7 @@ private:
   ArgumentStore store_;
 
   /// The filter passed to `optimize` (only if the operator wants to consume it).
-  ir::OptimizeFilter filter_;
+  std::vector<ast::expression> filter_;
 
   /// The weakest ordering guarantee seen across all `optimize()` calls.
   /// Initialized to `ordered` (strongest); each call takes the max.
@@ -1042,6 +1047,48 @@ private:
   /// The object describing the available parameters.
   SharedDescription desc_;
 };
+
+auto apply_pushdown_spec(PushdownSpec spec, DescribeCtx& ctx,
+                         ir::OptimizeRequest req) -> Optimization {
+  auto projection = std::move(req.projection);
+  if (spec.reads_all_fields) {
+    projection = None{};
+  } else {
+    for (auto const& path : spec.produced_fields) {
+      ir::project_assignment(projection, path);
+    }
+    for (auto const& path : spec.read_fields) {
+      ir::add_to_projection(projection, path);
+    }
+    for (auto const& expr : spec.read_exprs) {
+      ir::add_refs_to_projection(projection, expr);
+    }
+  }
+  auto part = ir::PartitionResult{};
+  if (spec.writes_all_fields) {
+    part = ir::keep_all(std::move(req.filter), spec.traits, req.limit);
+  } else {
+    auto touched = ast::ExprRefs{.let_ids = ctx.pipeline_let_ids()};
+    touched.field_paths.reserve(spec.written_fields.size()
+                                + spec.produced_fields.size());
+    for (auto const& path : spec.written_fields) {
+      touched.field_paths.push_back(path);
+    }
+    for (auto const& path : spec.produced_fields) {
+      touched.field_paths.push_back(path);
+    }
+    part = ir::partition_filter(std::move(req.filter), spec.traits, ctx.reg(),
+                                touched, req.limit);
+  }
+  return {
+    .order = spec.requires_ordered_input ? EventOrder::ordered : req.order,
+    .filter_upstream = std::move(part.pushed),
+    .filter_self = std::move(part.kept),
+    .limit_upstream = part.limit,
+    .projection_upstream = std::move(projection),
+    .produced = std::move(spec.produced_fields),
+  };
+}
 
 auto OperatorPlugin::compile(ast::invocation inv, compile_ctx ctx) const
   -> failure_or<ir::CompileResult> {

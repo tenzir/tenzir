@@ -1,0 +1,14 @@
+// Streaming left join with `pick="latest"` buffers keyed row 0 (`s: "bad"`)
+// while immediately emitting null-key row 1 (`s: [1]`). Keeping the fallible
+// predicate behind the join lets `head 1` finish on row 1 without failing on
+// row 0, matching the barrier control.
+from {id: 0, s: "bad"}, {id: 1, s: [1]}
+set k = null if id == 1 else id
+join k == id, within=1h, kind="left", pick="latest", into=r {
+  every 10ms {
+    from {id: 999}
+  }
+}
+where s.slice(stride=-1) == [1] or random() < 0.5
+select id, r
+head 1

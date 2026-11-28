@@ -28,6 +28,17 @@ Review TQL operators for correctness, resource handling, and executor behavior.
 
 ## Optimizer hints
 
+- Intermediate operators use `d.pushdown(...)` / `PushdownSpec` (or a preset)
+  and bespoke `optimize()` overrides route filter splitting through
+  `ir::PushdownTraits` + `ir::partition_filter` /
+  `ir::partition_filter_by_substitution` / `ir::keep_all`?
+- `PushdownSpec::stateless(...)` declares every input field/expression read
+  (`read_fields`, `read_exprs`, or `reads_all_fields = true`), distinguishes
+  `written_fields` from `produced_fields`, and uses accurate
+  `OutputCardinality` / `preserves_prefix`?
+- Supplied-but-unresolved arguments (e.g., inside `each`:
+  `ctx.get_location(arg)` without `ctx.get(arg)`, or `not args_.is_resolved()`)
+  fall back to a barrier instead of defaults or assertions?
 - Bundle matches runtime capabilities; binding is separate from policy?
 - Every accepted predicate enforced in order, remotely or with `filter2`?
 - Pushed predicates exact for nulls, type mismatches, and `NaN`? Case-insensitive

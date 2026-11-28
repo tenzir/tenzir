@@ -1,0 +1,204 @@
+ {
+   lets: [
+     
+   ],
+   operators: [
+     GenericIr {
+       desc: "export",
+       store: {
+         op: {
+           path: [
+             `export` @ [1]:225..231 from 0
+           ],
+           ref: std::export/op
+         },
+         args: [
+           
+         ],
+         named_args: [
+           
+         ]
+       },
+       filter: [
+         
+       ],
+-      order: "ordered"
++      order: "ordered",
++      projection: [
++        {
++          expr: root_field {
++            id: `n` @ [1]:240..241 from 0,
++            has_question_mark: false
++          },
++          has_this: false,
++          path: [
++            {
++              id: `n` @ [1]:240..241 from 0,
++              has_question_mark: false
++            }
++          ]
++        }
++      ]
+     },
+     each {
+       self: [1]:232..236 from 0,
+       bindings: [
+         {
+           expr: root_field {
+             id: `n` @ [1]:240..241 from 0,
+             has_question_mark: false
+           },
+           let: 1
+         }
+       ],
+       parallel: 10,
+       pipe: {
+         lets: [
+           
+         ],
+         operators: [
+           GenericIr {
+             desc: "export",
+             store: {
+               op: {
+                 path: [
+                   `export` @ [1]:246..252 from 0
+                 ],
+                 ref: std::export/op
+               },
+               args: [
+                 
+               ],
+               named_args: [
+                 
+               ]
+             },
+             filter: [
+               
+             ],
+             order: "ordered"
+           },
+           GenericIr {
+             desc: "repeat",
+             store: {
+               op: {
+                 path: [
+                   `repeat` @ [1]:255..261 from 0
+                 ],
+                 ref: std::repeat/op
+               },
+               args: [
+                 Incomplete dollar_var `$n` -> 1 @ [1]:262..264 from 0
+               ],
+               named_args: [
+                 
+               ]
+             },
+             filter: [
+               
+             ],
+             order: "ordered"
+           },
+           where_ir {
+             op: {
+               path: [
+-                `where` @ [1]:267..272 from 0
++                
+               ],
+-              ref: std::where/op
++              ref: unresolved
+             },
+             args: [
+-              expression binary_expr {
++              Incomplete binary_expr {
+                 left: root_field {
+                   id: `x` @ [1]:273..274 from 0,
+                   has_question_mark: false
+                 },
+                 op: "eq",
+                 right: constant int64 1 @ [1]:278..279 from 0,
+                 location: [1]:273..279 from 0
+               }
+             ],
+             named_args: [
+               
+             ]
+           },
+           where_ir {
+             op: {
+               path: [
+-                `where` @ [1]:282..287 from 0
++                
+               ],
+-              ref: std::where/op
++              ref: unresolved
+             },
+             args: [
+-              expression binary_expr {
++              Incomplete binary_expr {
+                 left: function_call {
+                   fn: {
+                     path: [
+                       `slice` @ [1]:290..295 from 0
+                     ],
+                     ref: std::slice/fn
+                   },
+                   args: [
+                     root_field {
+                       id: `x` @ [1]:288..289 from 0,
+                       has_question_mark: false
+                     },
+                     assignment {
+                       left: root_field {
+                         id: `stride` @ [1]:296..302 from 0,
+                         has_question_mark: false
+                       },
+-                      right: unary_expr {
+-                        op: "neg",
+-                        expr: constant int64 1 @ [1]:304..305 from 0,
+-                        location: [1]:303..305 from 0
+-                      },
++                      right: constant int64 -1 @ [1]:303..305 from 0,
+                       location: [1]:296..305 from 0
+                     }
+                   ],
+                   method: true,
+                   location: [1]:288..306 from 0
+                 },
+                 op: "eq",
+                 right: constant string "" @ [1]:310..312 from 0,
+                 location: [1]:288..312 from 0
+               }
+             ],
+             named_args: [
+               
+             ]
+           }
+         ],
+         definition_location: [1]:246..312 from 0
+       } @ [1]:242..314 from 0
++    },
++    GenericIr {
++      desc: "to_stdout",
++      store: {
++        op: {
++          path: [
++            `to_stdout` @ [1]:314..314 from 0
++          ],
++          ref: std::to_stdout/op
++        },
++        args: [
++          
++        ],
++        named_args: [
++          
++        ]
++      },
++      filter: [
++        
++      ],
++      order: "ordered"
+     }
+   ],
+   definition_location: [1]:225..314 from 0
+ }

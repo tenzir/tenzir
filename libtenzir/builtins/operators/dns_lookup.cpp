@@ -425,35 +425,26 @@ public:
     auto field = d.positional("field", &DnsLookupArgs::field, "string|ip");
     auto result = d.named_optional("result", &DnsLookupArgs::result);
     d.operator_location(&DnsLookupArgs::operator_location);
-    return d.optimize(
-      [=](DescribeCtx& ctx, ir::OptimizeRequest req) -> Optimization {
-        auto result_path = ctx.get(result).value_or(default_result_field());
-        // The result field is produced here; all other fields pass through.
-        auto projection = std::move(req.projection);
-        ir::project_assignment(projection, result_path);
-        // The lookup input is computed from the event.
-        if (auto expr = ctx.get(field)) {
-          ir::add_refs_to_projection(projection, *expr);
-        } else {
-          projection = None{};
+    return d.pushdown([=](DescribeCtx& ctx) -> PushdownSpec {
+      auto result_path = default_result_field();
+      if (ctx.get_location(result)) {
+        auto value = ctx.get(result);
+        if (not value) {
+          return PushdownSpec::barrier();
         }
-        auto touched = ast::ExprRefs{.field_paths = {result_path}};
-        auto [f_upstream, f_self]
-          = ir::split_filter_by_dependents(std::move(req.filter), touched);
-        // `dns_lookup` is 1:1, so the first N outputs stem from exactly the
-        // first N inputs and a carried limit passes through when no predicate
-        // stays behind. Skipped DNS requests are acceptable: effects may
-        // change under optimization.
-        auto limit = f_self.empty() ? req.limit : Option<uint64_t>{};
-        return {
-          .order = req.order,
-          .filter_upstream = std::move(f_upstream),
-          .filter_self = std::move(f_self),
-          .limit_upstream = limit,
-          .projection_upstream = std::move(projection),
-          .produced = {std::move(result_path)},
-        };
-      });
+        result_path = std::move(*value);
+      }
+      // `dns_lookup` is 1:1 in order and writes only `result_path`. Skipped
+      // DNS requests are acceptable: effects may change under optimization.
+      auto spec = PushdownSpec::stateless(ir::OutputCardinality::exactly_one);
+      spec.produced_fields.push_back(std::move(result_path));
+      if (auto expr = ctx.get(field)) {
+        spec.read_exprs.push_back(std::move(*expr));
+      } else {
+        spec.reads_all_fields = true;
+      }
+      return spec;
+    });
   }
 };
 

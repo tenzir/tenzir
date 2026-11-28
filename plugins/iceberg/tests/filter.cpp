@@ -205,11 +205,12 @@ auto eval_manifest(std::shared_ptr<ice::Expression> expr,
 TEST("translate_filter combines predicates and folds constants") {
   auto schema = make_test_schema();
   // Empty filter stays AlwaysTrue.
-  auto empty = translate_filter(ir::OptimizeFilter{}, schema);
+  auto empty = translate_filter(std::vector<ast::expression>{}, schema);
   CHECK(empty->Equals(*ice::Expressions::AlwaysTrue()));
   // Multiple predicates combine with And.
   auto combined = translate_filter(
-    ir::OptimizeFilter{parse_tql("id > 10"), parse_tql("name == \"alice\"")},
+    std::vector<ast::expression>{parse_tql("id > 10"),
+                                 parse_tql("name == \"alice\"")},
     schema);
   auto expected = ice::Expressions::And(
     ice::Expressions::GreaterThan("id", ice::Literal::Long(10)),
@@ -217,13 +218,15 @@ TEST("translate_filter combines predicates and folds constants") {
   CHECK(combined->Equals(*expected));
   // An AlwaysFalse predicate short-circuits the conjunction.
   auto pruned = translate_filter(
-    ir::OptimizeFilter{parse_tql("id > 10"), parse_tql("missing? != null"),
-                       parse_tql("name == \"alice\"")},
+    std::vector<ast::expression>{parse_tql("id > 10"),
+                                 parse_tql("missing? != null"),
+                                 parse_tql("name == \"alice\"")},
     schema);
   CHECK(pruned->Equals(*ice::Expressions::AlwaysFalse()));
   // Conservative predicates fold cleanly out of And.
   auto partial = translate_filter(
-    ir::OptimizeFilter{parse_tql("id == \"mismatch\""), parse_tql("id > 10")},
+    std::vector<ast::expression>{parse_tql("id == \"mismatch\""),
+                                 parse_tql("id > 10")},
     schema);
   CHECK(partial->Equals(
     *ice::Expressions::GreaterThan("id", ice::Literal::Long(10))));
@@ -1081,7 +1084,7 @@ TEST("a required field in the bind schema keeps null checks conservative") {
     {ice::SchemaField::MakeOptional(1, "y", ice::int64())},
     0,
   };
-  auto const filter = ir::OptimizeFilter{parse_tql("x == null")};
+  auto const filter = std::vector<ast::expression>{parse_tql("x == null")};
   // Against the required field, Iceberg could fold the null check to false
   // and prune every file. The translation must not prune anything.
   auto const conservative = translate_filter(filter, resolve, strict);
@@ -1112,7 +1115,7 @@ TEST("a required struct in the bind schema keeps nested null checks "
   auto const resolve = make(true, "x");
   auto const strict = make(false, "y");
   auto const lenient = make(true, "y");
-  auto const filter = ir::OptimizeFilter{parse_tql("s.x == null")};
+  auto const filter = std::vector<ast::expression>{parse_tql("s.x == null")};
   auto const conservative = translate_filter(filter, resolve, strict);
   REQUIRE(conservative);
   CHECK_EQUAL(conservative->op(), ice::Expression::Operation::kTrue);

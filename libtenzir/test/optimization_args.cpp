@@ -84,7 +84,7 @@ TEST("optimization bundle materializes selected inputs") {
   CHECK(value.optimization.filter.empty());
   CHECK(not value.optimization.limit);
   CHECK(not value.optimization.projection);
-  auto filter = ir::OptimizeFilter{
+  auto filter = std::vector<ast::expression>{
     ast::constant{true, location::unknown},
     ast::constant{false, location::unknown},
   };
@@ -120,7 +120,9 @@ TEST("order binding does not select a rewrite policy") {
       {}, {}, {}, desc, location::unknown, dh, test::builtin_registry()};
     auto result = (*desc.optimizer)(
       ctx, ir::OptimizeRequest{
-             .filter = {ast::constant{true, location::unknown}},
+             .filter
+             = {ir::FilterClause::make(ast::constant{true, location::unknown},
+                                       test::builtin_registry())},
              .order = EventOrder::unordered,
              .limit = uint64_t{5},
              .projection = ir::OptimizeProjection{},

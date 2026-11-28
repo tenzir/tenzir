@@ -507,6 +507,9 @@ public:
 
   auto optimize(ir::OptimizeRequest req,
                 const ir::OptimizeCtx& octx) && -> ir::OptimizeResult override {
+    if (not args_.is_resolved()) {
+      return std::move(*this).ir::Operator::optimize(std::move(req), octx);
+    }
     auto pipe = args_.pipe();
     TENZIR_ASSERT(pipe);
     auto args = args_.get();
@@ -528,24 +531,27 @@ public:
     auto noop_dh = null_diagnostic_handler{};
     auto key_pairs = std::vector<JoinKeyPair>{};
     key_pairs.reserve(args.keys.size());
+    auto fallback_barrier = [&] {
+      if (not is_refresh) {
+        auto right_opt = std::move(pipe->inner)
+                           .optimize(
+                             ir::OptimizeRequest{
+                               .filter = {},
+                               .order = EventOrder::ordered,
+                             },
+                             ir::OptimizeCtx{
+                               .reg = octx.reg,
+                               .can_any_op_reorder = false,
+                             });
+        pipe->inner = std::move(right_opt.replacement);
+        pipe->inner.prepend(std::move(right_opt.filter), octx.reg);
+      }
+      return std::move(*this).ir::Operator::optimize(std::move(req), octx);
+    };
     for (auto& key_expr : args.keys) {
       auto pair = classify_join_key(std::move(key_expr), octx.reg, noop_dh);
       if (not pair) {
-        if (not is_refresh) {
-          auto right_opt = std::move(pipe->inner)
-                             .optimize(
-                               ir::OptimizeRequest{
-                                 .filter = {},
-                                 .order = EventOrder::ordered,
-                               },
-                               ir::OptimizeCtx{
-                                 .reg = octx.reg,
-                                 .can_any_op_reorder = false,
-                               });
-          pipe->inner = std::move(right_opt.replacement);
-          pipe->inner.prepend(std::move(right_opt.filter), octx.reg);
-        }
-        return std::move(*this).ir::Operator::optimize(std::move(req), octx);
+        return fallback_barrier();
       }
       key_pairs.push_back(std::move(*pair));
     }
@@ -553,9 +559,10 @@ public:
     if (args.on) {
       auto parsed
         = classify_timestamp_expr(std::move(*args.on), octx.reg, noop_dh);
-      if (parsed) {
-        ts_pair = std::move(*parsed);
+      if (not parsed) {
+        return fallback_barrier();
       }
+      ts_pair = std::move(*parsed);
     }
 
     auto const no_meta
@@ -575,78 +582,103 @@ public:
     auto const left_stripper = make_prefix_stripper(left_prefix);
     auto const right_stripper = make_prefix_stripper(right_prefix);
 
-    auto left_filter = ir::OptimizeFilter{};
-    auto direct_right_filter = ir::OptimizeFilter{};
-    auto kept_filter = ir::OptimizeFilter{};
-    auto any_kept = false;
     auto const into_touched
       = into ? ast::ExprRefs{.field_paths = {*into}} : ast::ExprRefs{};
     auto const is_event_time_streaming = is_streaming and ts_pair.has_value();
 
-    // Inner and left joins may emit several rows for one left row, and inner
-    // joins may emit several rows for one right row. A predicate in front of
-    // such a leg runs once for all of these rows, so it must yield the same
-    // value for each of them. A non-repeatable one, such as `random() < 0.5`,
-    // would otherwise keep or drop all copies together instead of each one.
-    auto const left_fans_out
-      = kind == JoinKind::inner or kind == JoinKind::left;
-    for (auto& expr : req.filter) {
-      // Event-time streaming joins rely on every left and right event's
-      // timestamp to advance `left_watermark_` and `right_watermark_` (driving
-      // window eviction, finalization, and early termination). Keep all
-      // filters behind the join so filtered rows still advance watermarks;
-      // projection pushdown still applies to both legs.
-      if (is_event_time_streaming) {
-        kept_filter.push_back(std::move(expr));
-        any_kept = true;
-        continue;
-      }
-      auto const must_be_infallible_left = any_kept or kind != JoinKind::left;
-      auto const repeatable = ir::analyze(expr, octx.reg).is_duplicable();
-      auto left_candidate = Option<ast::expression>{};
-      if (kind == JoinKind::semi or kind == JoinKind::anti) {
-        left_candidate = expr;
-      } else if (into) {
-        if (auto refs = ast::collect_refs(expr);
-            refs and not refs->overlaps(into_touched)) {
-          left_candidate = expr;
-        }
-      } else {
-        if (auto sub = ast::substitute_refs(expr, octx.reg, left_stripper);
-            sub
-            and ir::analyze(*sub, octx.reg).node_count
-                  <= ir::max_rewritten_predicate_size) {
-          left_candidate = std::move(*sub);
-        }
-      }
-      if (left_candidate and (repeatable or not left_fans_out)) {
-        *left_candidate
-          = ir::simplify_predicate(std::move(*left_candidate), octx.reg);
-        if (not must_be_infallible_left
-            or ir::analyze(*left_candidate, octx.reg).is_tql_infallible()) {
-          left_filter.push_back(std::move(*left_candidate));
-          continue;
-        }
-      }
-      // Direct right-side filter pushdown is only sound when `kind == inner`
-      // and `pick == all` (filtering right candidates before
-      // `pick="latest"|"earliest"|"nearest"` would change the winner).
-      if (kind == JoinKind::inner and pick == PickMode::all and repeatable) {
-        if (auto sub
-            = ast::substitute_refs(expr, octx.reg, right_stripper, no_meta);
-            sub
-            and ir::analyze(*sub, octx.reg).node_count
-                  <= ir::max_rewritten_predicate_size) {
-          *sub = ir::simplify_predicate(std::move(*sub), octx.reg);
-          if (ir::analyze(*sub, octx.reg).is_tql_infallible()) {
-            direct_right_filter.push_back(std::move(*sub));
-            continue;
+    // Express left and right leg pushdown legality declaratively.
+    // Streaming joins can retain a keyed left row awaiting window expiry while
+    // immediately emitting a later ineligible-key row. Downstream cancellation
+    // (such as `head 1`) can then terminate the pipeline before the buffered
+    // row ever reaches a trailing `where`:
+    // - Prefix order is not preserved (`preserves_prefix = false`), withholding
+    //   input limits.
+    // - Buffered rows may never be emitted (`drops() == true`), so streaming
+    //   left joins require TQL infallibility (`at_most_one` / `any`) rather
+    //   than `exactly_one` / `at_least_one`. Note for Step 4 (TNZ-2248):
+    //   pushing even infallible TQL predicates across a streaming left join
+    //   exposes buffered rows early and widens the domain seen by native
+    //   sources.
+    auto const left_cardinality = [&] {
+      switch (kind) {
+        case JoinKind::inner:
+          return pick == PickMode::all ? ir::OutputCardinality::any
+                                       : ir::OutputCardinality::at_most_one;
+        case JoinKind::left:
+          if (is_streaming) {
+            return pick == PickMode::all ? ir::OutputCardinality::any
+                                         : ir::OutputCardinality::at_most_one;
           }
-        }
+          return pick == PickMode::all ? ir::OutputCardinality::at_least_one
+                                       : ir::OutputCardinality::exactly_one;
+        case JoinKind::semi:
+        case JoinKind::anti:
+          return ir::OutputCardinality::at_most_one;
       }
-      kept_filter.push_back(std::move(expr));
-      any_kept = true;
-    }
+      TENZIR_UNREACHABLE();
+    }();
+    auto const left_traits = ir::PushdownTraits{
+      .cardinality = left_cardinality,
+      .barrier = is_event_time_streaming ? ir::FilterBarrier::cross_event
+                                         : ir::FilterBarrier::none,
+      .preserves_prefix = not is_streaming,
+    };
+    // Direct right-side filter pushdown is sound only when `kind == inner`,
+    // `pick == all` (filtering right candidates before
+    // `pick="latest"|"earliest"|"nearest"` changes the winner), and not
+    // event-time streaming (right rows advance `right_watermark_`).
+    auto const right_traits = ir::PushdownTraits{
+      .cardinality = ir::OutputCardinality::any,
+      .barrier = (not is_event_time_streaming and kind == JoinKind::inner
+                  and pick == PickMode::all)
+                   ? ir::FilterBarrier::none
+                   : ir::FilterBarrier::cross_event,
+      .preserves_prefix = false,
+    };
+    auto left_part = ir::partition_filter(
+      std::move(req.filter), left_traits, octx.reg,
+      [&](ir::FilterClause const& clause) -> ir::FilterRewrite {
+        if (kind == JoinKind::semi or kind == JoinKind::anti) {
+          return ir::FilterRewrite::pass_through();
+        }
+        if (into) {
+          auto refs = ast::collect_refs(clause.expr());
+          return refs and not refs->overlaps(into_touched)
+                   ? ir::FilterRewrite::pass_through()
+                   : ir::FilterRewrite::keep();
+        }
+        auto sub = ast::substitute_refs(clause.expr(), octx.reg, left_stripper);
+        if (not sub) {
+          return ir::FilterRewrite::keep();
+        }
+        auto const max_size = std::max(ir::max_rewritten_predicate_size,
+                                       size_t{clause.props().node_count});
+        if (ir::analyze(*sub, octx.reg).node_count > max_size) {
+          return ir::FilterRewrite::keep();
+        }
+        return ir::FilterRewrite::rewritten(
+          ir::simplify_predicate(std::move(*sub), octx.reg));
+      },
+      req.limit);
+    auto right_part = ir::partition_filter(
+      std::move(left_part.kept), right_traits, octx.reg,
+      [&](ir::FilterClause const& clause) -> ir::FilterRewrite {
+        auto sub = ast::substitute_refs(clause.expr(), octx.reg, right_stripper,
+                                        no_meta);
+        if (not sub) {
+          return ir::FilterRewrite::keep();
+        }
+        auto const max_size = std::max(ir::max_rewritten_predicate_size,
+                                       size_t{clause.props().node_count});
+        if (ir::analyze(*sub, octx.reg).node_count > max_size) {
+          return ir::FilterRewrite::keep();
+        }
+        return ir::FilterRewrite::rewritten(
+          ir::simplify_predicate(std::move(*sub), octx.reg));
+      });
+    auto left_filter = std::move(left_part.pushed);
+    auto direct_right_filter = std::move(right_part.pushed);
+    auto kept_filter = std::move(right_part.kept);
 
     struct PlainKeyPair {
       ast::field_path left;
@@ -677,52 +709,62 @@ public:
         };
       };
       auto seen_right = std::set<caf::byte_buffer>{};
-      for (auto const& expr : right_filter) {
-        seen_right.insert(serialize_expression(expr));
+      for (auto const& clause : right_filter) {
+        seen_right.insert(serialize_expression(clause.expr()));
       }
       // Never filter right rows in an event-time streaming join: even rows
       // whose keys cannot match carry timestamps that advance
       // `right_watermark_` so open left rows finalize and evict promptly.
+      // Inference keeps the original predicate and adds a copy on the other
+      // leg, so retain the absolute `max_rewritten_predicate_size` cap.
       if (not is_event_time_streaming) {
         auto const l_to_r = make_equiv_subst(true);
-        for (auto const& expr : left_filter) {
-          if (not ir::analyze(expr, octx.reg).is_tql_infallible()
-              or not is_equal_congruent_predicate(expr)) {
+        for (auto const& clause : left_filter) {
+          if (not clause.props().is_duplicable()
+              or not clause.props().is_tql_infallible()
+              or not is_equal_congruent_predicate(clause.expr())) {
             continue;
           }
           if (auto implied
-              = ast::substitute_refs(expr, octx.reg, l_to_r, no_meta);
+              = ast::substitute_refs(clause.expr(), octx.reg, l_to_r, no_meta);
               implied
               and ir::analyze(*implied, octx.reg).node_count
                     <= ir::max_rewritten_predicate_size) {
-            *implied = ir::simplify_predicate(std::move(*implied), octx.reg);
-            if (ir::analyze(*implied, octx.reg).is_tql_infallible()
-                and seen_right.insert(serialize_expression(*implied)).second) {
-              right_filter.push_back(std::move(*implied));
+            auto cand = ir::FilterClause::make(
+              ir::simplify_predicate(std::move(*implied), octx.reg), octx.reg);
+            if (cand.props().node_count <= ir::max_rewritten_predicate_size
+                and cand.props().is_duplicable()
+                and cand.props().is_tql_infallible()
+                and seen_right.insert(serialize_expression(cand.expr())).second) {
+              right_filter.push_back(std::move(cand));
             }
           }
         }
       }
       if (kind == JoinKind::inner and not direct_right_filter.empty()) {
         auto seen_left = std::set<caf::byte_buffer>{};
-        for (auto const& expr : left_filter) {
-          seen_left.insert(serialize_expression(expr));
+        for (auto const& clause : left_filter) {
+          seen_left.insert(serialize_expression(clause.expr()));
         }
         auto const r_to_l = make_equiv_subst(false);
-        for (auto const& expr : direct_right_filter) {
-          if (not ir::analyze(expr, octx.reg).is_tql_infallible()
-              or not is_equal_congruent_predicate(expr)) {
+        for (auto const& clause : direct_right_filter) {
+          if (not clause.props().is_duplicable()
+              or not clause.props().is_tql_infallible()
+              or not is_equal_congruent_predicate(clause.expr())) {
             continue;
           }
           if (auto implied
-              = ast::substitute_refs(expr, octx.reg, r_to_l, no_meta);
+              = ast::substitute_refs(clause.expr(), octx.reg, r_to_l, no_meta);
               implied
               and ir::analyze(*implied, octx.reg).node_count
                     <= ir::max_rewritten_predicate_size) {
-            *implied = ir::simplify_predicate(std::move(*implied), octx.reg);
-            if (ir::analyze(*implied, octx.reg).is_tql_infallible()
-                and seen_left.insert(serialize_expression(*implied)).second) {
-              left_filter.push_back(std::move(*implied));
+            auto cand = ir::FilterClause::make(
+              ir::simplify_predicate(std::move(*implied), octx.reg), octx.reg);
+            if (cand.props().node_count <= ir::max_rewritten_predicate_size
+                and cand.props().is_duplicable()
+                and cand.props().is_tql_infallible()
+                and seen_left.insert(serialize_expression(cand.expr())).second) {
+              left_filter.push_back(std::move(cand));
             }
           }
         }
@@ -732,8 +774,8 @@ public:
     right_filter = ir::simplify_filter(std::move(right_filter), octx.reg);
 
     auto out_proj = std::move(req.projection);
-    for (auto const& expr : kept_filter) {
-      ir::add_refs_to_projection(out_proj, expr);
+    for (auto const& clause : kept_filter) {
+      ir::add_refs_to_projection(out_proj, clause.expr());
     }
     auto left_proj = Option<ir::OptimizeProjection>{};
     auto right_proj = Option<ir::OptimizeProjection>{};
@@ -756,11 +798,11 @@ public:
       ir::add_refs_to_projection(left_proj, ts_pair->left);
       ir::add_refs_to_projection(right_proj, ts_pair->right);
     }
-    for (auto const& expr : left_filter) {
-      ir::add_refs_to_projection(left_proj, expr);
+    for (auto const& clause : left_filter) {
+      ir::add_refs_to_projection(left_proj, clause.expr());
     }
-    for (auto const& expr : right_filter) {
-      ir::add_refs_to_projection(right_proj, expr);
+    for (auto const& clause : right_filter) {
+      ir::add_refs_to_projection(right_proj, clause.expr());
     }
 
     auto const left_order = ts_pair ? EventOrder::ordered : req.order;
@@ -769,9 +811,7 @@ public:
                 : ((kind == JoinKind::semi or kind == JoinKind::anti)
                      ? EventOrder::unordered
                      : req.order);
-    auto const left_limit = (kind == JoinKind::left and kept_filter.empty())
-                              ? req.limit
-                              : Option<uint64_t>{};
+    auto const left_limit = left_part.limit;
 
     if (is_refresh) {
       // Refresh pipelines are instantiated and optimized fresh on every tick
@@ -799,8 +839,8 @@ public:
 
     auto replacement = std::vector<Box<ir::Operator>>{};
     replacement.push_back(std::move(*this).move());
-    for (auto& expr : kept_filter) {
-      replacement.push_back(make_where_ir(std::move(expr), octx.reg));
+    for (auto& clause : kept_filter) {
+      replacement.push_back(make_where_ir(std::move(clause), octx.reg));
     }
     return {
       .filter = std::move(left_filter),

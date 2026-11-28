@@ -688,11 +688,20 @@ public:
       [=](DescribeCtx& ctx, ir::OptimizeRequest req) -> Optimization {
         auto what_value = ctx.get(what);
         auto with_value = ctx.get(with);
-        TENZIR_ASSERT(what_value);
-        TENZIR_ASSERT(with_value);
+        if (not what_value or not with_value) {
+          return {
+            .order = EventOrder::ordered,
+            .filter_self = std::move(req.filter),
+          };
+        }
         auto targets = std::vector<ast::field_path>{};
         for (auto& field : ctx.get_all(fields)) {
-          TENZIR_ASSERT(field);
+          if (not field) {
+            return {
+              .order = EventOrder::ordered,
+              .filter_self = std::move(req.filter),
+            };
+          }
           targets.push_back(std::move(*field));
         }
         auto const replace_all
@@ -715,39 +724,42 @@ public:
         auto const eligible = is_scalar(what_value->inner)
                               and not is<caf::none_t>(what_value->inner)
                               and is_scalar(with_value->inner);
-        auto split = ir::split_filter_result{};
+        auto const traits = ir::PushdownTraits::one_to_one();
+        auto part = ir::PartitionResult{};
         if (not eligible) {
           if (replace_all) {
-            split.dependent = std::move(req.filter);
+            part = ir::keep_all(std::move(req.filter), traits, req.limit);
           } else {
-            split
-              = ir::split_filter_by_dependents(std::move(req.filter), touched);
+            part = ir::partition_filter(std::move(req.filter), traits,
+                                        ctx.reg(), touched, req.limit);
           }
         } else {
-          split = ir::split_filter_by_rewrite(
-            std::move(req.filter),
-            [&](ast::expression const& expr) -> Option<ast::expression> {
-              auto refs = ast::collect_refs(expr);
+          part = ir::partition_filter(
+            std::move(req.filter), traits, ctx.reg(),
+            [&](ir::FilterClause const& clause) -> ir::FilterRewrite {
+              auto refs = ast::collect_refs(clause.expr());
               if (not refs) {
-                return None{};
+                return ir::FilterRewrite::keep();
               }
               if (replace_all ? refs->field_paths.empty()
                               : not refs->overlaps(touched)) {
-                return expr;
+                return ir::FilterRewrite::pass_through();
               }
-              return rewrite_predicate(expr, targets, replace_all,
-                                       what_value->inner, with_value->inner,
-                                       ctx.reg());
-            });
+              auto rewritten = rewrite_predicate(clause.expr(), targets,
+                                                 replace_all, what_value->inner,
+                                                 with_value->inner, ctx.reg());
+              if (not rewritten) {
+                return ir::FilterRewrite::keep();
+              }
+              return ir::FilterRewrite::rewritten(std::move(*rewritten));
+            },
+            req.limit);
         }
-        // A carried limit counts events after the whole filter chain. If we
-        // keep predicates behind us, upstream can no longer honor it.
-        auto limit = split.dependent.empty() ? req.limit : Option<uint64_t>{};
         return {
           .order = req.order,
-          .filter_upstream = std::move(split.independent),
-          .filter_self = std::move(split.dependent),
-          .limit_upstream = limit,
+          .filter_upstream = std::move(part.pushed),
+          .filter_self = std::move(part.kept),
+          .limit_upstream = part.limit,
           .projection_upstream = std::move(projection),
         };
       });

@@ -43,15 +43,16 @@ auto parse_chain(std::vector<std::string_view> const& sources)
   -> ir::OptimizeFilter {
   auto filter = ir::OptimizeFilter{};
   for (auto source : sources) {
-    filter.push_back(parse(source));
+    filter.push_back(
+      ir::FilterClause::make(parse(source), test::builtin_registry()));
   }
   return filter;
 }
 
 auto render_chain(ir::OptimizeFilter const& filter) -> std::string {
   auto result = std::string{};
-  for (auto const& predicate : filter) {
-    result += fmt::format("{:?}\n", predicate);
+  for (auto const& clause : filter) {
+    result += fmt::format("{:?}\n", clause.expr());
   }
   return result;
 }
@@ -61,8 +62,7 @@ auto render(std::vector<std::string_view> const& sources) -> std::string {
 }
 
 auto conjoin(std::vector<std::string_view> const& sources) -> std::string {
-  return fmt::format("{:?}", ir::conjoin_filter(parse_chain(sources),
-                                                test::builtin_registry()));
+  return fmt::format("{:?}", ir::conjoin_filter(parse_chain(sources)));
 }
 
 struct Branch {

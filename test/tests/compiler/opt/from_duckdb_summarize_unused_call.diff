@@ -40,6 +40,19 @@
 +              has_question_mark: false
 +            }
 +          ]
++        },
++        {
++          expr: root_field {
++            id: `path` @ [1]:226..230 from 0,
++            has_question_mark: false
++          },
++          has_this: false,
++          path: [
++            {
++              id: `path` @ [1]:226..230 from 0,
++              has_question_mark: false
++            }
++          ]
 +        }
 +      ],
 +      declined: "`set` is no stage"

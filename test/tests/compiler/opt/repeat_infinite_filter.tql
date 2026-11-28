@@ -1,0 +1,8 @@
+// An omitted count replays forever once any input arrives, so predicates stay
+// behind `repeat` to avoid turning non-termination into an empty stream, and a
+// downstream limit is dropped while a filter remains behind `repeat`.
+export
+repeat
+where x == 1
+select y
+head 2

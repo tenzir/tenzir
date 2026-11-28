@@ -14,6 +14,18 @@ class my_function : public virtual function_plugin {
     return true;
   }
 
+  auto volatility() const -> Volatility override {
+    return Volatility::immutable;
+  }
+
+  auto fallibility() const -> Fallibility override {
+    return Fallibility::warns;
+  }
+
+  auto cost() const -> Cost override {
+    return Cost::cheap;
+  }
+
   auto make_function(invocation inv, session ctx) const
     -> failure_or<function_ptr> override {
     // Parse arguments and return function
@@ -22,6 +34,20 @@ class my_function : public virtual function_plugin {
 
 TENZIR_REGISTER_PLUGIN(my_function)
 ```
+
+Optimizer metadata overrides (`<tenzir/tql2/function_properties.hpp>`):
+
+- `volatility() -> Volatility`: `immutable` (pure function of arguments),
+  `stable` (external state or wall-clock time such as `now`, `file_contents`,
+  `secret`), or `volatile_` (varies per call such as `random`, `uuid`,
+  `encrypt_hpke`). Defaults via `is_deterministic()` (`immutable` /
+  `volatile_`).
+- `fallibility() -> Fallibility`: per-row runtime fallibility assuming valid
+  call instantiation — `total` (no errors or warnings), `warns` (warnings only,
+  never fails TQL), or `fails` (may fail TQL; conservative default).
+- `cost() -> Cost`: `cheap` (O(1) scalar work, duplicable once) or `expensive`
+  (parsers, regex, allocations, never duplicated; do not return `Cost::plain`).
+  Defaults via `is_cheap()` (`cheap` / `expensive`).
 
 ## Argument Parsing
 

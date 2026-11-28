@@ -1,0 +1,13 @@
+// Processing-time inner join with `pick="all"` independently enforces
+// duplicability and infallibility on both legs: `id == 1` moves left (and
+// infers `uid == 1` right), `r.role == "web"` moves right, and volatile or
+// fallible predicates stay behind.
+export
+join id == uid, within=5m, kind="inner", pick="all", into=r {
+  export
+}
+where random() < 0.5
+where left_raw.int() > 0
+where r.role == "web"
+where id == 1
+select id, role=r.role

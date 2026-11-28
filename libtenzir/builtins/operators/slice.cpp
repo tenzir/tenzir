@@ -493,18 +493,30 @@ public:
     }};
     d.operator_location(&SliceArgs::operator_location);
     return d.optimize(
-      [](DescribeCtx&, ir::OptimizeRequest req) -> Optimization {
-        // Reversing permutes events without changing them, so every
-        // predicate commutes with it and the projection passes through.
-        // Without an ordering requirement, `reverse` is a no-op that we drop
-        // along with forwarding the limit. Otherwise, a limit on the reversed
-        // output selects a suffix of the input and must stay behind.
-        auto unordered = req.order == EventOrder::unordered;
+      [](DescribeCtx& ctx, ir::OptimizeRequest req) -> Optimization {
+        // Without an ordering requirement, `reverse` is a no-op that drops
+        // itself and forwards all hints unchanged. Otherwise, reversing
+        // permutes events 1:1 without preserving prefix order: eligible
+        // predicates and the projection pass through, while any carried limit
+        // selects a suffix and is withheld by `partition_filter`.
+        if (req.order == EventOrder::unordered) {
+          return {
+            .order = EventOrder::unordered,
+            .filter_upstream = std::move(req.filter),
+            .drop = true,
+            .limit_upstream = req.limit,
+            .projection_upstream = std::move(req.projection),
+          };
+        }
+        auto const traits = ir::PushdownTraits::one_to_one(
+          /*preserves_prefix=*/false);
+        auto part = ir::partition_filter(std::move(req.filter), traits,
+                                         ctx.reg(), req.limit);
         return {
           .order = req.order,
-          .filter_upstream = std::move(req.filter),
-          .drop = unordered,
-          .limit_upstream = unordered ? req.limit : Option<uint64_t>{},
+          .filter_upstream = std::move(part.pushed),
+          .filter_self = std::move(part.kept),
+          .limit_upstream = part.limit,
           .projection_upstream = std::move(req.projection),
         };
       });

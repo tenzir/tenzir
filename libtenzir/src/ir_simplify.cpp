@@ -170,6 +170,18 @@ public:
   explicit Simplifier(registry const& reg) : reg_{reg} {
   }
 
+  /// Resets the per-clause mutation flag before simplifying an outer clause.
+  /// Must not be called during recursive simplification or to reset
+  /// `rewrite_budget_`.
+  auto reset_changed() noexcept -> void {
+    changed_ = false;
+  }
+
+  /// Whether the outer expression was modified since the last `reset_changed`.
+  auto changed() const noexcept -> bool {
+    return changed_;
+  }
+
   /// Simplifies `x` in place and returns its properties. They describe the
   /// result even if folding it failed, so that the enclosing expression does
   /// not rescan it. When `allow_if` is false, `x` is the left operand of a
@@ -189,12 +201,14 @@ public:
       });
     if (result.replacement) {
       x = std::move(*result.replacement);
+      changed_ = true;
     } else if (result.properties.constant) {
       result.properties = fold(x, result.properties);
     }
     // A condition silently treats `null` as `false`.
     if (context == Context::condition and is_null(x)) {
       x = ast::constant{false, x.get_location()};
+      changed_ = true;
     }
     if (context != Context::value and rewrite_call_access(x, context)) {
       return simplify(x, context);
@@ -588,7 +602,11 @@ private:
       auto original = std::exchange(operand, std::move(value));
       auto result = x;
       operand = std::move(original);
+      // Speculative simplification on a temporary must not mark the outer
+      // clause changed if `commit` later rejects the rewrite.
+      auto const saved_changed = changed_;
       simplify(result, context);
+      changed_ = saved_changed;
       return result;
     };
     auto const disjoin = [&](Option<ast::expression> lhs, ast::expression rhs) {
@@ -638,6 +656,7 @@ private:
     }
     rewrite_budget_ -= size;
     x = std::move(replacement);
+    changed_ = true;
     return true;
   }
 
@@ -820,10 +839,14 @@ private:
       return properties;
     }
     x = ast::constant::make(located{std::move(legacy), x.get_location()});
+    changed_ = true;
     return no_operands;
   }
 
   registry const& reg_;
+  /// Whether the outer clause's expression has been modified since the last
+  /// `reset_changed()`.
+  bool changed_ = false;
   /// Whether the expression being simplified is in the arguments of a call
   /// that the evaluator accepts.
   bool in_accepted_call_ = false;
@@ -872,17 +895,24 @@ auto ir::simplify_filter(OptimizeFilter filter, registry const& reg)
   auto simplifier = Simplifier{reg};
   auto simplified = OptimizeFilter{};
   auto properties = std::vector<Properties>{};
-  for (auto& predicate : filter) {
+  for (auto& clause : filter) {
+    simplifier.reset_changed();
     auto const predicate_properties
-      = simplifier.simplify(predicate, Context::logic);
-    if (as_bool(predicate) != true) {
-      simplified.push_back(std::move(predicate));
+      = simplifier.simplify(clause.expr_, Context::logic);
+    if (as_bool(clause.expr_) != true) {
+      if (simplifier.changed()) {
+        clause.props_ = ir::analyze(clause.expr_, reg);
+      } else {
+        TENZIR_ASSERT_EXPENSIVE(clause.props_
+                                == ir::analyze(clause.expr_, reg));
+      }
+      simplified.push_back(std::move(clause));
       properties.push_back(predicate_properties);
     }
   }
   auto const never
-    = std::ranges::find_if(simplified, [](ast::expression const& x) {
-        return as_bool(x) == false;
+    = std::ranges::find_if(simplified, [](FilterClause const& clause) {
+        return as_bool(clause.expr()) == false;
       });
   if (never == simplified.end()) {
     return simplified;
@@ -896,7 +926,7 @@ auto ir::simplify_filter(OptimizeFilter filter, registry const& reg)
       auto const omittable
         = i < never_index
             ? properties[i].removable
-            : simplifier.is_skippable(simplified[i], properties[i]);
+            : simplifier.is_skippable(simplified[i].expr(), properties[i]);
       if (omittable) {
         continue;
       }
@@ -915,25 +945,25 @@ auto ir::constant_condition(ast::expression const& condition,
   return as_bool(simplified);
 }
 
-auto ir::conjoin_filter(OptimizeFilter filter, registry const& reg)
-  -> ast::expression {
+auto ir::conjoin_filter(OptimizeFilter filter) -> ast::expression {
   if (filter.empty()) {
     return ast::constant{true, location::unknown};
   }
-  auto result = std::move(filter.front());
-  for (auto& predicate : filter | std::views::drop(1)) {
-    // The chain evaluates `predicate` only if `result` is `true`, and so does
-    // `predicate if result else false`. `result and predicate` also evaluates
-    // it if `result` is `null`, which is harmless only if it cannot fail.
-    if (ir::analyze(predicate, reg).is_tql_infallible()) {
+  auto result = std::move(filter.front()).take_expr();
+  for (auto& clause : filter | std::views::drop(1)) {
+    // The chain evaluates `clause` only if `result` is `true`, and so does
+    // `clause if result else false`. `result and clause` also evaluates it if
+    // `result` is `null`, which is harmless only if it cannot fail.
+    auto const infallible = clause.props().is_tql_infallible();
+    auto expr = std::move(clause).take_expr();
+    if (infallible) {
       result = ast::binary_expr{std::move(result), ast::binary_op::and_,
-                                std::move(predicate)};
+                                std::move(expr)};
       continue;
     }
-    auto const source = predicate.get_location();
+    auto const source = expr.get_location();
     result = ast::binary_expr{
-      ast::binary_expr{std::move(predicate), ast::binary_op::if_,
-                       std::move(result)},
+      ast::binary_expr{std::move(expr), ast::binary_op::if_, std::move(result)},
       ast::binary_op::else_, ast::constant{false, source}};
   }
   return result;

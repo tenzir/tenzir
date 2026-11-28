@@ -414,7 +414,7 @@ private:
 
 } // namespace
 
-auto select_row_groups(ir::OptimizeFilter const& filter,
+auto select_row_groups(std::vector<ast::expression> const& filter,
                        ::parquet::FileMetaData const& metadata)
   -> nova::storage::BitMap {
   if (filter.empty()) {

@@ -75,9 +75,10 @@ public:
   }
 
   auto optimize(ir::OptimizeRequest req,
-                ir::OptimizeCtx const&) && -> ir::OptimizeResult override {
+                ir::OptimizeCtx const& octx) && -> ir::OptimizeResult override {
     if (req.order == EventOrder::unordered) {
-      // With no ordering requirement, all downstream hints still apply.
+      // With no ordering requirement, `sort` is a no-op; all downstream hints
+      // pass through unchanged.
       return {
         .filter = std::move(req.filter),
         .order = EventOrder::unordered,
@@ -86,14 +87,20 @@ public:
         .projection = std::move(req.projection),
       };
     }
-    if (req.limit) {
+    auto const traits = ir::PushdownTraits::one_to_one(
+      /*preserves_prefix=*/false);
+    auto part = ir::partition_filter(std::move(req.filter), traits, octx.reg);
+    // Absorb `req.limit` into the local top-K bound only if no predicate stays
+    // behind `sort`; a retained predicate could reject the first K sorted rows
+    // and underproduce. Never pass a prefix limit upstream of a retained sort.
+    if (part.kept.empty() and req.limit) {
       limit_ = limit_ ? std::min(*limit_, *req.limit) : req.limit;
     }
-    // Every predicate commutes with the retained sort and moves before its
-    // candidate selection. This bespoke IR therefore needs no generic
-    // limit-only runtime binding. Never pass a prefix limit through a sort.
-    for (auto const& filter : req.filter) {
-      ir::add_refs_to_projection(req.projection, filter);
+    for (auto const& clause : part.pushed) {
+      ir::add_refs_to_projection(req.projection, clause.expr());
+    }
+    for (auto const& clause : part.kept) {
+      ir::add_refs_to_projection(req.projection, clause.expr());
     }
     auto args = args_.get();
     if (args.exprs.empty()) {
@@ -104,10 +111,15 @@ public:
     }
     auto replacement = ir::pipeline{};
     replacement.operators.push_back(std::move(*this).move());
+    for (auto& clause : part.kept) {
+      replacement.operators.push_back(
+        make_where_ir(std::move(clause), octx.reg));
+    }
     return {
-      .filter = std::move(req.filter),
+      .filter = std::move(part.pushed),
       .order = EventOrder::unordered,
       .replacement = std::move(replacement),
+      .limit = part.limit,
       .projection = std::move(req.projection),
     };
   }

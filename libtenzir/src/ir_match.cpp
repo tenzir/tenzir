@@ -742,9 +742,9 @@ auto arm_condition(MatchArgs::Arm const& arm, ast::expression const& scrutinee,
     TENZIR_ASSERT(condition);
     return condition;
   }
-  // Evaluating the guard again must be cheap, as for the scrutinee.
-  auto const guard_props = ir::analyze(*arm.guard, reg);
-  if (not guard_props.is_duplicable() or not guard_props.is_cheap()) {
+  // Evaluating the guard again must be duplicable and cheap, as for the
+  // scrutinee.
+  if (not ir::analyze(*arm.guard, reg).can_duplicate(1)) {
     return None{};
   }
   if (not condition) {
@@ -933,8 +933,8 @@ public:
     }
     auto replacement = std::vector<Box<ir::Operator>>{};
     replacement.push_back(std::move(*this).move());
-    for (auto& expr : filter) {
-      replacement.push_back(make_where_ir(std::move(expr), octx.reg));
+    for (auto& clause : filter) {
+      replacement.push_back(make_where_ir(std::move(clause), octx.reg));
     }
     return {
       .filter = std::move(lifted),
@@ -1088,8 +1088,7 @@ private:
             });
         }
       }
-      if (comparisons > 1
-          or (comparisons > 0 and not scrutinee_props.is_cheap())) {
+      if (not scrutinee_props.can_duplicate(comparisons)) {
         return None{};
       }
     }

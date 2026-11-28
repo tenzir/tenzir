@@ -391,19 +391,8 @@ co_await co_withExecutor(io_executor_,
 
 ## Plugin Declaration
 
-Use `Describer` to register operators:
-
-```cpp
-class plugin final : public virtual operator_parser_plugin,
-                     public virtual operator_compiler_plugin {
-public:
-  auto describe() const -> Description override {
-    auto d = Describer<Args, Impl>{};
-    d.optional_positional("count", &Args::count);
-    return d.without_optimize();
-  }
-};
-```
+Use `OperatorPlugin` and `Describer` to register operators; see
+[operators.md](./operators.md#plugin-declaration).
 
 ## Args Pattern
 

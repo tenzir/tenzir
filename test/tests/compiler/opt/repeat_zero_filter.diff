@@ -1,0 +1,123 @@
+ {
+   lets: [
+     
+   ],
+   operators: [
+     GenericIr {
+       desc: "export",
+       store: {
+         op: {
+           path: [
+             `export` @ [1]:190..196 from 0
+           ],
+           ref: std::export/op
+         },
+         args: [
+           
+         ],
+         named_args: [
+           
+         ]
+       },
+       filter: [
+         
+       ],
+-      order: "ordered"
++      order: "ordered",
++      limit: 0
+     },
+     GenericIr {
+       desc: "repeat",
+       store: {
+         op: {
+           path: [
+             `repeat` @ [1]:197..203 from 0
+           ],
+           ref: std::repeat/op
+         },
+         args: [
+           located 0 @ [1]:204..205 from 0
+         ],
+         named_args: [
+           
+         ]
+       },
+       filter: [
+         
+       ],
+       order: "ordered"
+     },
+     where_ir {
+       op: {
+         path: [
+-          `where` @ [1]:206..211 from 0
++          
+         ],
+-        ref: std::where/op
++        ref: unresolved
+       },
+       args: [
+-        expression binary_expr {
++        Incomplete binary_expr {
+           left: function_call {
+             fn: {
+               path: [
+                 `slice` @ [1]:214..219 from 0
+               ],
+               ref: std::slice/fn
+             },
+             args: [
+               root_field {
+                 id: `x` @ [1]:212..213 from 0,
+                 has_question_mark: false
+               },
+               assignment {
+                 left: root_field {
+                   id: `stride` @ [1]:220..226 from 0,
+                   has_question_mark: false
+                 },
+-                right: unary_expr {
+-                  op: "neg",
+-                  expr: constant int64 1 @ [1]:228..229 from 0,
+-                  location: [1]:227..229 from 0
+-                },
++                right: constant int64 -1 @ [1]:227..229 from 0,
+                 location: [1]:220..229 from 0
+               }
+             ],
+             method: true,
+             location: [1]:212..230 from 0
+           },
+           op: "eq",
+           right: constant string "" @ [1]:234..236 from 0,
+           location: [1]:212..236 from 0
+         }
+       ],
+       named_args: [
+         
+       ]
++    },
++    GenericIr {
++      desc: "to_stdout",
++      store: {
++        op: {
++          path: [
++            `to_stdout` @ [1]:236..236 from 0
++          ],
++          ref: std::to_stdout/op
++        },
++        args: [
++          
++        ],
++        named_args: [
++          
++        ]
++      },
++      filter: [
++        
++      ],
++      order: "ordered"
+     }
+   ],
+   definition_location: [1]:190..236 from 0
+ }

@@ -79,7 +79,7 @@ auto required_fields(ast::expression const& expr)
 }
 
 auto read_projection(Option<ir::OptimizeProjection> projection,
-                     ir::OptimizeFilter const& filter)
+                     std::vector<ast::expression> const& filter)
   -> Option<std::vector<std::string>> {
   for (auto const& expr : filter) {
     ir::add_refs_to_projection(projection, expr);
@@ -101,7 +101,7 @@ auto read_projection(Option<ir::OptimizeProjection> projection,
 }
 
 auto read_projection_paths(Option<ir::OptimizeProjection> projection,
-                           ir::OptimizeFilter const& filter)
+                           std::vector<ast::expression> const& filter)
   -> Option<ir::OptimizeProjection> {
   for (auto const& expr : filter) {
     ir::add_refs_to_projection(projection, expr);
@@ -135,7 +135,7 @@ auto make_projection_tree(Option<ir::OptimizeProjection> projection)
   return Arc<nova::ProjectionTree const>{std::move(tree)};
 }
 
-auto apply_read(table_slice slice, ir::OptimizeFilter const& filter,
+auto apply_read(table_slice slice, std::vector<ast::expression> const& filter,
                 Option<uint64_t>& remaining, base_ctx ctx) -> table_slice {
   for (auto const& expr : filter) {
     if (slice.rows() == 0) {

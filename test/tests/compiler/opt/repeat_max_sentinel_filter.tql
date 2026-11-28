@@ -1,0 +1,8 @@
+// An explicit `UINT64_MAX` count acts as the infinite sentinel, keeping
+// predicates behind `repeat` and dropping any downstream limit when a
+// predicate remains behind it.
+export
+repeat 18446744073709551615
+where x == 1
+select y
+head 2

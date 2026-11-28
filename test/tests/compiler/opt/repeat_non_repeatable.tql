@@ -1,0 +1,10 @@
+// A non-repeatable predicate such as `random() < threshold` must stay behind
+// `repeat` so each copy is evaluated independently. Deterministic infallible
+// predicates still move upstream, while the downstream limit is dropped
+// because a filter remains behind `repeat`, and the upstream projection keeps
+// fields referenced by the kept predicate.
+export
+repeat 3
+where random() < threshold and x == 1
+select y
+head 2

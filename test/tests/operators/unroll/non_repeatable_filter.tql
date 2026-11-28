@@ -1,0 +1,10 @@
+// A non-repeatable filter behind `unroll` must evaluate once per unrolled event
+// rather than once per input event. Over 1000 unrolled elements, the
+// probability that `random() < 0.5` yields all true or all false is 2^-999.
+from {x: 1}
+repeat 1000
+summarize xs=collect(x)
+unroll xs
+where random() < 0.5
+summarize n=count()
+select in_range=(n > 0 and n < 1000)

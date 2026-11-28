@@ -1,0 +1,14 @@
+// Streaming left join can retain row 0 (`k == 0`) awaiting window expiry while
+// immediately emitting row 1 (`k == null`, ineligible key). Withholding `head 1`
+// from `read_parquet` keeps row 1 reachable and matches the barrier control.
+from_file f"{env("READ_PUSHDOWN_ROOT")}/clean" {
+  read_parquet
+}
+set k = null if id == 1 else id
+join k == id, within=1h, kind="left", into=r {
+  every 10ms {
+    from {id: 999}
+  }
+}
+select id, r
+head 1

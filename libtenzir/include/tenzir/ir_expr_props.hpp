@@ -125,6 +125,30 @@ struct ExprProps {
     return cost <= Cost::cheap;
   }
 
+  /// Whether an expression with these properties may be duplicated
+  /// `extra_copies` additional times (e.g., `IfIr`/`MatchIr` condition,
+  /// scrutinee, and guard copies): `extra_copies == 0` is always allowed;
+  /// otherwise requires `is_duplicable()`, with `Cost::plain` unbounded,
+  /// `Cost::cheap` allowing at most 1 extra copy, and `Cost::expensive`
+  /// allowing 0.
+  auto can_duplicate(size_t extra_copies = 1) const noexcept -> bool {
+    if (extra_copies == 0) {
+      return true;
+    }
+    if (not is_duplicable()) {
+      return false;
+    }
+    switch (cost) {
+      case Cost::plain:
+        return true;
+      case Cost::cheap:
+        return extra_copies == 1;
+      case Cost::expensive:
+        return false;
+    }
+    return false;
+  }
+
   friend auto operator==(ExprProps const&, ExprProps const&) -> bool = default;
 
   friend auto operator|(ExprProps const& lhs, ExprProps const& rhs)
@@ -160,15 +184,3 @@ struct ExprProps {
 auto analyze(ast::expression const& expr, registry const& reg) -> ExprProps;
 
 } // namespace tenzir::ir
-
-namespace tenzir::detail {
-
-/// Syntactic-only fallback when no `registry` is available. Used strictly by
-/// the legacy `split_filter` and `split_filter_by_rewrite` helpers in `ir.cpp`
-/// until Step 3 (TNZ-2247) replaces them with `ir::partition_filter`.
-/// Treats every function call conservatively as `volatile_`, `fails`, and
-/// `expensive`.
-auto analyze_expr_without_registry(ast::expression const& expr)
-  -> ir::ExprProps;
-
-} // namespace tenzir::detail

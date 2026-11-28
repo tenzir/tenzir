@@ -1,0 +1,7 @@
+// An unused assignment whose RHS is not proven infallible keeps its input
+// references in the upstream projection, while an unused infallible assignment
+// still lets its inputs be pruned.
+export
+set unused_fallible = "s".slice(stride=-1) if hidden? == null,
+    unused_infallible = dropped + 1
+select kept

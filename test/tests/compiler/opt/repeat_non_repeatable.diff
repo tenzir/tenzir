@@ -1,0 +1,239 @@
+ {
+   lets: [
+     
+   ],
+   operators: [
+     GenericIr {
+       desc: "export",
+       store: {
+         op: {
+           path: [
+             `export` @ [1]:352..358 from 0
+           ],
+           ref: std::export/op
+         },
+         args: [
+           
+         ],
+         named_args: [
+           
+         ]
+       },
+       filter: [
+-        
+-      ],
+-      order: "ordered"
++        binary_expr {
++          left: root_field {
++            id: `x` @ [1]:399..400 from 0,
++            has_question_mark: false
++          },
++          op: "eq",
++          right: constant int64 1 @ [1]:404..405 from 0,
++          location: [1]:399..405 from 0
++        }
++      ],
++      order: "ordered",
++      projection: [
++        {
++          expr: root_field {
++            id: `y` @ [1]:413..414 from 0,
++            has_question_mark: false
++          },
++          has_this: false,
++          path: [
++            {
++              id: `y` @ [1]:413..414 from 0,
++              has_question_mark: false
++            }
++          ]
++        },
++        {
++          expr: root_field {
++            id: `threshold` @ [1]:385..394 from 0,
++            has_question_mark: false
++          },
++          has_this: false,
++          path: [
++            {
++              id: `threshold` @ [1]:385..394 from 0,
++              has_question_mark: false
++            }
++          ]
++        },
++        {
++          expr: root_field {
++            id: `x` @ [1]:399..400 from 0,
++            has_question_mark: false
++          },
++          has_this: false,
++          path: [
++            {
++              id: `x` @ [1]:399..400 from 0,
++              has_question_mark: false
++            }
++          ]
++        }
++      ]
+     },
+     GenericIr {
+       desc: "repeat",
+       store: {
+         op: {
+           path: [
+             `repeat` @ [1]:359..365 from 0
+           ],
+           ref: std::repeat/op
+         },
+         args: [
+           located 3 @ [1]:366..367 from 0
+         ],
+         named_args: [
+           
+         ]
+       },
+       filter: [
+         
+       ],
+       order: "ordered"
+     },
+     where_ir {
+       op: {
+         path: [
+-          `where` @ [1]:368..373 from 0
+-        ],
+-        ref: std::where/op
++          
++        ],
++        ref: unresolved
+       },
+       args: [
+-        expression binary_expr {
+-          left: binary_expr {
+-            left: function_call {
+-              fn: {
+-                path: [
+-                  `random` @ [1]:374..380 from 0
+-                ],
+-                ref: std::random/fn
+-              },
+-              args: [
+-                
++        Incomplete binary_expr {
++          left: function_call {
++            fn: {
++              path: [
++                `random` @ [1]:374..380 from 0
+               ],
+-              method: false,
+-              location: [1]:374..382 from 0
++              ref: std::random/fn
+             },
+-            op: "lt",
+-            right: root_field {
+-              id: `threshold` @ [1]:385..394 from 0,
+-              has_question_mark: false
+-            },
+-            location: [1]:374..394 from 0
+-          },
+-          op: "and_",
+-          right: binary_expr {
+-            left: root_field {
+-              id: `x` @ [1]:399..400 from 0,
+-              has_question_mark: false
+-            },
+-            op: "eq",
+-            right: constant int64 1 @ [1]:404..405 from 0,
+-            location: [1]:399..405 from 0
+-          },
+-          location: [1]:374..405 from 0
++            args: [
++              
++            ],
++            method: false,
++            location: [1]:374..382 from 0
++          },
++          op: "lt",
++          right: root_field {
++            id: `threshold` @ [1]:385..394 from 0,
++            has_question_mark: false
++          },
++          location: [1]:374..394 from 0
+         }
+       ],
+       named_args: [
+         
+       ]
+     },
+     SetIr {
+       assignments: [
+         {
+           left: this_ [0]:0..0 from 0,
+           right: record {
+             begin: [0]:0..0 from 0,
+             items: [
+               
+             ],
+             end: [0]:0..0 from 0
+           },
+           location: [0]:0..0 from 0
+         },
+         {
+           left: root_field {
+             id: `y` @ [1]:413..414 from 0,
+             has_question_mark: false
+           },
+           right: root_field {
+             id: `y` @ [1]:413..414 from 0,
+             has_question_mark: false
+           },
+           location: [1]:413..414 from 0
+         }
+       ],
+       order: "ordered"
+     },
+     GenericIr {
+       desc: "head",
+       store: {
+         op: {
+           path: [
+             `head` @ [1]:415..419 from 0
+           ],
+           ref: std::head/op
+         },
+         args: [
+           located 2 @ [1]:420..421 from 0
+         ],
+         named_args: [
+           
+         ]
+       },
+       filter: [
+         
+       ],
+       order: "ordered"
++    },
++    GenericIr {
++      desc: "to_stdout",
++      store: {
++        op: {
++          path: [
++            `to_stdout` @ [1]:421..421 from 0
++          ],
++          ref: std::to_stdout/op
++        },
++        args: [
++          
++        ],
++        named_args: [
++          
++        ]
++      },
++      filter: [
++        
++      ],
++      order: "ordered"
+     }
+   ],
+   definition_location: [1]:352..421 from 0
+ }

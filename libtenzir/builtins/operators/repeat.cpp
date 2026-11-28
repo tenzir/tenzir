@@ -183,24 +183,45 @@ public:
   auto describe() const -> Description override {
     auto d = Describer<RepeatArgs, Repeat<table_slice>, Repeat<nova::Events>>{};
     auto count = d.optional_positional("count", &RepeatArgs::count);
-    return d.optimize(
-      [=](DescribeCtx& ctx, ir::OptimizeRequest req) -> Optimization {
-        // `repeat` emits its input unchanged and then replays it, so every
-        // predicate commutes with it and the projection passes through. The
-        // first N outputs are the first N inputs whenever the input has at
-        // least N events, so a downstream limit also passes through. A count
-        // of zero emits nothing and needs no input.
-        auto limit = req.limit;
-        if (auto value = ctx.get(count); value and *value == 0) {
-          limit = 0;
-        }
-        return {
-          .order = req.order,
-          .filter_upstream = std::move(req.filter),
-          .limit_upstream = limit,
-          .projection_upstream = std::move(req.projection),
-        };
-      });
+    return d.pushdown([=](DescribeCtx& ctx) -> PushdownSpec {
+      auto const count_value = ctx.get(count);
+      auto const is_infinite
+        = not ctx.get_location(count)
+          or (count_value
+              and *count_value == std::numeric_limits<uint64_t>::max());
+      // A count of zero emits nothing and needs no input. Keep all predicates
+      // behind `repeat` while emitting `limit = 0` upstream.
+      if (count_value and *count_value == 0) {
+        return PushdownSpec::stateless(ir::OutputCardinality::none);
+      }
+      // When `count` is known to be 1, every input event passes through once
+      // unchanged, so all predicates and hints forward.
+      if (count_value and *count_value == 1) {
+        return PushdownSpec::stateless(ir::OutputCardinality::exactly_one);
+      }
+      // An infinite `repeat` (omitted count or `UINT64_MAX`) replays forever
+      // once any input arrives; pushing a rejecting filter upstream could empty
+      // its buffer and terminate a non-terminating pipeline. When no filters
+      // remain behind it, pass 1 still justifies forwarding a prefix limit.
+      if (is_infinite) {
+        auto spec
+          = PushdownSpec::stateless(ir::OutputCardinality::at_least_one);
+        spec.traits.barrier = ir::FilterBarrier::non_terminating;
+        return spec;
+      }
+      // An unresolved count (`repeat $n`) may resolve to 0 or `UINT64_MAX`, so
+      // keep filters and limits behind `repeat` until instantiation while still
+      // forwarding projection and order (since `repeat` reads no fields).
+      if (not count_value) {
+        auto spec = PushdownSpec::stateless(ir::OutputCardinality::exactly_one);
+        spec.traits.barrier = ir::FilterBarrier::opaque;
+        return spec;
+      }
+      // Finite `repeat N` (N > 1) emits pass 1 in order and replays N - 1 more
+      // times; duplicable predicates commute while non-duplicable ones (such as
+      // `random() < 0.5`) stay behind so each copy evaluates independently.
+      return PushdownSpec::stateless(ir::OutputCardinality::at_least_one);
+    });
   }
 };
 

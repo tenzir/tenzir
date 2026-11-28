@@ -1,0 +1,16 @@
+// Processing-time streaming left join with `pick="all"` has `zero_to_many` on
+// the left leg (buffered keyed rows may stay pending while later
+// ineligible-key rows emit, and matched rows may fan out). Put the
+// deterministic fallible `slice` predicate first so `any_kept` is false when
+// it is checked: `zero_to_many` keeps it behind on its own (along with
+// non-duplicable `(move tag) == "a"`), pushes infallible duplicable `id == 1`
+// left, and withholds `head`.
+export
+join id == uid, within=5m, kind="left", pick="all", into=r {
+  export
+}
+where s.slice(stride=-1) == [1]
+where (move tag) == "a"
+where id == 1
+select id, role=r.role?
+head 2

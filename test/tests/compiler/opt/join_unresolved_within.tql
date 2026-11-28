@@ -1,0 +1,11 @@
+// An unresolved `within=$w` argument on `join` inside `each` acts as a barrier
+// until instantiation instead of asserting during optimization.
+export
+each $w=w {
+  export
+  join id, within=$w {
+    export
+  }
+  where id == 1
+  select id
+}

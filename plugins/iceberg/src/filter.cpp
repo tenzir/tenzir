@@ -1091,13 +1091,13 @@ auto translate_impl(ast::expression const& expr, Schemas const& schema)
 
 } // namespace
 
-auto translate_filter(ir::OptimizeFilter const& filter,
+auto translate_filter(std::vector<ast::expression> const& filter,
                       ice::Schema const& schema)
   -> std::shared_ptr<ice::Expression> {
   return translate_filter(filter, schema, schema);
 }
 
-auto translate_filter(ir::OptimizeFilter const& filter,
+auto translate_filter(std::vector<ast::expression> const& filter,
                       ice::Schema const& schema, ice::Schema const& bind_schema)
   -> std::shared_ptr<ice::Expression> {
   auto const schemas = Schemas{.resolve = schema, .bind = bind_schema};

@@ -10,8 +10,10 @@
 
 #include "tenzir/async/fwd.hpp"
 #include "tenzir/base_ctx.hpp"
+#include "tenzir/detail/assert.hpp"
 #include "tenzir/detail/inspection_common.hpp"
 #include "tenzir/element_type.hpp"
+#include "tenzir/ir_expr_props.hpp"
 #include "tenzir/operator_id.hpp"
 #include "tenzir/option.hpp"
 #include "tenzir/ref.hpp"
@@ -33,12 +35,156 @@ enum class EventOrder;
 
 namespace ir {
 
+/// A predicate in an optimization filter chain together with its cached
+/// single-pass expression properties (`props() == analyze(expr(), reg)`).
+///
+/// Transient to the optimization pass: operators that persist or execute
+/// filters (`opt::Filter`, `GenericIr`, `SubscribeIr`, `where_ir`) store plain
+/// `ast::expression`s so IR wire format and deployment fingerprints are
+/// unaffected.
+class FilterClause {
+public:
+  /// Constructs a `FilterClause` by analyzing `expr` against `reg`.
+  static auto make(ast::expression expr, registry const& reg) -> FilterClause {
+    auto props = analyze(expr, reg);
+    return FilterClause{std::move(expr), props};
+  }
+
+  /// Returns a read-only view of the underlying expression.
+  ///
+  /// Precondition: callers must treat the returned expression as logically
+  /// immutable. Because `ast::expression::kind` is a `std::unique_ptr`, C++
+  /// cannot prevent mutating `*expr().kind` through a `const&`; construct a
+  /// new clause with `FilterClause::make(...)` instead so `props()` stays
+  /// synchronized.
+  auto expr() const noexcept -> ast::expression const& {
+    return expr_;
+  }
+
+  /// Returns the cached `ExprProps` computed by `ir::analyze(expr(), reg)`.
+  auto props() const noexcept -> ExprProps const& {
+    return props_;
+  }
+
+  /// Extracts the underlying expression when leaving the optimization pass
+  /// (e.g., persisting into `GenericIr::filter_` or `where_ir`).
+  auto take_expr() && noexcept -> ast::expression {
+    return std::move(expr_);
+  }
+
+private:
+  friend auto simplify_filter(std::vector<FilterClause> filter,
+                              registry const& reg) -> std::vector<FilterClause>;
+
+  FilterClause(ast::expression expr, ExprProps props)
+    : expr_{std::move(expr)}, props_{props} {
+    TENZIR_ASSERT(props_.node_count > 0);
+  }
+
+  ast::expression expr_;
+  ExprProps props_;
+};
+
 /// A chain of predicates used during the optimization process.
 ///
 /// The sequence shall be interpreted as a sequence of `where <expr>` operators,
 /// which implies that subsequent expressions are not evaluated if a previous
 /// one already filtered an event out.
-using OptimizeFilter = std::vector<ast::expression>;
+using OptimizeFilter = std::vector<FilterClause>;
+
+/// How many output events an operator may emit per input event (along a given
+/// input leg).
+enum class OutputCardinality : uint8_t {
+  /// Exactly 1 output event per input event (e.g., `set`, `drop`, `replace`,
+  /// `sort`, `reverse`, `batch`, `enrich`, `dns_lookup`, `repeat 1`).
+  exactly_one,
+  /// 0 or 1 output events per input event; may drop inputs, never duplicates
+  /// (e.g., `where`, `join` `semi`/`anti`, left leg of streaming `left` or
+  /// `inner` join with `pick != all`).
+  at_most_one,
+  /// At least 1 output event per input event; never drops inputs, may
+  /// duplicate (e.g., finite `repeat N` for N > 1, left leg of finite/refresh
+  /// `left` join with `pick == all`).
+  at_least_one,
+  /// 0, 1, or more output events per input event; may both drop and duplicate
+  /// (e.g., `unroll`, `inner` join with `pick == all`, left leg of streaming
+  /// `left` join with `pick == all`).
+  any,
+  /// Always emits 0 output events regardless of input (e.g., `repeat 0`,
+  /// `tail 0`).
+  none,
+};
+
+/// Why an operator blocks downstream predicates from moving upstream.
+///
+/// All non-`none` values keep every downstream predicate behind the operator;
+/// they differ only in limit forwarding: `opaque` blocks all limit forwarding
+/// (including `OutputCardinality::none`'s `limit = 0`), whereas `cross_event`
+/// and `non_terminating` still permit limit forwarding when no predicates stay
+/// behind and `PushdownTraits::preserves_prefix` holds (or `cardinality ==
+/// OutputCardinality::none`).
+enum class FilterBarrier : uint8_t {
+  /// Stateless per-event legality governed by `OutputCardinality` and field
+  /// dependencies / rewrites.
+  none,
+  /// Cross-event state, ranking/winner selection, watermarks, or stream pacing
+  /// prevents moving predicates upstream (e.g., event-time streaming `join`,
+  /// right leg of `join` with `pick != all`, `lag`, `delay`, `enumerate`,
+  /// `timeshift`).
+  cross_event,
+  /// Infinite replay (infinite `repeat`) — emptying input changes termination.
+  non_terminating,
+  /// Unresolved arguments, side effects, or default fail-closed barrier (e.g.,
+  /// `without_optimize`, unresolved `repeat $n`, unknown target field).
+  opaque,
+};
+
+/// Declarative stream semantics governing filter pushdown and limit
+/// forwarding. Defaults fail-closed (`FilterBarrier::opaque`,
+/// `preserves_prefix = false`).
+struct PushdownTraits {
+  OutputCardinality cardinality = OutputCardinality::exactly_one;
+  FilterBarrier barrier = FilterBarrier::opaque;
+  /// Prefix-order guarantee for limit forwarding: true iff, whenever the
+  /// operator does not drop inputs (`exactly_one` or `at_least_one`), the first
+  /// K outputs depend only on and stem solely from the first K inputs.
+  ///
+  /// Distinct from `EventOrder` (whether downstream cares about output order)
+  /// and `PushdownSpec::requires_ordered_input` (whether this operator needs
+  /// ordered upstream input).
+  bool preserves_prefix = false;
+
+  /// Stateless operator with `cardinality` and `FilterBarrier::none`.
+  static constexpr auto stateless(OutputCardinality cardinality,
+                                  bool preserves_prefix = true) noexcept
+    -> PushdownTraits {
+    return {
+      .cardinality = cardinality,
+      .barrier = FilterBarrier::none,
+      .preserves_prefix = preserves_prefix,
+    };
+  }
+
+  /// Stateless 1:1 operator (`OutputCardinality::exactly_one`,
+  /// `FilterBarrier::none`).
+  static constexpr auto one_to_one(bool preserves_prefix = true) noexcept
+    -> PushdownTraits {
+    return stateless(OutputCardinality::exactly_one, preserves_prefix);
+  }
+
+  /// Whether the operator may emit more than one output event per input event.
+  constexpr auto duplicates() const noexcept -> bool {
+    return cardinality == OutputCardinality::at_least_one
+           or cardinality == OutputCardinality::any;
+  }
+
+  /// Whether the operator may drop input events (emitting zero outputs).
+  constexpr auto drops() const noexcept -> bool {
+    return cardinality == OutputCardinality::at_most_one
+           or cardinality == OutputCardinality::any
+           or cardinality == OutputCardinality::none;
+  }
+};
 
 /// The fields that downstream operators need, as field paths. An operator that
 /// produces events may omit all other fields. Nested paths refer to nested
@@ -55,8 +201,8 @@ using OptimizeProjection = std::vector<ast::field_path>;
 struct OptimizeRequest {
   /// Predicates that downstream applies to the operator's output, in order.
   /// An operator may push some or all of them further upstream (see
-  /// `split_filter_by_dependents`); predicates it keeps are reinserted as
-  /// `where` operators behind it.
+  /// `partition_filter`); predicates it keeps are reinserted as `where`
+  /// operators behind it.
   ///
   /// A filter that moves upstream must keep exactly the events that it kept
   /// behind the operators that it passes. Beyond that:
@@ -557,15 +703,53 @@ struct OptimizeResult {
   Option<OptimizeProjection> projection = None{};
 };
 
-struct split_filter_result {
-  ir::OptimizeFilter independent;
-  ir::OptimizeFilter dependent;
+/// Result of partitioning a filter chain across an operator.
+struct PartitionResult {
+  /// Predicates that move upstream past the operator, in order.
+  OptimizeFilter pushed;
+  /// Predicates that remain behind the operator, in order.
+  OptimizeFilter kept;
+  /// Derived upstream limit hint.
+  Option<uint64_t> limit = None{};
 };
 
-/// Splits a predicate into a filter chain of its top-level `and` operands,
-/// from left to right, so that operators can move each operand on its own.
-/// Only the outermost `and`s split, not those below `or`, `not`, or other
-/// expressions.
+/// Outcome of attempting to rewrite a single filter clause over an operator's
+/// input.
+struct FilterRewrite {
+  enum class Kind : uint8_t {
+    /// Cannot rewrite; keep the original clause unchanged (no re-analysis).
+    keep,
+    /// Clause is unaffected; move it unchanged with its cached `ExprProps`.
+    pass_through,
+    /// Clause was rewritten to `expr`; `partition_filter` analyzes it once and
+    /// enforces size and legality guards.
+    rewritten,
+  };
+
+  Kind kind = Kind::keep;
+  ast::expression expr = {};
+
+  static auto keep() -> FilterRewrite {
+    return {.kind = Kind::keep};
+  }
+
+  static auto pass_through() -> FilterRewrite {
+    return {.kind = Kind::pass_through};
+  }
+
+  static auto rewritten(ast::expression expr) -> FilterRewrite {
+    return {.kind = Kind::rewritten, .expr = std::move(expr)};
+  }
+};
+
+/// Per-clause rewrite callback invoked by `partition_filter` to decide whether
+/// a predicate is kept, passed through unchanged, or rewritten over the
+/// operator's input.
+using FilterRewriter = std::function<auto(FilterClause const&)->FilterRewrite>;
+
+/// Splits a predicate into a list of its top-level `and` operands, from left
+/// to right, so that operators can move each operand on its own. Only the
+/// outermost `and`s split, not those below `or`, `not`, or other expressions.
 ///
 /// The chain keeps the same events as the predicate: an event passes both if
 /// and only if every operand is `true`. A `null` or non-`bool` operand drops
@@ -582,29 +766,9 @@ struct split_filter_result {
 /// x.slice(stride=-1) == ""` drops that event without slicing. The optimizer
 /// contract permits skipping work, and its errors and warnings, for events
 /// that a filter drops. Moving an operand past another one that stays is
-/// subject to the same rules as for any other chain, see
-/// `split_filter_by_dependents`.
-auto split_conjunction(ast::expression predicate) -> OptimizeFilter;
-
-/// Splits a filter chain into the predicates that move upstream past an
-/// operator, which become independent, and those that stay behind it, which
-/// become dependent. Both keep their order.
-///
-/// A predicate moves if `movable` accepts it, which states whether it keeps
-/// the same events in front of the operator. A predicate behind one that stays
-/// moves only if it also cannot fail, as for `ExprProps::is_tql_infallible`,
-/// because moving it would evaluate it for the events that the other one drops.
-auto split_filter(
-  ir::OptimizeFilter filter,
-  std::function<auto(ast::expression const&)->bool> const& movable)
-  -> split_filter_result;
-
-/// Splits a filter chain into independent and dependent parts, as in
-/// `split_filter`. A predicate is dependent if its references overlap with
-/// `touched`, or if they cannot be determined because they are ambiguous.
-auto split_filter_by_dependents(ir::OptimizeFilter filter,
-                                const ast::ExprRefs& touched)
-  -> split_filter_result;
+/// subject to the same rules as for any other chain, see `partition_filter`.
+auto split_conjunction(ast::expression predicate)
+  -> std::vector<ast::expression>;
 
 /// The number of expression nodes beyond which a rewrite may not grow a
 /// predicate. Every substitution can replace each field reference with an
@@ -613,28 +777,75 @@ auto split_filter_by_dependents(ir::OptimizeFilter filter,
 /// exponentially.
 inline constexpr auto max_rewritten_predicate_size = size_t{4096};
 
-/// Splits a filter chain by rewriting each predicate with `rewrite`, which
-/// returns an equivalent predicate over the operator's input or `None` if it
-/// cannot rewrite the predicate. Rewritten predicates move to `independent`;
-/// the others stay in `dependent` unchanged, including those that the rewrite
-/// would grow beyond `max_rewritten_predicate_size` and those behind a
-/// dependent predicate whose rewritten form could fail, as for
-/// `ExprProps::is_tql_infallible`.
-auto split_filter_by_rewrite(
-  OptimizeFilter filter,
-  std::function<auto(ast::expression const&)->Option<ast::expression>> const&
-    rewrite) -> split_filter_result;
+/// Keeps all predicates in `filter` behind the operator and derives the
+/// upstream limit from `traits` and `downstream_limit`.
+///
+/// Use this instead of hand-building a `PartitionResult` when an operator
+/// cannot push any predicate upstream (e.g., dynamic whole-event writes) but
+/// may still forward `downstream_limit` when `filter` is empty or derive
+/// `limit = 0` for `OutputCardinality::none`.
+auto keep_all(OptimizeFilter filter, PushdownTraits traits,
+              Option<uint64_t> downstream_limit = None{}) -> PartitionResult;
 
-/// Splits a filter chain by substituting the references of every predicate,
-/// as in `ast::substitute_refs`, and simplifying the result as in
-/// `simplify_predicate`. The substituted predicates are independent. The
-/// others stay dependent and unchanged, including those that the substitution
-/// would grow beyond a fixed bound, and those behind a dependent one whose
-/// substitution could fail, as in `split_filter_by_dependents`.
-auto split_filter_by_substitution(OptimizeFilter filter, registry const& reg,
-                                  ast::FieldSubstitution const& fields,
-                                  ast::MetaSubstitution const& meta = {})
-  -> split_filter_result;
+/// Centralized filter-pushdown legality check with a general per-clause
+/// rewrite callback. Enforces barriers, `OutputCardinality::none`,
+/// non-value/bare-assignment blocking, duplicability for
+/// `at_least_one`/`any`, TQL infallibility for `at_most_one`/`any` or
+/// reordering past a retained predicate, `max_rewritten_predicate_size` on
+/// rewrites, and automatic limit derivation.
+///
+/// `FilterRewriter` contract:
+/// - Any `FilterRewrite::rewritten` expression must be semantically equivalent
+///   over the operator's input events.
+/// - `rewrite` is invoked in filter-chain order.
+/// - `rewrite` is skipped for clauses already blocked by `traits.barrier`,
+///   `OutputCardinality::none`, `has_non_value`, `has_bare_assignment`, or
+///   non-duplicability under `traits.duplicates()`.
+/// - `partition_filter` does not implicitly simplify rewritten expressions;
+///   callers that want simplification should call `simplify_predicate`.
+/// - Omitting `downstream_limit` (default `None`) forwards no limit (except
+///   `OutputCardinality::none` with a non-`opaque` barrier, which still yields
+///   `0`).
+auto partition_filter(OptimizeFilter filter, PushdownTraits traits,
+                      registry const& reg, FilterRewriter const& rewrite,
+                      Option<uint64_t> downstream_limit = None{})
+  -> PartitionResult;
+
+/// Dependency-based overload of `partition_filter`.
+///
+/// When `touched` is non-empty, clauses whose references can be collected
+/// unambiguously (`ast::collect_refs`) and do not overlap `touched` pass
+/// through; clauses with ambiguous references (such as dynamic indexing
+/// `this[k]`) are conservatively kept behind because they may touch a modified
+/// field. When `touched` is empty (`let_ids` and `field_paths` both empty),
+/// all clauses — including those with ambiguous references — are eligible to
+/// pass through (still subject to `traits`).
+auto partition_filter(OptimizeFilter filter, PushdownTraits traits,
+                      registry const& reg, ast::ExprRefs const& touched,
+                      Option<uint64_t> downstream_limit = None{})
+  -> PartitionResult;
+
+/// Untouched-fields overload of `partition_filter` for operators that modify
+/// no fields (such as `repeat`, `sort`, `reverse`). Equivalent to passing an
+/// empty `ast::ExprRefs{}`: all clauses — including those with ambiguous
+/// references — are eligible to pass through, subject to `traits`.
+auto partition_filter(OptimizeFilter filter, PushdownTraits traits,
+                      registry const& reg,
+                      Option<uint64_t> downstream_limit = None{})
+  -> PartitionResult;
+
+/// Substitution overload of `partition_filter` (for `SetIr`, `drop`):
+/// substitutes field and metadata references as in `ast::substitute_refs`,
+/// simplifies each candidate, and enforces the computed-value copy budget,
+/// expensive-op placeholder check, size bound, and centralized pushdown
+/// legality check. Commits read counts only when a clause is pushed.
+///
+/// Precondition: `fields` and `meta` callbacks must return exact replacements
+/// that are safe to re-evaluate.
+auto partition_filter_by_substitution(
+  OptimizeFilter filter, PushdownTraits traits, registry const& reg,
+  ast::FieldSubstitution const& fields, ast::MetaSubstitution const& meta = {},
+  Option<uint64_t> downstream_limit = None{}) -> PartitionResult;
 
 /// Rewrites the arguments of `aggregate` with `fields` and `meta`, which
 /// resolve references to an operator's output to expressions over its input,
@@ -697,8 +908,7 @@ auto constant_condition(ast::expression const& condition, registry const& reg)
 /// events that all previous ones keep. It may evaluate a predicate for more
 /// events if that predicate cannot fail, as for `ExprProps::is_tql_infallible`.
 /// An empty chain becomes `true`.
-auto conjoin_filter(OptimizeFilter filter, registry const& reg)
-  -> ast::expression;
+auto conjoin_filter(OptimizeFilter filter) -> ast::expression;
 
 /// Returns whether `prefix` is a prefix of `path` (or equal to it), comparing
 /// segment names. An empty `prefix` is a prefix of every path.
@@ -1161,8 +1371,8 @@ private:
 /// Create a `set` IR operator from assignments.
 auto make_set_ir(std::vector<ast::assignment> assignments) -> Box<ir::Operator>;
 
-/// Create a `where` operator with the given expression.
-auto make_where_ir(ast::expression filter, registry const& reg)
+/// Create a `where` operator with the given filter clause.
+auto make_where_ir(ir::FilterClause filter, registry const& reg)
   -> Box<ir::Operator>;
 
 template <>

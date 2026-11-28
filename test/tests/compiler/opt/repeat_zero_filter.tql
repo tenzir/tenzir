@@ -1,0 +1,6 @@
+// `repeat 0` emits nothing, so predicates stay behind it instead of running on
+// upstream events that `repeat 0` would drop, while `limit: 0` still tells
+// upstream to produce no events.
+export
+repeat 0
+where x.slice(stride=-1) == ""

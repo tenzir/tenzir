@@ -1,0 +1,10 @@
+// When the count of `repeat` is still unresolved (such as `$n` inside an
+// uninstantiated subpipeline), it may resolve to 0 or to the infinite sentinel
+// at runtime, so predicates stay behind `repeat` until instantiation.
+export
+each $n=n {
+  export
+  repeat $n
+  where x == 1
+  where x.slice(stride=-1) == ""
+}

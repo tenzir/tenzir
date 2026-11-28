@@ -1,0 +1,173 @@
+ {
+   lets: [
+     
+   ],
+   operators: [
+     GenericIr {
+       desc: "export",
+       store: {
+         op: {
+           path: [
+             `export` @ [1]:215..221 from 0
+           ],
+           ref: std::export/op
+         },
+         args: [
+           
+         ],
+         named_args: [
+           
+         ]
+       },
+       filter: [
+-        
++        binary_expr {
++          left: root_field {
++            id: `z` @ [1]:279..280 from 0,
++            has_question_mark: false
++          },
++          op: "eq",
++          right: constant int64 1 @ [1]:284..285 from 0,
++          location: [1]:279..285 from 0
++        }
+       ],
+       order: "ordered"
+     },
+     GenericIr {
+       desc: "unroll",
+       store: {
+         op: {
+           path: [
+             `unroll` @ [1]:222..228 from 0
+           ],
+           ref: std::unroll/op
+         },
+         args: [
+           field_path {
+             expr: root_field {
+               id: `xs` @ [1]:229..231 from 0,
+               has_question_mark: false
+             },
+             has_this: false,
+             path: [
+               {
+                 id: `xs` @ [1]:229..231 from 0,
+                 has_question_mark: false
+               }
+             ]
+           }
+         ],
+         named_args: [
+           
+         ]
+       },
+       filter: [
+         
+       ],
+       order: "ordered"
+     },
+     where_ir {
+       op: {
+         path: [
+-          `where` @ [1]:232..237 from 0
++          
+         ],
+-        ref: std::where/op
++        ref: unresolved
+       },
+       args: [
+-        expression binary_expr {
++        Incomplete binary_expr {
+           left: function_call {
+             fn: {
+               path: [
+                 `random` @ [1]:238..244 from 0
+               ],
+               ref: std::random/fn
+             },
+             args: [
+               
+             ],
+             method: false,
+             location: [1]:238..246 from 0
+           },
+           op: "lt",
+           right: constant double 0.5 @ [1]:249..252 from 0,
+           location: [1]:238..252 from 0
+         }
+       ],
+       named_args: [
+         
+       ]
+     },
+     where_ir {
+       op: {
+         path: [
+-          `where` @ [1]:253..258 from 0
++          
+         ],
+-        ref: std::where/op
++        ref: unresolved
+       },
+       args: [
+-        expression binary_expr {
++        Incomplete binary_expr {
+           left: unary_expr {
+             op: "move",
+             expr: root_field {
+               id: `y` @ [1]:265..266 from 0,
+               has_question_mark: false
+             },
+             location: [1]:260..266 from 0
+           },
+           op: "eq",
+           right: constant int64 1 @ [1]:271..272 from 0,
+           location: [1]:260..272 from 0
+         }
+       ],
+       named_args: [
+         
+       ]
+     },
+-    where_ir {
+-      op: {
+-        path: [
+-          `where` @ [1]:273..278 from 0
++    GenericIr {
++      desc: "to_stdout",
++      store: {
++        op: {
++          path: [
++            `to_stdout` @ [1]:285..285 from 0
++          ],
++          ref: std::to_stdout/op
++        },
++        args: [
++          
+         ],
+-        ref: std::where/op
++        named_args: [
++          
++        ]
+       },
+-      args: [
+-        expression binary_expr {
+-          left: root_field {
+-            id: `z` @ [1]:279..280 from 0,
+-            has_question_mark: false
+-          },
+-          op: "eq",
+-          right: constant int64 1 @ [1]:284..285 from 0,
+-          location: [1]:279..285 from 0
+-        }
++      filter: [
++        
+       ],
+-      named_args: [
+-        
+-      ]
++      order: "ordered"
+     }
+   ],
+   definition_location: [1]:215..285 from 0
+ }

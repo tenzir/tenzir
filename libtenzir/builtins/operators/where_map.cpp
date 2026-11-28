@@ -696,9 +696,8 @@ public:
     return tag_v<table_slice>;
   }
 
-  auto
-  optimize(ir::OptimizeRequest req,
-           const ir::OptimizeCtx& /*octx*/) && -> ir::OptimizeResult override {
+  auto optimize(ir::OptimizeRequest req,
+                const ir::OptimizeCtx& octx) && -> ir::OptimizeResult override {
     // TODO: Shall we avoid optimizing if it doesn't make sense?
     // The predicate joins the front of the filter chain, so a limit still
     // counts events after the whole chain and passes unchanged. The projection
@@ -708,8 +707,13 @@ public:
     // `where a and b` keeps the same events as `where a | where b`, so the
     // operands join the chain separately and upstream operators can move each
     // of them on its own, see `split_conjunction`.
-    req.filter.insert_range(req.filter.begin(),
-                            ir::split_conjunction(std::move(predicate)));
+    auto conjuncts = ir::split_conjunction(std::move(predicate));
+    req.filter.insert_range(
+      req.filter.begin(), conjuncts | std::views::as_rvalue
+                            | std::views::transform([&](ast::expression expr) {
+                                return ir::FilterClause::make(std::move(expr),
+                                                              octx.reg);
+                              }));
     return {
       .filter = std::move(req.filter),
       .order = req.order,

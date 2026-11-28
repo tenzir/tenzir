@@ -60,7 +60,8 @@ TEST("sort moves every filter before selection and retains key dependencies") {
   auto provider = session_provider::make(dh, test::builtin_registry());
   auto ctx = base_ctx{dh, provider.as_session().reg()};
   auto optimized = compile_sort(ctx).optimize(
-    {.filter = {expression_from("keep == true")},
+    {.filter = {ir::FilterClause::make(expression_from("keep == true"),
+                                       test::builtin_registry())},
      .order = EventOrder::ordered,
      .limit = uint64_t{2},
      .projection = projection()},
@@ -108,7 +109,8 @@ TEST("sort preserves its bound through repeated optimization and replanning") {
     CHECK_EQUAL(plan->operators.size(), 1u);
   }
   auto dropped = std::move(refined).optimize(
-    {.filter = {expression_from("keep == true")},
+    {.filter = {ir::FilterClause::make(expression_from("keep == true"),
+                                       test::builtin_registry())},
      .order = EventOrder::unordered,
      .limit = uint64_t{1},
      .projection = projection()},

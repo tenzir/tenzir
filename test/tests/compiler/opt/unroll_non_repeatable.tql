@@ -1,0 +1,8 @@
+// `unroll` fans out each input event, so non-repeatable predicates such as
+// `random() < 0.5` and `(move y) == 1` stay behind it, while repeatable
+// infallible predicates on untouched fields still move upstream.
+export
+unroll xs
+where random() < 0.5
+where (move y) == 1
+where z == 1

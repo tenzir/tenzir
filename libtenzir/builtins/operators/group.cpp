@@ -475,8 +475,8 @@ public:
                    octx);
     pipe_.inner = std::move(sub.replacement);
     // Predicates that stay inside the subpipeline still read upstream fields.
-    for (auto const& expr : sub.filter) {
-      ir::add_refs_to_projection(sub.projection, expr);
+    for (auto const& clause : sub.filter) {
+      ir::add_refs_to_projection(sub.projection, clause.expr());
     }
     pipe_.inner.prepend(std::move(sub.filter), octx.reg);
     for (auto const& binding : bindings_) {

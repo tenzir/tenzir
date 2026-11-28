@@ -26,7 +26,7 @@ namespace tenzir::plugins::parquet {
 /// filter to the rows they read. Anything the statistics cannot decide keeps
 /// the row group. So does a row group for which evaluating the filter may emit
 /// diagnostics, to keep them independent of the statistics.
-auto select_row_groups(ir::OptimizeFilter const& filter,
+auto select_row_groups(std::vector<ast::expression> const& filter,
                        ::parquet::FileMetaData const& metadata)
   -> nova::storage::BitMap;
 

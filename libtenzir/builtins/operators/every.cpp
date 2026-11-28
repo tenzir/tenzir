@@ -792,15 +792,20 @@ public:
         return {};
       }
     });
+    // FIXME(TNZ-2244): `every` can drop input events when no subpipeline handle
+    // is active (`process()` above), so this localized callback preserves its
+    // pre-existing filter-hoisting compatibility behavior rather than
+    // advertising a reusable `one_to_one` `pushdown` guarantee.
     return d.optimize(
       [](DescribeCtx& ctx, ir::OptimizeRequest req) -> Optimization {
         auto touched = ast::ExprRefs{.let_ids = ctx.pipeline_let_ids()};
-        auto [independent, dependent]
-          = ir::split_filter_by_dependents(std::move(req.filter), touched);
+        auto const traits = ir::PushdownTraits::one_to_one();
+        auto part = ir::partition_filter(std::move(req.filter), traits,
+                                         ctx.reg(), touched);
         return {
           .order = EventOrder::ordered,
-          .filter_upstream = std::move(independent),
-          .filter_self = std::move(dependent),
+          .filter_upstream = std::move(part.pushed),
+          .filter_self = std::move(part.kept),
           .projection_upstream = std::move(req.projection),
         };
       });

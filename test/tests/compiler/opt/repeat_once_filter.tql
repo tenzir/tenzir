@@ -1,0 +1,7 @@
+// `repeat 1` forwards every input event once unchanged, so even non-repeatable
+// predicates and downstream limits still move upstream.
+export
+repeat 1
+where random() < 0.5
+select y
+head 2

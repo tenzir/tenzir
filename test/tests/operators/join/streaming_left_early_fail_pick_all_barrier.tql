@@ -1,0 +1,12 @@
+// Barrier control for `streaming_left_early_fail_pick_all.tql`.
+from {id: 0, s: "bad"}, {id: 1, s: [1]}
+set k = null if id == 1 else id
+join k == id, within=1h, kind="left", pick="all", into=r {
+  every 10ms {
+    from {id: 999}
+  }
+}
+optimize_barrier
+where s.slice(stride=-1) == [1]
+select id, r
+head 1
