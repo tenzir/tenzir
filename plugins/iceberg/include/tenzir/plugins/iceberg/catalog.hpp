@@ -4,7 +4,7 @@
 //    ▀   ▀▀▀▀ ▀   ▀ ▀▀▀▀▀ ▀▀▀ ▀  ▀
 //
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: Apache-2.0
 
 // Helpers around iceberg-cpp for the to_iceberg operator. The operator holds
 // library handles (`ice::Table`, `ice::DataWriter`, ...) directly and calls

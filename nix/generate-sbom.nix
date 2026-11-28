@@ -1,4 +1,5 @@
 {
+  lib,
   pkgs,
   sbomnix,
   package,
@@ -6,6 +7,9 @@
 let
   packageDrvPath = builtins.unsafeDiscardOutputDependency package.unchecked.drvPath;
   vendoredSpdx = ../vendored.spdx;
+  # Packages that bundle proprietary components, such as the platform CLI,
+  # declare `unfree` next to Apache-2.0 in their license metadata.
+  isProprietary = lib.elem lib.licenses.unfree (lib.toList (package.meta.license or [ ]));
 in
 pkgs.writeScriptBin "generate" ''
   #!${pkgs.runtimeShell}
@@ -18,6 +22,18 @@ pkgs.writeScriptBin "generate" ''
   echo "Writing intermediate files to $TMP"
   echo "Converting vendored spdx info from KV to JSON"
   ${pkgs.python3Packages.spdx-tools}/bin/pyspdxtools -i ${vendoredSpdx} -o $TMP/vendored.spdx.json
+  ${lib.optionalString isProprietary ''
+    echo "Declaring the proprietary components of the Tenzir package"
+    ${pkgs.jq}/bin/jq --rawfile text ${../cmake/LICENSE-PROPRIETARY} '
+      (.packages[] | select(.SPDXID == "SPDXRef-Tenzir") | .licenseConcluded)
+        = "Apache-2.0 AND LicenseRef-Tenzir-Proprietary"
+      | .hasExtractedLicensingInfos = (.hasExtractedLicensingInfos // []) + [{
+          licenseId: "LicenseRef-Tenzir-Proprietary",
+          name: "Tenzir Proprietary License",
+          extractedText: $text
+        }]' $TMP/vendored.spdx.json > $TMP/vendored-proprietary.spdx.json
+    mv $TMP/vendored-proprietary.spdx.json $TMP/vendored.spdx.json
+  ''}
   echo "Deriving SPDX from the Nix package"
   ${sbomnix}/bin/sbomnix --buildtime ${packageDrvPath} \
     --spdx=$TMP/nix.spdx.json \

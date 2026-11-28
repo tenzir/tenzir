@@ -12,6 +12,7 @@ scripts
 tenzir
 CMakeLists.txt
 LICENSE
+NOTICE
 README.md
 VERSIONING.md
 tenzir.yaml.example

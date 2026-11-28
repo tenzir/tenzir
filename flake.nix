@@ -55,7 +55,18 @@
       system:
       let
         overlay = import ./nix/overlay.nix;
-        pkgs = nixpkgs.legacyPackages."${system}".appendOverlays [ overlay ];
+        pkgs = import nixpkgs {
+          inherit system;
+          overlays = [ overlay ];
+          # Allow evaluating the combined proprietary Tenzir packages from this
+          # flake while still flagging them as unfree in meta.license.
+          config.allowUnfreePredicate =
+            pkg:
+            let
+              name = nixpkgs.lib.getName pkg;
+            in
+            name == "tenzir" || name == "tenzir-platform" || nixpkgs.lib.hasPrefix "tenzir-plugin-" name;
+        };
         platformCli =
           if builtins.pathExists ../platform then
             pkgs.callPackage ./nix/tenzir-platform/package.nix {

@@ -80,10 +80,23 @@ if (APPLE)
     "${CMAKE_CURRENT_BINARY_DIR}/scripts/macOS/installer/readme.html" @ONLY)
   set(CPACK_RESOURCE_FILE_README
       "${CMAKE_CURRENT_BINARY_DIR}/scripts/macOS/installer/readme.html")
-  set(CPACK_RESOURCE_FILE_LICENSE
-      "${CMAKE_CURRENT_SOURCE_DIR}/scripts/macOS/installer/license.html")
+  if (_tenzir_has_proprietary)
+    set(CPACK_RESOURCE_FILE_LICENSE
+        "${CMAKE_CURRENT_SOURCE_DIR}/scripts/macOS/installer/license.html")
+  else ()
+    set(CPACK_RESOURCE_FILE_LICENSE
+        "${CMAKE_CURRENT_SOURCE_DIR}/scripts/macOS/installer/license-apache.html"
+    )
+  endif ()
 else ()
-  set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
+  if (_tenzir_has_proprietary)
+    set(CPACK_RESOURCE_FILE_LICENSE
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/LICENSE-PROPRIETARY")
+    set(CPACK_RPM_PACKAGE_LICENSE "Apache-2.0 AND Proprietary")
+  else ()
+    set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
+    set(CPACK_RPM_PACKAGE_LICENSE "Apache-2.0")
+  endif ()
   set(CPACK_RESOURCE_FILE_README "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
 endif ()
 set(CPACK_INSTALLED_DIRECTORIES "/var/lib/tenzir" "/var/log/tenzir")

@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
-# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-License-Identifier: Apache-2.0
 
 # `tenzir run` must behave exactly like `tenzir` with the same arguments in the
 # previous interface, which is the only one where `tenzir` alone runs a

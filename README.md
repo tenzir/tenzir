@@ -43,3 +43,11 @@ data infrastructure and security operations.
   <img alt="Tenzir Discord community" src="https://invidget.switchblade.xyz/tenzir?theme=light">
 </picture>
 </a>
+
+## License
+
+The Tenzir engine source code in this repository is licensed under the [Apache
+License, Version 2.0](./LICENSE) (see also [NOTICE](./NOTICE)). Official
+prebuilt packages combine the open-source engine with proprietary deployment,
+platform, and plugin components governed by the [Tenzir Terms and
+Conditions](https://tenzir.com/legal/terms-and-conditions).

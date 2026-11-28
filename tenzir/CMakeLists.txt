@@ -251,11 +251,15 @@ if (TENZIR_PLUGINS)
     if (plugin_source_name IN_LIST TENZIR_PLUGINS_BLACKLIST)
       continue()
     endif ()
+    list(APPEND _tenzir_enabled_plugins "${plugin_source_name}")
     get_filename_component(plugin_binary_dir "${plugin_source_dir}" NAME)
     string(PREPEND plugin_binary_dir "${PROJECT_BINARY_DIR}/plugins/")
     add_subdirectory("${plugin_source_dir}" "${plugin_binary_dir}")
   endforeach ()
 endif ()
+set(_tenzir_enabled_plugins
+    "${_tenzir_enabled_plugins}"
+    PARENT_SCOPE)
 
 # -- ca-certificates -----------------------------------------------------------
 

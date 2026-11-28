@@ -43,6 +43,11 @@ let
 
       version = (builtins.fromJSON (builtins.readFile ./../../version.json)).tenzir-version;
 
+      hasProprietary =
+        tenzir-plugins-source != null
+        || deployment-source != null
+        || platformCli != null
+        || extraPlugins != [ ];
       extraPlugins' = map (x: "extra-plugins/${baseNameOf x}") extraPlugins;
       privatePluginNames = import ./plugins/names.nix;
       # Snowflake loads a shared ADBC driver, unavailable in static builds.
@@ -214,6 +219,7 @@ let
             "-DTENZIR_GRPC_CPP_PLUGIN=${lib.getBin pkgsBuildHost.grpc}/bin/grpc_cpp_plugin"
             "-DTENZIR_ENABLE_DEPLOYMENT=${lib.boolToString (deployment-source != null)}"
             "-DTENZIR_ENABLE_DEPLOYMENT_TESTS=${lib.boolToString deploymentTests}"
+            "-DTENZIR_PACKAGE_PROPRIETARY=${lib.boolToString hasProprietary}"
             # Resolves time zones in the build sandbox and in images without a
             # system time zone database.
             "-DTENZIR_ZONEINFO_DIR=${tzdata}/share/zoneinfo"
@@ -380,11 +386,19 @@ let
           };
 
           meta = with lib; {
-            description = "Open Source Security Data Pipelines";
+            description =
+              if hasProprietary then "Security Data Pipelines" else "Open Source Security Data Pipelines";
             homepage = "https://www.tenzir.com/";
             # Set mainProgram so that all editions work with `nix run`.
             mainProgram = "tenzir";
-            license = licenses.bsd3;
+            license =
+              if hasProprietary then
+                [
+                  licenses.asl20
+                  licenses.unfree
+                ]
+              else
+                licenses.asl20;
             platforms = platforms.unix;
             maintainers = with maintainers; [ tobim ];
           };
