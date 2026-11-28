@@ -24,7 +24,7 @@
 #include <folly/coro/BoundedQueue.h>
 #include <folly/coro/Retry.h>
 #include <folly/coro/WithCancellation.h>
-#include <folly/executors/GlobalExecutor.h>
+#include <folly/executors/IOExecutor.h>
 #include <folly/io/async/AsyncSocketException.h>
 #include <folly/io/coro/Transport.h>
 
@@ -73,7 +73,7 @@ public:
       request_abort();
       co_return;
     }
-    evb_ = folly::getGlobalIOExecutor()->getEventBase();
+    evb_ = ctx.io_executor()->getEventBase();
     TENZIR_ASSERT(evb_);
     if (not co_await impl_.start_listener(evb_, ctx)) {
       request_abort();

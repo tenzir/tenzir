@@ -16,7 +16,7 @@
 #include "tenzir/pipeline_metrics.hpp"
 
 #include <folly/coro/Retry.h>
-#include <folly/executors/GlobalExecutor.h>
+#include <folly/executors/IOExecutor.h>
 #include <folly/io/coro/Transport.h>
 
 #include <limits>
@@ -42,7 +42,7 @@ public:
       finish();
       co_return;
     }
-    evb_ = folly::getGlobalIOExecutor()->getEventBase();
+    evb_ = ctx.io_executor()->getEventBase();
     TENZIR_ASSERT(evb_);
     auto pipeline = std::move(impl_.printer().inner);
     events_write_counter_

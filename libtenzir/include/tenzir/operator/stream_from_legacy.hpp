@@ -18,7 +18,7 @@
 
 #include <folly/coro/BoundedQueue.h>
 #include <folly/coro/Retry.h>
-#include <folly/executors/GlobalExecutor.h>
+#include <folly/executors/IOExecutor.h>
 #include <folly/io/async/AsyncSocketException.h>
 #include <folly/io/coro/Transport.h>
 
@@ -57,7 +57,7 @@ public:
     if (not co_await impl_.prepare(ctx)) {
       co_return;
     }
-    evb_ = folly::getGlobalIOExecutor()->getEventBase();
+    evb_ = ctx.io_executor()->getEventBase();
     TENZIR_ASSERT(evb_);
     events_read_counter_
       = ctx.make_counter(impl_.events_metric_label(), MetricsDirection::read,

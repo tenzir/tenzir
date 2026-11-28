@@ -33,7 +33,7 @@
 #include <folly/SocketAddress.h>
 #include <folly/coro/BoundedQueue.h>
 #include <folly/coro/Retry.h>
-#include <folly/executors/GlobalExecutor.h>
+#include <folly/executors/IOExecutor.h>
 #include <folly/io/async/AsyncServerSocket.h>
 #include <folly/io/coro/ServerSocket.h>
 #include <folly/io/coro/Transport.h>
@@ -187,7 +187,7 @@ public:
         tls_context_ = std::move(*context);
       }
     }
-    evb_ = folly::getGlobalIOExecutor()->getEventBase();
+    evb_ = ctx.io_executor()->getEventBase();
     TENZIR_ASSERT(evb_);
     auto socket = folly::AsyncServerSocket::newSocket(evb_);
     server_ = std::make_unique<folly::coro::ServerSocket>(
@@ -586,7 +586,7 @@ public:
         tls_context_ = std::move(*context);
       }
     }
-    evb_ = folly::getGlobalIOExecutor()->getEventBase();
+    evb_ = ctx.io_executor()->getEventBase();
     TENZIR_ASSERT(evb_);
     auto socket = folly::AsyncServerSocket::newSocket(evb_);
     server_ = std::make_unique<folly::coro::ServerSocket>(

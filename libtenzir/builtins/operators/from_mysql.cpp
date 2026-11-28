@@ -30,7 +30,7 @@
 #include <tenzir/try.hpp>
 
 #include <folly/coro/Sleep.h>
-#include <folly/executors/GlobalExecutor.h>
+#include <folly/executors/IOExecutor.h>
 #include <folly/io/coro/Transport.h>
 #include <openssl/sha.h>
 
@@ -2292,8 +2292,8 @@ public:
       co_await finish(ctx);
       co_return;
     }
-    // Use the global IO executor's EventBase for async socket I/O.
-    auto* evb = folly::getGlobalIOExecutor()->getEventBase();
+    // Use an EventBase of the operator's IO executor for async socket I/O.
+    auto* evb = ctx.io_executor()->getEventBase();
     auto const tls_enabled = config.ssl_context != nullptr;
     bytes_read_counter_
       = ctx.make_counter(MetricsLabel{"operator", "from_mysql"},

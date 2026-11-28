@@ -35,7 +35,7 @@
 #include <folly/coro/BoundedQueue.h>
 #include <folly/coro/Sleep.h>
 #include <folly/coro/ViaIfAsync.h>
-#include <folly/executors/GlobalExecutor.h>
+#include <folly/executors/IOExecutor.h>
 #include <librdkafka/rdkafka.h>
 #include <librdkafka/rdkafkacpp.h>
 
@@ -1433,7 +1433,7 @@ private:
         .emit(ctx);
       co_return false;
     }
-    auto* evb = folly::getGlobalIOExecutor()->getEventBase();
+    auto* evb = ctx.io_executor()->getEventBase();
     auto queue = AsyncConsumerQueue::make(*evb, *source_consumer->consumer);
     if (queue.is_err()) {
       diagnostic::error("failed to create async consumer queue for topic "
@@ -3364,7 +3364,7 @@ private:
         .emit(ctx);
       co_return false;
     }
-    auto* evb = folly::getGlobalIOExecutor()->getEventBase();
+    auto* evb = ctx.io_executor()->getEventBase();
     auto queue = AsyncConsumerQueue::make(*evb, *source_consumer->consumer);
     if (queue.is_err()) {
       diagnostic::error("failed to create async consumer queue for topic "

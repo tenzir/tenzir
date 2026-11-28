@@ -50,7 +50,7 @@
 #include <folly/String.h>
 #include <folly/coro/BoundedQueue.h>
 #include <folly/coro/Retry.h>
-#include <folly/executors/GlobalExecutor.h>
+#include <folly/executors/IOExecutor.h>
 #include <folly/io/async/AsyncSocketException.h>
 #include <proxygen/lib/http/HTTPMethod.h>
 #include <proxygen/lib/http/coro/HTTPError.h>
@@ -1014,7 +1014,7 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
-    evb_ = folly::getGlobalIOExecutor()->getEventBase();
+    evb_ = ctx.io_executor()->getEventBase();
     TENZIR_ASSERT(evb_);
     // prepare pagination
     auto paginate = validate_paginate(args_.paginate, ctx);
@@ -1396,7 +1396,7 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
-    evb_ = folly::getGlobalIOExecutor()->getEventBase();
+    evb_ = ctx.io_executor()->getEventBase();
     TENZIR_ASSERT(evb_);
     // prepare pagination
     auto paginate = validate_paginate(args_.paginate, ctx);
