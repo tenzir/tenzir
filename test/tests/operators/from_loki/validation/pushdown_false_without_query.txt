@@ -1,0 +1,7 @@
+error: `pushdown=false` requires `query=`
+ --> tests/operators/from_loki/validation/pushdown_false_without_query.tql:5:45
+  |
+5 | from_loki "http://127.0.0.1:3100", pushdown=false
+  |                                             ^^^^^
+  |
+  = hint: pass a LogQL selector via `query=` when setting `pushdown=false`

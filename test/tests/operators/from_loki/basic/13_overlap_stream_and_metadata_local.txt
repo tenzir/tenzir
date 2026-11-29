@@ -1,0 +1,11 @@
+{
+  labels: {
+    app: "api",
+    env: "dev",
+  },
+  line: "sm-is-prod",
+  structured_metadata: {
+    env: "prod",
+    trace_id: "t2",
+  },
+}

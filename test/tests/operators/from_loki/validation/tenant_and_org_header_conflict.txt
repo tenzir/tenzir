@@ -1,0 +1,2 @@
+error: `from_loki` header `X-Scope-OrgID` is reserved
+  = note: `X-Scope-OrgID` is managed by `from_loki` when `tenant` is specified

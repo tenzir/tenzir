@@ -1,0 +1,182 @@
+ {
+   lets: [
+     
+   ],
+   operators: [
+     GenericIr {
+       desc: "from_loki",
+       store: {
+         op: {
+           path: [
+             `from_loki` @ [1]:0..9 from 0
+           ],
+           ref: std::from_loki/op
+         },
+         args: [
+           expression constant string "http://127.0.0.1:3100" @ [1]:10..33 from 0
+         ],
+         named_args: [
+           
+         ]
+       },
+       filter: [
+         
+       ],
+-      order: "ordered"
+-    },
+-    where_ir {
+-      op: {
+-        path: [
+-          `where` @ [1]:34..39 from 0
+-        ],
+-        ref: std::where/op
+-      },
+-      args: [
+-        expression binary_expr {
+-          left: binary_expr {
+-            left: binary_expr {
++      order: "ordered",
++      plan: [
++        Filter {
++          predicate: binary_expr {
++            left: root_field {
++              id: `tenant` @ [1]:40..46 from 0,
++              has_question_mark: false
++            },
++            op: "eq",
++            right: constant string "team-a" @ [1]:50..58 from 0,
++            location: [1]:40..58 from 0
++          }
++        },
++        Filter {
++          predicate: binary_expr {
++            left: field_access {
+               left: root_field {
+-                id: `tenant` @ [1]:40..46 from 0,
++                id: `labels` @ [1]:63..69 from 0,
+                 has_question_mark: false
+               },
+-              op: "eq",
+-              right: constant string "team-a" @ [1]:50..58 from 0,
+-              location: [1]:40..58 from 0
++              has_question_mark: false,
++              name: `app` @ [1]:70..73 from 0,
++              location: [1]:63..73 from 0
+             },
+-            op: "and_",
+-            right: binary_expr {
+-              left: field_access {
+-                left: root_field {
+-                  id: `labels` @ [1]:63..69 from 0,
+-                  has_question_mark: false
+-                },
+-                has_question_mark: false,
+-                name: `app` @ [1]:70..73 from 0,
+-                location: [1]:63..73 from 0
+-              },
+-              op: "eq",
+-              right: constant string "nginx" @ [1]:77..84 from 0,
+-              location: [1]:63..84 from 0
+-            },
+-            location: [1]:40..84 from 0
+-          },
+-          op: "and_",
+-          right: binary_expr {
++            op: "eq",
++            right: constant string "nginx" @ [1]:77..84 from 0,
++            location: [1]:63..84 from 0
++          }
++        },
++        Filter {
++          predicate: binary_expr {
+             left: constant string "err" @ [1]:89..94 from 0,
+             op: "in",
+             right: root_field {
+               id: `line` @ [1]:98..102 from 0,
+               has_question_mark: false
+             },
+             location: [1]:89..102 from 0
+-          },
+-          location: [1]:40..102 from 0
+-        }
+-      ],
+-      named_args: [
+-        
+-      ]
+-    },
+-    where_ir {
+-      op: {
+-        path: [
+-          `where` @ [1]:103..108 from 0
+-        ],
+-        ref: std::where/op
+-      },
+-      args: [
+-        expression binary_expr {
+-          left: binary_expr {
++          }
++        },
++        Filter {
++          predicate: binary_expr {
+             left: root_field {
+               id: `timestamp` @ [1]:109..118 from 0,
+               has_question_mark: false
+             },
+             op: "geq",
+             right: constant time 2026-01-01T00:00:00Z @ [1]:122..142 from 0,
+             location: [1]:109..142 from 0
+-          },
+-          op: "and_",
+-          right: binary_expr {
++          }
++        },
++        Filter {
++          predicate: binary_expr {
+             left: root_field {
+               id: `timestamp` @ [1]:147..156 from 0,
+               has_question_mark: false
+             },
+             op: "lt",
+             right: constant time 2026-01-01T01:00:00Z @ [1]:159..179 from 0,
+             location: [1]:147..179 from 0
+-          },
+-          location: [1]:109..179 from 0
++          }
++        },
++        Limit {
++          count: 10
+         }
+       ],
+-      named_args: [
+-        
+-      ]
++      declined: "`to_stdout` is no stage"
+     },
+     GenericIr {
+-      desc: "head",
++      desc: "to_stdout",
+       store: {
+         op: {
+           path: [
+-            `head` @ [1]:180..184 from 0
++            `to_stdout` @ [1]:187..187 from 0
+           ],
+-          ref: std::head/op
++          ref: std::to_stdout/op
+         },
+         args: [
+-          located 10 @ [1]:185..187 from 0
++          
+         ],
+         named_args: [
+           
+         ]
+       },
+       filter: [
+         
+       ],
+       order: "ordered"
+     }
+   ],
+   definition_location: [1]:0..187 from 0
+ }

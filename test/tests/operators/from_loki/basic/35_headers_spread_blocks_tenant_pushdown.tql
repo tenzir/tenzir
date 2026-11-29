@@ -1,0 +1,7 @@
+from_loki env("LOKI_QUERY_BASE_URL"),
+  query=r#"{app="nginx"}"#,
+  start=2026-01-01T00:00:00Z,
+  end=2026-01-01T00:00:10Z,
+  headers={...{"X-Scope-OrgID": "team-a"}}
+where tenant == "team-a"
+select tenant, line

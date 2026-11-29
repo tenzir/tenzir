@@ -1,0 +1,5 @@
+from_loki env("LOKI_QUERY_MATRIX_URL"),
+  query=r#"sum(rate({app="api"}[5m])) by (level)"#,
+  start=2026-01-01T00:00:00Z,
+  end=2026-01-01T00:05:00Z,
+  step=1min

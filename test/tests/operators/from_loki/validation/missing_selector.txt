@@ -1,0 +1,2 @@
+error: `from_loki`: Loki requires a LogQL stream selector
+  = hint: pass `query=` (e.g. `query=r#"{app="nginx"}"#`) or filter on `labels.<name>` with `where`

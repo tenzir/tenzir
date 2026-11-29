@@ -1,0 +1,8 @@
+{
+  timestamp: 2026-01-01T00:00:05Z,
+  line: "after-idle-1",
+}
+{
+  timestamp: 2026-01-01T00:00:06Z,
+  line: "after-idle-2",
+}

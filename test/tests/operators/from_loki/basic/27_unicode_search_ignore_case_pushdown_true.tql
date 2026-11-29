@@ -1,0 +1,7 @@
+from_loki env("LOKI_QUERY_UNICODE_URL"),
+  query=r#"{app="i18n"}"#,
+  start=2026-01-01T00:00:00Z,
+  end=2026-01-01T00:00:10Z,
+  pushdown=true
+where line.search("STRASSE", ignore_case=true)
+select line

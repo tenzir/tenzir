@@ -1,0 +1,24 @@
+{
+  timestamp: 2026-01-01T00:00:04Z,
+  line: "e4",
+}
+{
+  timestamp: 2026-01-01T00:00:03Z,
+  line: "e3",
+}
+{
+  timestamp: 2026-01-01T00:00:02Z,
+  line: "e2-other",
+}
+{
+  timestamp: 2026-01-01T00:00:02Z,
+  line: "e2-dup",
+}
+{
+  timestamp: 2026-01-01T00:00:02Z,
+  line: "e2-dup",
+}
+{
+  timestamp: 2026-01-01T00:00:01Z,
+  line: "e1",
+}

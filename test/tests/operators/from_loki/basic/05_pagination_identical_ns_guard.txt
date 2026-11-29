@@ -1,0 +1,2 @@
+error: `from_loki`: Loki pagination cannot advance: page of 2 entries shares an identical nanosecond timestamp
+  = hint: increase `page_size` or narrow the query to fewer streams

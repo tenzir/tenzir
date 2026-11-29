@@ -1,0 +1,6 @@
+error: `page_size` must be at least 2
+ --> tests/operators/from_loki/validation/page_size_one.tql:5:70
+  |
+5 | from_loki "http://127.0.0.1:3100", query=r#"{app="api"}"#, page_size=1
+  |                                                                      ^
+  |

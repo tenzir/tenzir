@@ -1,0 +1,2 @@
+error: instant endpoint `/loki/api/v1/query` requires `time=`
+  = hint: pass `time=` for an instant query, or pass the Loki base URL or `/loki/api/v1/query_range`

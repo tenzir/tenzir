@@ -1,0 +1,6 @@
+from_loki env("LOKI_QUERY_OVERLAP_URL"),
+  start=2026-01-01T00:00:00Z,
+  end=2026-01-01T00:00:10Z
+where labels.app == "api"
+where structured_metadata.env? == "prod"
+select labels, line, structured_metadata

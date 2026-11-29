@@ -1,0 +1,363 @@
+suite:
+  name: from-loki-basic
+  mode: sequential
+fixtures: [loki_query_mock]
+timeout: 60
+assertions:
+  fixtures:
+    loki_query_mock:
+      requests:
+        01_streams_categorized_json.tql:
+          - path: /loki/api/v1/query_range
+            query: '{app="nginx"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+            x_custom: hello
+        02_default_one_hour_window.tql:
+          - path: /default-window/loki/api/v1/query_range
+            query: '{app="clock"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+            window_ns: 3600000000000
+        03_pagination_forward_dedup.tql:
+          - path: /paginate/loki/api/v1/query_range
+            query: '{app="pager"}'
+            direction: forward
+            limit: "4"
+            tenant: null
+            encoding_flags: categorize-labels
+            start: "1767225600000000000"
+            end: "1767225610000000000"
+          - path: /paginate/loki/api/v1/query_range
+            query: '{app="pager"}'
+            direction: forward
+            limit: "4"
+            tenant: null
+            encoding_flags: categorize-labels
+            start: "1767225602000000000"
+            end: "1767225610000000000"
+          - path: /paginate/loki/api/v1/query_range
+            query: '{app="pager"}'
+            direction: forward
+            limit: "4"
+            tenant: null
+            encoding_flags: categorize-labels
+            start: "1767225603000000000"
+            end: "1767225610000000000"
+        04_pagination_backward_dedup.tql:
+          - path: /paginate/loki/api/v1/query_range
+            query: '{app="pager"}'
+            direction: backward
+            limit: "4"
+            tenant: null
+            encoding_flags: categorize-labels
+            start: "1767225600000000000"
+            end: "1767225610000000000"
+          - path: /paginate/loki/api/v1/query_range
+            query: '{app="pager"}'
+            direction: backward
+            limit: "4"
+            tenant: null
+            encoding_flags: categorize-labels
+            start: "1767225600000000000"
+            end: "1767225602000000001"
+          - path: /paginate/loki/api/v1/query_range
+            query: '{app="pager"}'
+            direction: backward
+            limit: "4"
+            tenant: null
+            encoding_flags: categorize-labels
+            start: "1767225600000000000"
+            end: "1767225601000000001"
+        05_pagination_identical_ns_guard.tql:
+          - path: /identical-ns/loki/api/v1/query_range
+            query: '{app="burst"}'
+            direction: forward
+            limit: "2"
+            tenant: null
+            encoding_flags: categorize-labels
+        06_metric_matrix_half_open_ms.tql:
+          - path: /matrix/loki/api/v1/query_range
+            query: 'sum(rate({app="api"}[5m])) by (level)'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+            step: 60s
+        07_instant_time_vector.tql:
+          - path: /loki/api/v1/query
+            query: 'sum(count_over_time({app="api"}[5m])) by (app)'
+            direction: null
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+            time: "1767225600000000000"
+        08_multi_tenant_single.tql:
+          - path: /loki/api/v1/query_range
+            query: '{app="nginx"}'
+            direction: forward
+            limit: "5000"
+            tenant: team-a
+            encoding_flags: categorize-labels
+        09_multi_tenant_list.tql:
+          - path: /loki/api/v1/query_range
+            query: '{app="multi"}'
+            direction: forward
+            limit: "5000"
+            tenant: team-a|team-b
+            encoding_flags: categorize-labels
+        10_pushdown_transpile.tql:
+          - path: /pushdown/loki/api/v1/query_range
+            query: '{app="nginx", env!="dev"} |= "err"'
+            direction: forward
+            limit: "5"
+            tenant: team-a
+            encoding_flags: categorize-labels
+            start: "1767225600000000000"
+            end: "1767225610000000000"
+        11_pushdown_composable_selector.tql:
+          - path: /pushdown/loki/api/v1/query_range
+            query: '{app="nginx", env="prod"} |= "err"'
+            direction: forward
+            limit: "5"
+            tenant: null
+            encoding_flags: categorize-labels
+            start: "1767225600000000000"
+            end: "1767225610000000000"
+        12_pushdown_false.tql:
+          - path: /pushdown/loki/api/v1/query_range
+            query: '{app="nginx"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+            start: "1767225600000000000"
+            end: "1767225610000000000"
+        13_overlap_stream_and_metadata_local.tql:
+          - path: /overlap/loki/api/v1/query_range
+            query: '{app="api"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+        14_label_null_empty_parity_pushdown_true.tql:
+          - path: /parity/loki/api/v1/query_range
+            query: '{app="parity"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+        15_label_null_empty_parity_pushdown_false.tql:
+          - path: /parity/loki/api/v1/query_range
+            query: '{app="parity"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+        16_live_polling_head.tql:
+          - path: /live/loki/api/v1/query_range
+            query: '{app="live-svc"}'
+            direction: forward
+            limit: "3"
+            tenant: null
+            encoding_flags: categorize-labels
+            poll: 1
+          - path: /live/loki/api/v1/query_range
+            query: '{app="live-svc"}'
+            direction: forward
+            limit: "1"
+            tenant: null
+            encoding_flags: categorize-labels
+            poll: 2
+            cursor_advanced_to_prev_end: true
+        17_live_idle_cursor_advances.tql:
+          - path: /live-idle/loki/api/v1/query_range
+            query: '{app="idle-svc"}'
+            direction: forward
+            limit: "2"
+            tenant: null
+            encoding_flags: categorize-labels
+            poll: 1
+          - path: /live-idle/loki/api/v1/query_range
+            query: '{app="idle-svc"}'
+            direction: forward
+            limit: "2"
+            tenant: null
+            encoding_flags: categorize-labels
+            poll: 2
+            cursor_advanced_after_idle: true
+        18_live_unabsorbed_head_cancel.tql:
+          - path: /live-unabsorbed/loki/api/v1/query_range
+            query: '{app="live-svc"} | json'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+            poll: 1
+          - path: /live-unabsorbed/loki/api/v1/query_range
+            query: '{app="live-svc"} | json'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+            poll: 2
+        19_retry_429_retry_after.tql:
+          - path: /retry-429/loki/api/v1/query_range
+            query: '{app="retry"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+            authorization: Bearer ONE-LINE-RETRY-CANARY
+            attempt: 1
+            status: 429
+          - path: /retry-429/loki/api/v1/query_range
+            query: '{app="retry"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+            authorization: Bearer ONE-LINE-RETRY-CANARY
+            attempt: 2
+            status: 429
+          - path: /retry-429/loki/api/v1/query_range
+            query: '{app="retry"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+            authorization: Bearer ONE-LINE-RETRY-CANARY
+            attempt: 3
+            status: 200
+        20_retry_503_exhausted.tql:
+          - path: /retry-503/loki/api/v1/query_range
+            query: '{app="down"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+            attempt: 1
+            status: 503
+          - path: /retry-503/loki/api/v1/query_range
+            query: '{app="down"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+            attempt: 2
+            status: 503
+          - path: /retry-503/loki/api/v1/query_range
+            query: '{app="down"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+            attempt: 3
+            status: 503
+        21_http_400_one_line_secret_no_retry.tql:
+          - path: /bad-request/loki/api/v1/query_range
+            query: '{app="bad"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+            authorization: Bearer ONE-LINE-INLINE-CANARY
+            status: 400
+        22_stalled_400_no_replay.tql:
+          - path: /stalled-400/loki/api/v1/query_range
+            query: '{app="stalled"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+            status: 400
+            stalled: 0-bytes
+        23_inline_secret_header_redaction.tql: []
+        24_encoded_base_path_flag_and_semicolon.tql:
+          - path: /tenant%2Fblue/loki/api/v1/query_range
+            query: '{app="nginx"} |= "a;b"'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+            has_debug_flag: true
+            extra: "1"
+        25_end_default_window_intersect.tql:
+          - path: /pushdown/loki/api/v1/query_range
+            query: '{app="nginx"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+            start: "1767265200000000000"
+            end: "1767267000000000000"
+        26_composed_keyword_identifier.tql:
+          - path: /pushdown/loki/api/v1/query_range
+            query: '{rate="api", env="prod"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+            start: "1767225600000000000"
+            end: "1767225610000000000"
+        27_unicode_search_ignore_case_pushdown_true.tql:
+          - path: /unicode/loki/api/v1/query_range
+            query: '{app="i18n"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+        28_unicode_search_ignore_case_pushdown_false.tql:
+          - path: /unicode/loki/api/v1/query_range
+            query: '{app="i18n"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+        29_duplicate_org_id_single_tenant.tql:
+          - path: /loki/api/v1/query_range
+            query: '{app="nginx"}'
+            direction: forward
+            limit: "5000"
+            tenant: team-a|team-a
+            encoding_flags: categorize-labels
+        30_tls_url_secret_redaction.tql: []
+        31_negative_label_neq_head_pushdown_true.tql:
+          - path: /neg-parity/loki/api/v1/query_range
+            query: '{app="parity", env!="dev"}'
+            direction: forward
+            limit: "2"
+            tenant: null
+            encoding_flags: categorize-labels
+        32_negative_label_neq_head_pushdown_false.tql:
+          - path: /neg-parity/loki/api/v1/query_range
+            query: '{app="parity"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+        33_negative_label_not_in_head_pushdown_true.tql:
+          - path: /neg-parity/loki/api/v1/query_range
+            query: '{app="parity", env!~"dev|qa"}'
+            direction: forward
+            limit: "2"
+            tenant: null
+            encoding_flags: categorize-labels
+        34_negative_label_not_in_head_pushdown_false.tql:
+          - path: /neg-parity/loki/api/v1/query_range
+            query: '{app="parity"}'
+            direction: forward
+            limit: "5000"
+            tenant: null
+            encoding_flags: categorize-labels
+        35_headers_spread_blocks_tenant_pushdown.tql:
+          - path: /loki/api/v1/query_range
+            query: '{app="nginx"}'
+            direction: forward
+            limit: "5000"
+            tenant: team-a
+            encoding_flags: categorize-labels

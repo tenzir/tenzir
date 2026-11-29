@@ -1,0 +1,5 @@
+---
+error: true
+---
+
+from_loki "file:///var/loki/chunks", query=r#"{app="api"}"#

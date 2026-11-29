@@ -1,0 +1,6 @@
+error: `step` must be at least 1ms
+ --> tests/operators/from_loki/validation/step_sub_ms.tql:5:65
+  |
+5 | from_loki "http://127.0.0.1:3100", query=r#"{app="api"}"#, step=500us
+  |                                                                 ^^^^^
+  |

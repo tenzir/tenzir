@@ -1,0 +1,8 @@
+---
+error: true
+---
+
+from_loki "http://127.0.0.1:3100",
+  query=r#"{app="api"}"#,
+  live=true,
+  direction="backward"

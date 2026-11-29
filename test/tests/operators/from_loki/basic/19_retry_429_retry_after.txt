@@ -1,0 +1,6 @@
+warning: `from_loki`: HTTP error 429, attempt 1/4, retrying after 0s
+
+warning: `from_loki`: HTTP error 429, attempt 2/4, retrying after 0s
+{
+  line: "recovered",
+}

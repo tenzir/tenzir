@@ -1,0 +1,8 @@
+from_loki env("LOKI_QUERY_NEG_PARITY_URL"),
+  query=r#"{app="parity"}"#,
+  start=2026-01-01T00:00:00Z,
+  end=2026-01-01T00:00:10Z,
+  pushdown=false
+where labels.env? != "dev"
+head 2
+select line

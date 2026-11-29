@@ -29,6 +29,7 @@ from . import kafka  # noqa: F401
 from . import local_files  # noqa: F401
 from . import localstack  # noqa: F401
 from . import loki_push_mock  # noqa: F401
+from . import loki_query_mock  # noqa: F401
 from . import loki_s3  # noqa: F401
 from . import microsoft_defender  # noqa: F401
 from . import microsoft_graph  # noqa: F401
@@ -97,6 +98,7 @@ __all__ = [
     "local_files",
     "localstack",
     "loki_push_mock",
+    "loki_query_mock",
     "loki_s3",
     "microsoft_defender",
     "microsoft_graph",

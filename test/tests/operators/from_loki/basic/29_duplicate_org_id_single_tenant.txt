@@ -1,0 +1,8 @@
+{
+  tenant: "team-a",
+  line: "GET / 200",
+}
+{
+  tenant: "team-a",
+  line: "GET /err 500",
+}

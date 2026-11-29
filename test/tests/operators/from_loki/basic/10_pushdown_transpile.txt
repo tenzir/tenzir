@@ -1,0 +1,13 @@
+{
+  timestamp: 2026-01-01T00:00:02Z,
+  labels: {
+    app: "nginx",
+    env: "prod",
+  },
+  line: "GET /err 500",
+  structured_metadata: {
+    trace_id: "tr-1",
+    user: "alice",
+  },
+  tenant: "team-a",
+}

@@ -1,0 +1,6 @@
+error: `delay` requires `live=true`
+ --> tests/operators/from_loki/validation/delay_without_live.tql:5:66
+  |
+5 | from_loki "http://127.0.0.1:3100", query=r#"{app="api"}"#, delay=5s
+  |                                                                  ^^
+  |

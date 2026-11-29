@@ -1,0 +1,101 @@
+ {
+   lets: [
+     
+   ],
+   operators: [
+     GenericIr {
+       desc: "from_loki",
+       store: {
+         op: {
+           path: [
+             `from_loki` @ [1]:0..9 from 0
+           ],
+           ref: std::from_loki/op
+         },
+         args: [
+           expression constant string "http://127.0.0.1:3100" @ [1]:10..33 from 0
+         ],
+         named_args: [
+           {
+             index: 0,
+             value: located "sum(rate({app=\"nginx\"}[5m])) by (level)" @ [1]:41..85 from 0
+           }
+         ]
+       },
+       filter: [
+         
+       ],
+-      order: "ordered"
++      order: "ordered",
++      declined: "metric `query` is executed verbatim"
+     },
+     where_ir {
+       op: {
+         path: [
+-          `where` @ [1]:86..91 from 0
++          
+         ],
+-        ref: std::where/op
++        ref: unresolved
+       },
+       args: [
+-        expression binary_expr {
++        Incomplete binary_expr {
+           left: root_field {
+             id: `value` @ [1]:92..97 from 0,
+             has_question_mark: false
+           },
+           op: "gt",
+           right: constant int64 1 @ [1]:100..101 from 0,
+           location: [1]:92..101 from 0
+         }
+       ],
+       named_args: [
+         
+       ]
+     },
+     GenericIr {
+       desc: "head",
+       store: {
+         op: {
+           path: [
+             `head` @ [1]:102..106 from 0
+           ],
+           ref: std::head/op
+         },
+         args: [
+           located 10 @ [1]:107..109 from 0
+         ],
+         named_args: [
+           
+         ]
+       },
+       filter: [
+         
+       ],
+       order: "ordered"
++    },
++    GenericIr {
++      desc: "to_stdout",
++      store: {
++        op: {
++          path: [
++            `to_stdout` @ [1]:109..109 from 0
++          ],
++          ref: std::to_stdout/op
++        },
++        args: [
++          
++        ],
++        named_args: [
++          
++        ]
++      },
++      filter: [
++        
++      ],
++      order: "ordered"
+     }
+   ],
+   definition_location: [1]:0..109 from 0
+ }

@@ -1,0 +1,2 @@
+from_loki env("LOKI_QUERY_DEFAULT_WINDOW_URL"),
+  query=r#"{app="clock"}"#

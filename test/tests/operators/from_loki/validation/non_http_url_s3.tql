@@ -1,0 +1,5 @@
+---
+error: true
+---
+
+from_loki "s3://my-bucket/loki", query=r#"{app="api"}"#

@@ -1,0 +1,4 @@
+from_loki "http://127.0.0.1:3100"
+where labels.app == "nginx"
+where structured_metadata.trace_id == "t1"
+head 10

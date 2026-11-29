@@ -1,0 +1,14 @@
+{
+  tenant: "team-a",
+  labels: {
+    app: "multi",
+  },
+  line: "from-team-a",
+}
+{
+  tenant: "team-b",
+  labels: {
+    app: "multi",
+  },
+  line: "from-team-b",
+}

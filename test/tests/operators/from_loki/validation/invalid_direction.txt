@@ -1,0 +1,7 @@
+error: invalid `direction` value `sideways`
+ --> tests/operators/from_loki/validation/invalid_direction.tql:5:70
+  |
+5 | from_loki "http://127.0.0.1:3100", query=r#"{app="api"}"#, direction="sideways"
+  |                                                                      ^^^^^^^^^^
+  |
+  = hint: must be `forward` or `backward`

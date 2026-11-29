@@ -1,0 +1,6 @@
+{
+  line: "GET / 200",
+}
+{
+  line: "GET /err 500",
+}

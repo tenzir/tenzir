@@ -1,0 +1,9 @@
+error: `live=true` and `end` are mutually exclusive
+ --> tests/operators/from_loki/validation/live_with_end.tql:7:8
+  |
+7 |   live=true,
+  |        ^^^^
+  ⋮
+8 |   end=2026-01-01T01:00:00Z
+  |       ^^^^^^^^^^^^^^^^^^^^
+  |

@@ -1,0 +1,7 @@
+error: invalid `tenant` value `..`
+ --> tests/operators/from_loki/validation/invalid_tenant.tql:5:67
+  |
+5 | from_loki "http://127.0.0.1:3100", query=r#"{app="api"}"#, tenant=".."
+  |                                                                   ^^^^
+  |
+  = hint: tenant IDs must be 1–150 bytes of `[a-zA-Z0-9!\-_.*'()]` and must not be `.` or `..`

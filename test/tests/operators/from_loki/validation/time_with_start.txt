@@ -1,0 +1,9 @@
+error: `time` and `start` are mutually exclusive
+ --> tests/operators/from_loki/validation/time_with_start.tql:7:8
+  |
+7 |   time=2026-01-01T00:00:00Z,
+  |        ^^^^^^^^^^^^^^^^^^^^
+  ⋮
+8 |   start=2026-01-01T00:00:00Z
+  |         ^^^^^^^^^^^^^^^^^^^^
+  |

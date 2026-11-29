@@ -1,0 +1,110 @@
+ {
+   lets: [
+     
+   ],
+   operators: [
+     GenericIr {
+       desc: "from_loki",
+       store: {
+         op: {
+           path: [
+             `from_loki` @ [1]:0..9 from 0
+           ],
+           ref: std::from_loki/op
+         },
+         args: [
+           expression constant string "http://127.0.0.1:3100" @ [1]:10..33 from 0
+         ],
+         named_args: [
+           {
+             index: 0,
+             value: located "{app=\"nginx\"}" @ [1]:41..59 from 0
+           },
+           {
+             index: 17,
+             value: located false @ [1]:70..75 from 0
+           }
+         ]
+       },
+       filter: [
+         
+       ],
+-      order: "ordered"
++      order: "ordered",
++      declined: "`pushdown=false`"
+     },
+     where_ir {
+       op: {
+         path: [
+-          `where` @ [1]:76..81 from 0
++          
+         ],
+-        ref: std::where/op
++        ref: unresolved
+       },
+       args: [
+-        expression binary_expr {
++        Incomplete binary_expr {
+           left: field_access {
+             left: root_field {
+               id: `labels` @ [1]:82..88 from 0,
+               has_question_mark: false
+             },
+             has_question_mark: false,
+             name: `env` @ [1]:89..92 from 0,
+             location: [1]:82..92 from 0
+           },
+           op: "eq",
+           right: constant string "prod" @ [1]:96..102 from 0,
+           location: [1]:82..102 from 0
+         }
+       ],
+       named_args: [
+         
+       ]
+     },
+     GenericIr {
+       desc: "head",
+       store: {
+         op: {
+           path: [
+             `head` @ [1]:103..107 from 0
+           ],
+           ref: std::head/op
+         },
+         args: [
+           located 10 @ [1]:108..110 from 0
+         ],
+         named_args: [
+           
+         ]
+       },
+       filter: [
+         
+       ],
+       order: "ordered"
++    },
++    GenericIr {
++      desc: "to_stdout",
++      store: {
++        op: {
++          path: [
++            `to_stdout` @ [1]:110..110 from 0
++          ],
++          ref: std::to_stdout/op
++        },
++        args: [
++          
++        ],
++        named_args: [
++          
++        ]
++      },
++      filter: [
++        
++      ],
++      order: "ordered"
+     }
+   ],
+   definition_location: [1]:0..110 from 0
+ }

@@ -1,0 +1,2 @@
+error: `from_loki` cannot query Loki's push endpoint `/loki/api/v1/push`
+  = hint: pass the Loki base URL, or use `to_loki` to push logs

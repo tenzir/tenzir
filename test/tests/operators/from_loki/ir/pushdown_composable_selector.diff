@@ -1,0 +1,110 @@
+ {
+   lets: [
+     
+   ],
+   operators: [
+     GenericIr {
+       desc: "from_loki",
+       store: {
+         op: {
+           path: [
+             `from_loki` @ [1]:0..9 from 0
+           ],
+           ref: std::from_loki/op
+         },
+         args: [
+           expression constant string "http://127.0.0.1:3100" @ [1]:10..33 from 0
+         ],
+         named_args: [
+           {
+             index: 0,
+             value: located "{app=\"nginx\"}" @ [1]:41..59 from 0
+           }
+         ]
+       },
+       filter: [
+         
+       ],
+-      order: "ordered"
+-    },
+-    where_ir {
+-      op: {
+-        path: [
+-          `where` @ [1]:60..65 from 0
+-        ],
+-        ref: std::where/op
+-      },
+-      args: [
+-        expression binary_expr {
+-          left: binary_expr {
++      order: "ordered",
++      plan: [
++        Filter {
++          predicate: binary_expr {
+             left: field_access {
+               left: root_field {
+                 id: `labels` @ [1]:66..72 from 0,
+                 has_question_mark: false
+               },
+               has_question_mark: false,
+               name: `env` @ [1]:73..76 from 0,
+               location: [1]:66..76 from 0
+             },
+             op: "eq",
+             right: constant string "prod" @ [1]:80..86 from 0,
+             location: [1]:66..86 from 0
+-          },
+-          op: "and_",
+-          right: binary_expr {
++          }
++        },
++        Filter {
++          predicate: binary_expr {
+             left: constant string "err" @ [1]:91..96 from 0,
+             op: "in",
+             right: root_field {
+               id: `line` @ [1]:100..104 from 0,
+               has_question_mark: false
+             },
+             location: [1]:91..104 from 0
+-          },
+-          location: [1]:66..104 from 0
++          }
++        },
++        Limit {
++          count: 10
+         }
+       ],
+-      named_args: [
+-        
+-      ]
++      declined: "`to_stdout` is no stage"
+     },
+     GenericIr {
+-      desc: "head",
++      desc: "to_stdout",
+       store: {
+         op: {
+           path: [
+-            `head` @ [1]:105..109 from 0
++            `to_stdout` @ [1]:112..112 from 0
+           ],
+-          ref: std::head/op
++          ref: std::to_stdout/op
+         },
+         args: [
+-          located 10 @ [1]:110..112 from 0
++          
+         ],
+         named_args: [
+           
+         ]
+       },
+       filter: [
+         
+       ],
+       order: "ordered"
+     }
+   ],
+   definition_location: [1]:0..112 from 0
+ }

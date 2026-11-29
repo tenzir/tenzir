@@ -1,0 +1,6 @@
+warning: `from_loki`: HTTP error 503, attempt 1/3, retrying after 0s
+
+warning: `from_loki`: HTTP error 503, attempt 2/3, retrying after 0s
+
+error: `from_loki`: Loki server error with HTTP status 503
+  = hint: the retry budget is exhausted; check Loki service health

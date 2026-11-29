@@ -1,0 +1,4 @@
+from_loki "http://127.0.0.1:3100"
+where tenant == "team-a" and labels.app == "nginx" and "err" in line
+where timestamp >= 2026-01-01T00:00:00Z and timestamp < 2026-01-01T01:00:00Z
+head 10

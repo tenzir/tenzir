@@ -1,0 +1,3 @@
+from_loki env("LOKI_QUERY_BASE_URL"),
+  query=r#"sum(count_over_time({app="api"}[5m])) by (app)"#,
+  time=2026-01-01T00:00:00Z

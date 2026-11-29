@@ -1,0 +1,24 @@
+{
+  timestamp: 2026-01-01T00:00:01Z,
+  labels: {
+    app: "nginx",
+    env: "prod",
+  },
+  line: "GET / 200",
+  structured_metadata: null,
+  tenant: null,
+}
+{
+  timestamp: 2026-01-01T00:00:02Z,
+  labels: {
+    app: "nginx",
+    env: "prod",
+    status: "500",
+  },
+  line: "GET /err 500",
+  structured_metadata: {
+    trace_id: "tr-1",
+    user: "alice",
+  },
+  tenant: null,
+}

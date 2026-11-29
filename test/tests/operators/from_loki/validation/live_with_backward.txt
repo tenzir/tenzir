@@ -1,0 +1,9 @@
+error: `live=true` requires `direction="forward"`
+ --> tests/operators/from_loki/validation/live_with_backward.tql:8:13
+  |
+8 |   direction="backward"
+  |             ^^^^^^^^^^
+  ⋮
+7 |   live=true,
+  |        ----
+  |

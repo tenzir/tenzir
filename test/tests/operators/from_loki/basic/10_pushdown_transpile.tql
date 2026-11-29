@@ -1,0 +1,6 @@
+from_loki env("LOKI_QUERY_PUSHDOWN_URL")
+where tenant == "team-a"
+where labels.app == "nginx" and labels.env != "dev"
+where "err" in line
+where timestamp >= 2026-01-01T00:00:00Z and timestamp < 2026-01-01T00:00:10Z
+head 5

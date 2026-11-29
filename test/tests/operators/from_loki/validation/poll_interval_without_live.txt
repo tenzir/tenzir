@@ -1,0 +1,6 @@
+error: `poll_interval` requires `live=true`
+ --> tests/operators/from_loki/validation/poll_interval_without_live.tql:7:17
+  |
+7 |   poll_interval=1s
+  |                 ^^
+  |

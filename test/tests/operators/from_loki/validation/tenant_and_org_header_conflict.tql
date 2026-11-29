@@ -1,0 +1,8 @@
+---
+error: true
+---
+
+from_loki "http://127.0.0.1:3100",
+  query=r#"{app="api"}"#,
+  tenant="team-a",
+  headers={"X-Scope-OrgID": "team-b"}

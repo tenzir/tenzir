@@ -1,0 +1,24 @@
+{
+  timestamp: 2026-01-01T00:00:00.001Z,
+  labels: {
+    level: "error",
+  },
+  value: 1.5,
+  tenant: null,
+}
+{
+  timestamp: 2026-01-01T00:01:00Z,
+  labels: {
+    level: "error",
+  },
+  value: 2.25,
+  tenant: null,
+}
+{
+  timestamp: 2026-01-01T00:00:00Z,
+  labels: {
+    level: "warn",
+  },
+  value: 0.5,
+  tenant: null,
+}

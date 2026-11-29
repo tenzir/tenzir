@@ -1,0 +1,14 @@
+{
+  labels: {
+    app: "live-svc",
+    lvl: "err",
+  },
+  line: "{\"lvl\":\"err\",\"n\":1}",
+}
+{
+  labels: {
+    app: "live-svc",
+    lvl: "err",
+  },
+  line: "{\"lvl\":\"err\",\"n\":2}",
+}

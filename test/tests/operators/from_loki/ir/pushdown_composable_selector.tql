@@ -1,0 +1,3 @@
+from_loki "http://127.0.0.1:3100", query=r#"{app="nginx"}"#
+where labels.env == "prod" and "err" in line
+head 10

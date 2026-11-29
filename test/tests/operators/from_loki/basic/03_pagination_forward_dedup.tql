@@ -1,0 +1,6 @@
+from_loki env("LOKI_QUERY_PAGINATE_URL"),
+  query=r#"{app="pager"}"#,
+  start=2026-01-01T00:00:00Z,
+  end=2026-01-01T00:00:10Z,
+  page_size=4
+select timestamp, line

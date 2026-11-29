@@ -1,0 +1,5 @@
+from_loki "http://127.0.0.1:3100",
+  query=r#"{app="nginx"}"#,
+  headers={...{"X-Scope-OrgID": "team-a"}}
+where tenant == "team-a"
+head 10

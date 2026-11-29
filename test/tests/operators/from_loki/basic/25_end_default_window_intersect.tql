@@ -1,0 +1,5 @@
+from_loki env("LOKI_QUERY_PUSHDOWN_URL"),
+  query=r#"{app="nginx"}"#,
+  end=2026-01-01T12:00:00Z
+where timestamp < 2026-01-01T11:30:00Z
+select line
