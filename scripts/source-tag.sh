@@ -92,9 +92,12 @@ revision() {
     git ls-tree -r --full-tree "$revision" -- $paths deployment |
       awk '$1 != "160000"' |
       GIT_INDEX_FILE=$scratch/index git update-index --add --index-info
+    # `--missing-ok`: tree hashing only records mode, path, and blob OID from
+    # `git ls-tree`; checking blob existence would trigger promisor fetches of
+    # historical source files in `filter: blob:none` checkouts.
     printf 'src-%s\n' "$(
       GIT_INDEX_FILE=$scratch/index GIT_OBJECT_DIRECTORY=$scratch/objects \
-        GIT_ALTERNATE_OBJECT_DIRECTORIES=$objects git write-tree
+        GIT_ALTERNATE_OBJECT_DIRECTORIES=$objects git write-tree --missing-ok
     )"
     rm "$scratch/index"
   done
