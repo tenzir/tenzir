@@ -7,6 +7,8 @@
 let
   packageDrvPath = builtins.unsafeDiscardOutputDependency package.unchecked.drvPath;
   vendoredSpdx = ../vendored.spdx;
+  inherit (package) version;
+  releaseUrl = "https://github.com/tenzir/tenzir/releases/tag/v${version}";
   # Packages that bundle proprietary components, such as the platform CLI,
   # declare `unfree` next to Apache-2.0 in their license metadata.
   isProprietary = lib.elem lib.licenses.unfree (lib.toList (package.meta.license or [ ]));
@@ -22,6 +24,16 @@ pkgs.writeScriptBin "generate" ''
   echo "Writing intermediate files to $TMP"
   echo "Converting vendored spdx info from KV to JSON"
   ${pkgs.python3Packages.spdx-tools}/bin/pyspdxtools -i ${vendoredSpdx} -o $TMP/vendored.spdx.json
+  echo "Stamping the release metadata"
+  created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  ${pkgs.jq}/bin/jq --arg created "$created" '
+    .documentNamespace = "${releaseUrl}/sbom/" + $created
+    | .creationInfo.created = $created
+    | (.packages[] | select(.SPDXID == "SPDXRef-Tenzir")) |= (
+        .versionInfo = "${version}"
+        | .downloadLocation = "${releaseUrl}"
+      )' $TMP/vendored.spdx.json > $TMP/vendored-stamped.spdx.json
+  mv $TMP/vendored-stamped.spdx.json $TMP/vendored.spdx.json
   ${lib.optionalString isProprietary ''
     echo "Declaring the proprietary components of the Tenzir package"
     ${pkgs.jq}/bin/jq --rawfile text ${../cmake/LICENSE-PROPRIETARY} '

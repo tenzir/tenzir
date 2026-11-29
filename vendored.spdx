@@ -2,17 +2,16 @@ SPDXVersion: SPDX-2.3
 DataLicense: CC0-1.0
 SPDXID: SPDXRef-DOCUMENT
 DocumentName: Tenzir
-DocumentNamespace: https://github.com/tenzir/tenzir-v4.0.1
+DocumentNamespace: https://github.com/tenzir/tenzir/sbom/vendored
 Creator: Organization: Tenzir (engineering@tenzir.com)
-Created: 2021-08-26T01:51:00Z
+Created: 2026-11-28T00:00:00Z
 
 SPDXID: SPDXRef-Tenzir
 PackageName: Tenzir
 PackageHomePage: https://github.com/tenzir/tenzir
-PackageDownloadLocation: https://github.com/tenzir/tenzir/releases/download/v4.0.1/tenzir-static-x86_64-linux.tar.gz
+PackageDownloadLocation: NOASSERTION
 PackageSupplier: Organization: Tenzir (engineering@tenzir.com)
 PackageLicenseConcluded: Apache-2.0
-PackageVersion: 4.0.1
 
 Relationship: SPDXRef-DOCUMENT DESCRIBES SPDXRef-Tenzir
 
