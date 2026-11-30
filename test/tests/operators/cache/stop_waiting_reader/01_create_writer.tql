@@ -1,0 +1,6 @@
+// Emit one event, then keep the cache open until the writer is stopped.
+api "/pipeline/create", {
+  id: "00000000-0000-0000-0000-000000000001",
+  name: "waiting-cache-writer",
+  definition: "every 1h { from {x: 1} } | cache \"waiting-reader\", mode=\"write\"",
+}

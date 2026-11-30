@@ -1,0 +1,12 @@
+api "/pipeline/update", {id: "00000000-0000-0000-0000-000000000002", action: "start"}
+assert pipeline.state == "running"
+discard
+// Prove that the reader has attached and consumed the first event. The writer
+// stays open without sending another event, leaving the reader waiting for data.
+every 1s {
+  metrics "operator_profile"
+  where pipeline_id == "00000000-0000-0000-0000-000000000002"
+  where name == "cache" and events_out > 0
+}
+head 1
+select reader_ready=true

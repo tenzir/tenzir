@@ -1,0 +1,5 @@
+api "/pipeline/create", {
+  id: "00000000-0000-0000-0000-000000000002",
+  name: "waiting-cache-reader",
+  definition: "cache \"waiting-reader\", mode=\"read\" | discard",
+}

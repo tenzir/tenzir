@@ -1,0 +1,8 @@
+{
+  name: "waiting-cache-reader",
+  state: "running",
+}
+{
+  name: "waiting-cache-writer",
+  state: "running",
+}

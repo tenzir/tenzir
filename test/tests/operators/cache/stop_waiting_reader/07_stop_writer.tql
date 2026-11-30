@@ -1,0 +1,10 @@
+// Stop the writer only after the waiting reader has stopped successfully.
+api "/pipeline/update", {id: "00000000-0000-0000-0000-000000000001", action: "stop"}
+discard
+every 100ms {
+  api "/pipeline/update", {id: "00000000-0000-0000-0000-000000000001"}
+  assert pipeline.state != "failed"
+  where pipeline.state in ["stopped", "completed"]
+}
+head 1
+select writer_stopped=true

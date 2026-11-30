@@ -1,0 +1,3 @@
+{
+  reader_stopped: true,
+}

@@ -86,16 +86,6 @@ def _run_pipeline(base_url: str, name: str, definition: str) -> str:
     return pipeline_id
 
 
-def _stop_pipeline(base_url: str, pipeline_id: str) -> None:
-    result = _post(
-        base_url,
-        "/pipeline/update",
-        {"id": pipeline_id, "action": "stop"},
-    )
-    assert isinstance(result.get("pipeline"), dict), result
-    _wait_for_stop(base_url, pipeline_id)
-
-
 def _ctl_binary() -> list[str]:
     binary = shlex.split(os.environ["TENZIR_NODE_CLIENT_BINARY"])
     sibling = Path(binary[0]).with_name("tenzir-ctl")
@@ -182,20 +172,6 @@ def main() -> int:
                 )
             )
             assert delayed_output.read_text() == '{"x":42}\n'
-        waiting_writer = _start_pipeline(
-            base_url,
-            "waiting-cache-writer",
-            'from {x: 1} | delay 1h | cache "waiting-reader", mode="write"',
-        )
-        pipeline_ids.append(waiting_writer)
-        waiting_reader = _start_pipeline(
-            base_url,
-            "waiting-cache-reader",
-            'cache "waiting-reader", mode="read" | discard',
-        )
-        pipeline_ids.append(waiting_reader)
-        _stop_pipeline(base_url, waiting_reader)
-        _stop_pipeline(base_url, waiting_writer)
     finally:
         for pipeline_id in pipeline_ids:
             try:

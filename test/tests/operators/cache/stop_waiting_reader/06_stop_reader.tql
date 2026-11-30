@@ -1,0 +1,9 @@
+api "/pipeline/update", {id: "00000000-0000-0000-0000-000000000002", action: "stop"}
+discard
+every 100ms {
+  api "/pipeline/update", {id: "00000000-0000-0000-0000-000000000002"}
+  assert pipeline.state != "failed"
+  where pipeline.state in ["stopped", "completed"]
+}
+head 1
+select reader_stopped=true

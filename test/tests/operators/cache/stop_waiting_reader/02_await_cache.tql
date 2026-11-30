@@ -1,0 +1,12 @@
+api "/pipeline/update", {id: "00000000-0000-0000-0000-000000000001", action: "start"}
+assert pipeline.state == "running"
+discard
+// A start response does not imply operator readiness. The cache must exist
+// before its write sink can receive an event, so wait for that evidence.
+every 1s {
+  metrics "operator_profile"
+  where pipeline_id == "00000000-0000-0000-0000-000000000001"
+  where name == "cache" and events_in > 0
+}
+head 1
+select cache_ready=true

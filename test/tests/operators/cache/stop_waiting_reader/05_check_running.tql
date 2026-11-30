@@ -1,0 +1,7 @@
+// Neither pipeline may finish before we explicitly stop the reader. Keep this
+// check in its own suite step so it cannot race with the stop request.
+api "/pipeline/list", {}
+unroll pipelines
+select name=pipelines.name, state=pipelines.state
+assert state == "running"
+sort name
