@@ -16,6 +16,7 @@
 #include "tenzir/data.hpp"
 #include "tenzir/detail/add_message_types.hpp"
 #include "tenzir/detail/assert.hpp"
+#include "tenzir/detail/ca_bundle.hpp"
 #include "tenzir/detail/env.hpp"
 #include "tenzir/detail/installdirs.hpp"
 #include "tenzir/detail/settings.hpp"
@@ -544,28 +545,17 @@ auto configuration::parse(int argc, char** argv) -> caf::error {
     if (cacert_path_env) {
       // Always respect the environment variable, don't bother checking if the
       // file exists.
-      (*config)["tenzir.cacert"] = cacert_path_env;
-    } else {
-      const auto bundled_bundle
-        = (detail::install_datadir() / "ca-bundle.crt").string();
-      for (const auto& f : {
-             X509_get_default_cert_file(),
-             "/etc/ssl/certs/ca-certificates.crt",
-             "/etc/ssl/certs/ca-bundle.crt",
-             bundled_bundle.c_str(),
-           }) {
-        std::error_code ec;
-        if (std::filesystem::exists(f, ec)) {
-          (*config)["tenzir.cacert"] = f;
-          break;
-        }
-      }
+      (*config)["tenzir.cacert"] = *cacert_path_env;
+    } else if (auto bundle = detail::default_ca_bundle()) {
+      (*config)["tenzir.cacert"] = std::move(*bundle);
     }
   }
-  // Set the OPENSSL environment variable for the cert file path if it is not
-  // set and not the default value.
-  if (auto cacert_path = get_if<std::string>(&*config, "tenzir.cacert")) {
-    if (not cacert_path_env) {
+  // Set the OpenSSL environment variable for the cert file path if it is not
+  // already set. `*config` is already flattened, so look up the flat dotted
+  // key directly rather than descending.
+  if (auto it = config->find("tenzir.cacert"); it != config->end()) {
+    if (auto const* cacert_path = try_as<std::string>(&it->second);
+        cacert_path != nullptr and not cacert_path_env) {
       if (auto err = detail::setenv(cacert_path_env_name, *cacert_path);
           err.valid()) {
         // TODO: Consider just ignoring instead?

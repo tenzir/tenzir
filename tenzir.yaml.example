@@ -105,10 +105,11 @@ tenzir:
     #capacity: 1Gi
 
   # A certificate file used as the default for operators accepting a `cacert`
-  # option. This will default to an appropriate directory for the system. For
+  # option. This will default to an appropriate bundle for the system. For
   # example:
   #   - /etc/ssl/certs/ca-bundle.crt on RedHat
   #   - /etc/ssl/certs/ca-certificates.crt on Ubuntu
+  #   - /etc/ssl/cert.pem on macOS
   #cacert:
 
   # TLS configuration that applies to operators supporting node-level TLS, such

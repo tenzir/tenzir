@@ -13,9 +13,12 @@
 #include "tenzir/application.hpp"
 #include "tenzir/detail/assert.hpp"
 #include "tenzir/detail/env.hpp"
+#include "tenzir/detail/scope_guard.hpp"
 #include "tenzir/detail/settings.hpp"
 #include "tenzir/logger.hpp"
 #include "tenzir/test/test.hpp"
+
+#include <openssl/x509.h>
 
 #include <string_view>
 #include <vector>
@@ -181,5 +184,20 @@ WITH_FIXTURE(fixture) {
   TEST("command line no value for bool value generates default true value") {
     parse(std::vector<std::string>{"rebuild", "--all="});
     CHECK_EQUAL(get<bool>("tenzir.rebuild.all"), true);
+  }
+
+  TEST("tenzir.cacert exports SSL_CERT_FILE when unset") {
+    auto const* env_name = X509_get_default_cert_file_env();
+    auto previous = detail::getenv(env_name);
+    auto restore = detail::scope_guard{[&]() noexcept {
+      auto err = previous ? detail::setenv(env_name, *previous)
+                          : detail::unsetenv(env_name);
+      TENZIR_ASSERT(err == caf::none);
+    }};
+    REQUIRE_EQUAL(detail::unsetenv(env_name), caf::none);
+    env("TENZIR_CACERT", "/x");
+    parse();
+    CHECK_EQUAL(get<std::string>("tenzir.cacert"), "/x");
+    CHECK_EQUAL(detail::getenv(env_name), Option<std::string>{"/x"});
   }
 }
