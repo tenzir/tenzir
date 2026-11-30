@@ -51,10 +51,11 @@ def _extract_tarball(tarball: Path) -> None:
                 child.unlink()
 
         shutil.rmtree(PACKAGE_ROOT / "bundled", ignore_errors=True)
-        # Bundled as built, debug info included: PyPI granted this project a
-        # 200 MB file cap (July 2026), so the wheel no longer needs to strip
-        # the binaries to fit - and an unstripped node gives every
-        # pip-installed deployment usable backtraces.
+        # Bundled as built: PyPI granted this project a 200 MB file cap (July
+        # 2026), so the wheel no longer needs to strip the binaries to fit -
+        # and the symbol tables they keep give every pip-installed deployment
+        # usable backtraces. Their line tables are published separately, by
+        # build ID.
         _ = shutil.copytree(extracted_root, PACKAGE_ROOT / "bundled")
         # PyPI distributes the Platform CLI through a separate dependency.
         (PACKAGE_ROOT / "bundled" / "libexec" / "tenzir-platform").unlink(

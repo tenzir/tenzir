@@ -65,6 +65,34 @@ let
 
       allPluginSrcs = lib.genAttrs tenzirPluginNames (name: "${tenzir-plugins-source}/${name}");
 
+      # Release builds compile line tables, which map addresses in stack
+      # traces to source lines, but they would grow the packages by a third.
+      # This moves them out of the binaries into the `debug` output, under the
+      # build-ID layout that gdb, perf, and debuginfod clients look up. CI
+      # uploads that output, and the shipped binaries keep their symbol tables.
+      # dwz first moves the parts that repeat across translation units into
+      # shared entries, which shrinks the debug info by 15-30% without changing
+      # what symbolizers resolve.
+      splitDebugInfo =
+        dir:
+        lib.optionalString stdenv.hostPlatform.isElf ''
+          while IFS= read -r -d "" file; do
+            if isELF "$file" && $READELF --sections --wide "$file" | grep -q ' \.debug_info '; then
+              build_id=$($READELF --notes "$file" | sed -n 's/^ *Build ID: //p')
+              if [[ -z "$build_id" ]]; then
+                echo "$file has debug info but no build ID" >&2
+                exit 1
+              fi
+              echo "splitting debug info of $file ($build_id)"
+              ${lib.getExe pkgsBuildHost.dwz} --max-die-limit none "$file"
+              mkdir -p "$debug/lib/debug/.build-id/''${build_id:0:2}"
+              $OBJCOPY --only-keep-debug "$file" \
+                "$debug/lib/debug/.build-id/''${build_id:0:2}/''${build_id:2}.debug"
+              $OBJCOPY --strip-debug "$file"
+            fi
+          done < <(find ${dir} -type f -print0)
+        '';
+
       withTenzirPluginsStatic =
         { prevLayer }:
         selection:
@@ -181,7 +209,11 @@ let
               chmod -R u+w source/extra-plugins
             '';
 
-          outputs = [ "out" ] ++ (if isStatic then [ "package" ] else [ "dev" ]);
+          outputs = [
+            "out"
+          ]
+          ++ (if isStatic then [ "package" ] else [ "dev" ])
+          ++ lib.optional stdenv.hostPlatform.isElf "debug";
 
           inherit (deps) nativeBuildInputs;
           inherit (deps) propagatedNativeBuildInputs;
@@ -343,6 +375,11 @@ let
 
           dontStrip = true;
 
+          # The static build splits before packaging, in its buildPhase. This
+          # runs ahead of the fixup hooks so that the `debug` output exists
+          # when they process it.
+          preFixup = lib.optionalString (!isStatic) (splitDebugInfo "$out");
+
           # The static build needs no wrapper: it bundles uv, and a PATH entry
           # for the interpreter would point at a store path that does not exist
           # on the machines the static artifacts are unpacked on, while costing
@@ -364,6 +401,9 @@ let
             excludedBundledPluginNames = privatePluginNames ++ excludedPluginNames;
             darwinDeploymentTarget = "26.0";
             hasPlatformCli = platformCli != null;
+            # The split debug info, also for the plugin layers of the dynamic
+            # build, which are no derivations with outputs of their own.
+            debugInfo = if stdenv.hostPlatform.isElf then finalAttrs.finalPackage.debug else null;
             plugins = [ ];
             withPlugins =
               if isStatic then
@@ -415,6 +455,12 @@ let
           ''
           + ''
 
+            cmake --build . --parallel $NIX_BUILD_CORES
+          ''
+          # The packages are the release artifacts, so split the debug info
+          # off in the build tree before CPack copies the binaries.
+          + splitDebugInfo "libexec"
+          + ''
             cmake --build . --target package --parallel $NIX_BUILD_CORES
             rm -rf package/_CPack_Packages
 

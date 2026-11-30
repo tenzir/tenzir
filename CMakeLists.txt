@@ -283,23 +283,18 @@ unset(_TENZIR_ENABLE_X86_SIMD_DEFAULT)
 
 target_compile_options(
   libtenzir_internal
-  INTERFACE
-    $<$<CONFIG:Release>:
-    -fno-omit-frame-pointer>
-    $<$<CONFIG:RelWithDebInfo>:-fno-omit-frame-pointer>
-    $<$<AND:$<CONFIG:RelWithDebInfo>,$<CXX_COMPILER_ID:Clang,AppleClang>>:-gline-tables-only>
-    $<$<AND:$<CONFIG:RelWithDebInfo>,$<CXX_COMPILER_ID:GNU>>:-g1>
-    $<$<CONFIG:Debug>:-O0>
-    $<$<CONFIG:CI>:-O2
-    -g1>
-    $<$<BOOL:${TENZIR_ENABLE_SSE_INSTRUCTIONS}>:-msse>
-    $<$<BOOL:${TENZIR_ENABLE_SSE2_INSTRUCTIONS}>:-msse2>
-    $<$<BOOL:${TENZIR_ENABLE_SSE3_INSTRUCTIONS}>:-msse3>
-    $<$<BOOL:${TENZIR_ENABLE_SSSE3_INSTRUCTIONS}>:-mssse3>
-    $<$<BOOL:${TENZIR_ENABLE_SSE4_1_INSTRUCTIONS}>:-msse4.1>
-    $<$<BOOL:${TENZIR_ENABLE_SSE4_2_INSTRUCTIONS}>:-msse4.2>
-    $<$<BOOL:${TENZIR_ENABLE_AVX_INSTRUCTIONS}>:-mavx>
-    $<$<BOOL:${TENZIR_ENABLE_AVX2_INSTRUCTIONS}>:-mavx2>)
+  INTERFACE $<$<CONFIG:Release,RelWithDebInfo>:-fno-omit-frame-pointer>
+            $<$<CONFIG:Debug>:-O0>
+            $<$<CONFIG:CI>:-O2
+            -g1>
+            $<$<BOOL:${TENZIR_ENABLE_SSE_INSTRUCTIONS}>:-msse>
+            $<$<BOOL:${TENZIR_ENABLE_SSE2_INSTRUCTIONS}>:-msse2>
+            $<$<BOOL:${TENZIR_ENABLE_SSE3_INSTRUCTIONS}>:-msse3>
+            $<$<BOOL:${TENZIR_ENABLE_SSSE3_INSTRUCTIONS}>:-mssse3>
+            $<$<BOOL:${TENZIR_ENABLE_SSE4_1_INSTRUCTIONS}>:-msse4.1>
+            $<$<BOOL:${TENZIR_ENABLE_SSE4_2_INSTRUCTIONS}>:-msse4.2>
+            $<$<BOOL:${TENZIR_ENABLE_AVX_INSTRUCTIONS}>:-mavx>
+            $<$<BOOL:${TENZIR_ENABLE_AVX2_INSTRUCTIONS}>:-mavx2>)
 
 # -- warnings ------------------------------------------------------------------
 
@@ -342,6 +337,38 @@ cmake_dependent_option(
 if (TENZIR_ENABLE_BUILDID)
   target_link_options(libtenzir_internal INTERFACE "-Wl,--build-id")
 endif ()
+
+# -- debug sections ------------------------------------------------------------
+
+# Line tables map code addresses to source lines through inlining, so that
+# stack traces resolve to exact call sites. They carry no source code, types, or
+# variables. ELF release builds get them too, so that stack traces from the
+# field resolve: the Nix packaging moves them into separate debug files keyed by
+# build ID. Mach-O release binaries would keep only a debug map into temporary
+# LTO objects, so they get none.
+set(_TENZIR_LINE_TABLES "$<CONFIG:RelWithDebInfo>")
+if (CMAKE_EXECUTABLE_FORMAT STREQUAL ELF)
+  set(_TENZIR_LINE_TABLES "$<CONFIG:Release,RelWithDebInfo>")
+endif ()
+target_compile_options(
+  libtenzir_internal
+  INTERFACE
+    $<$<AND:${_TENZIR_LINE_TABLES},$<CXX_COMPILER_ID:Clang,AppleClang>>:-gline-tables-only>
+    $<$<AND:${_TENZIR_LINE_TABLES},$<CXX_COMPILER_ID:GNU>>:-g1>)
+# With LTO, GCC emits the final debug info at link time, at the level given to
+# the link. Without a level there, it writes full debug info with variables and
+# types, so repeat the compile-time level.
+target_link_options(libtenzir_internal INTERFACE
+                    $<$<AND:${_TENZIR_LINE_TABLES},$<CXX_COMPILER_ID:GNU>>:-g1>)
+# The line tables are never loaded at runtime; compressing them keeps the
+# binaries and the split debug files small. zlib rather than zstd, so that older
+# tools can read them.
+if (CMAKE_EXECUTABLE_FORMAT STREQUAL ELF)
+  target_link_options(
+    libtenzir_internal INTERFACE
+    $<${_TENZIR_LINE_TABLES}:LINKER:--compress-debug-sections=zlib>)
+endif ()
+unset(_TENZIR_LINE_TABLES)
 
 # -- USDT tracepoints ----------------------------------------------------------
 
