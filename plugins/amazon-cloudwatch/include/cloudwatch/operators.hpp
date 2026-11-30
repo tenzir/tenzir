@@ -142,8 +142,16 @@ struct ToCloudWatchDiagnostic {
 
 struct ToCloudWatchSendReport {
   std::vector<ToCloudWatchDiagnostic> diagnostics;
+  /// The message bytes of the accepted events. Zero for an HTTP request that
+  /// CloudWatch accepted only partially, as it does not say which events it
+  /// rejected.
   size_t bytes = 0;
   size_t events = 0;
+  /// The bytes that the accepted events were printed as. For an HTTP request
+  /// that CloudWatch accepted only partially, the accepted share of them.
+  size_t egress_bytes = 0;
+  /// The bodies of the requests that CloudWatch took, in full.
+  size_t transport_bytes = 0;
   bool failed = false;
 };
 

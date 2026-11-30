@@ -441,6 +441,8 @@ auto merge_report(ToCloudWatchSendReport& result, ToCloudWatchSendReport next)
   -> void {
   result.bytes += next.bytes;
   result.events += next.events;
+  result.egress_bytes += next.egress_bytes;
+  result.transport_bytes += next.transport_bytes;
   result.failed = result.failed or next.failed;
   result.diagnostics.insert(result.diagnostics.end(),
                             std::make_move_iterator(next.diagnostics.begin()),
@@ -715,7 +717,12 @@ auto send_put_batch(amazon::SignedHttpClient& client,
   request.SetLogGroupName(args.log_group.inner);
   request.SetLogStreamName(args.log_stream->inner);
   request.SetLogEvents(std::move(request_events));
-  auto response = co_await client.api_call("PutLogEvents", request);
+  // Serialized here rather than in `api_call` to know what goes over the wire.
+  auto payload = request.SerializePayload();
+  auto body = std::string{payload.c_str(), payload.size()};
+  auto const body_bytes = body.size();
+  auto response = co_await client.post("/", std::move(body),
+                                       request.GetHeaders(), "PutLogEvents");
   if (response.is_err()) {
     report.failed = true;
     report.diagnostics.push_back(
@@ -734,6 +741,10 @@ auto send_put_batch(amazon::SignedHttpClient& client,
                                        request_message_bytes);
   report.bytes += accepted.bytes;
   report.events += accepted.events;
+  // CloudWatch names the rejected events, so the accepted messages count
+  // exactly.
+  report.egress_bytes += accepted.bytes;
+  report.transport_bytes += body_bytes;
   co_return report;
 }
 
@@ -782,10 +793,11 @@ auto send_http_batch(amazon::SignedHttpClient& client,
       TENZIR_UNREACHABLE();
   }
   auto send_request
-    = [&](std::string request_body,
-          std::vector<size_t> request_event_bytes) -> Task<bool> {
+    = [&](std::string request_body, std::vector<size_t> request_event_bytes,
+          size_t request_printed_bytes) -> Task<bool> {
     auto headers
       = ingestion_headers(content_type, args.log_group.inner, stream);
+    auto const body_bytes = request_body.size();
     auto response
       = co_await post_ingest(client, token, path, std::move(request_body),
                              std::move(headers), "CloudWatch ingestion");
@@ -800,6 +812,14 @@ auto send_http_batch(amazon::SignedHttpClient& client,
                                           request_event_bytes, report);
     report.bytes += accepted.bytes;
     report.events += accepted.events;
+    // CloudWatch tells how many events it rejected, but not which, so the
+    // accepted share of the printed events stands in for their bytes.
+    auto const request_events = request_event_bytes.size();
+    report.egress_bytes
+      += request_events == 0
+           ? size_t{0}
+           : request_printed_bytes * accepted.events / request_events;
+    report.transport_bytes += body_bytes;
     co_return true;
   };
   auto body = std::string{};
@@ -808,6 +828,7 @@ auto send_http_batch(amazon::SignedHttpClient& client,
   }
   auto first = true;
   auto request_event_bytes = std::vector<size_t>{};
+  auto request_printed_bytes = size_t{};
   for (auto i = size_t{}; i < events.size(); ++i) {
     auto const& event = events[i];
     auto event_json = format_event(method, event);
@@ -837,7 +858,8 @@ auto send_http_batch(amazon::SignedHttpClient& client,
         body += "]";
       }
       if (not(co_await send_request(std::move(body),
-                                    std::move(request_event_bytes)))) {
+                                    std::move(request_event_bytes),
+                                    request_printed_bytes))) {
         co_return report;
       }
       auto rest = std::vector<PendingEvent>{};
@@ -855,6 +877,7 @@ auto send_http_batch(amazon::SignedHttpClient& client,
     first = false;
     body += event_json;
     request_event_bytes.push_back(event.message.size());
+    request_printed_bytes += event_json.size();
   }
   if (first) {
     co_return report;
@@ -862,8 +885,8 @@ auto send_http_batch(amazon::SignedHttpClient& client,
   if (method == ToMethod::hlc or method == ToMethod::json) {
     body += "]";
   }
-  std::ignore
-    = co_await send_request(std::move(body), std::move(request_event_bytes));
+  std::ignore = co_await send_request(
+    std::move(body), std::move(request_event_bytes), request_printed_bytes);
   co_return report;
 }
 
@@ -1381,8 +1404,8 @@ auto CloudWatchWriter::handle_send_report(ToCloudWatchSendReport report,
   bytes_write_counter_.add(report.bytes);
   events_write_counter_.add(report.events);
   egress_events_.add(static_cast<uint64_t>(report.events));
-  egress_bytes_.add(static_cast<uint64_t>(report.bytes));
-  transport_bytes_out_.add(static_cast<uint64_t>(report.bytes));
+  egress_bytes_.add(static_cast<uint64_t>(report.egress_bytes));
+  transport_bytes_out_.add(static_cast<uint64_t>(report.transport_bytes));
   TENZIR_ASSERT(pending_reports_ > 0);
   --pending_reports_;
   done_ = done_ or report.failed;
