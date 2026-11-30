@@ -5,20 +5,21 @@
 # Options that concern Tenzir.
 tenzir:
   # The token that is offered when connecting to the Tenzir Platform.
-  # It is used to identify the node and assign it to the correct workspace.
+  # It is used to identify the deployment and assign it to the correct workspace.
   # Platform tokens may include the control endpoint. In that case,
   # `platform-control-endpoint` is only needed to override the token value.
   # This setting is ignored in the open-source edition of Tenzir, which does
   # not contain the platform plugin.
   token: tnz_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 
-  # The host and port to listen at for node-to-node connections in the form
-  # `<host>:<port>`. Host or port may be emitted to use their defaults, which
-  # are localhost and 5158, respectively. Set the port to zero to automatically
-  # choose a port. Set to false to disable exposing an endpoint.
+  # The host and port to listen at for connections to the `tenzir` process in
+  # the form `<host>:<port>`. Host or port may be omitted to use their
+  # defaults, which are localhost and 5158, respectively. Set the port to zero
+  # to automatically choose a port. Set to false to disable exposing an
+  # endpoint.
   endpoint: localhost:5158
 
-  # The timeout for connecting to a Tenzir server. Set to 0 seconds to wait
+  # The timeout for connecting to a `tenzir` process. Set to 0 seconds to wait
   # indefinitely.
   connection-timeout: 5m
 
@@ -26,9 +27,9 @@ tenzir:
   # without retries.
   connection-retry-delay: 3s
 
-  # How long pipelines may drain in-flight data on node shutdown before they
-  # are force-killed. Set to 0s (or any non-positive value) to wait
-  # indefinitely, in which case pipelines are never force-killed and the node
+  # How long pipelines may drain in-flight data on shutdown before they are
+  # force-killed. Set to 0s (or any non-positive value) to wait indefinitely,
+  # in which case pipelines are never force-killed and the `tenzir` process
   # quits only once they have drained on their own.
   shutdown-grace-period: 3min
 
@@ -99,9 +100,9 @@ tenzir:
     #lifetime: 10min
 
     # Specifies an upper bound for the total memory usage in bytes across all
-    # caches in a node. If the memory usage exceeds this limit, the node will
-    # start evicting caches to make room for new data. The node requires a
-    # minimum total cache capacity of 64MiB.
+    # caches in a `tenzir` process. If the memory usage exceeds this limit,
+    # Tenzir will start evicting caches to make room for new data. Tenzir
+    # requires a minimum total cache capacity of 64MiB.
     #capacity: 1Gi
 
   # A certificate file used as the default for operators accepting a `cacert`
@@ -112,9 +113,10 @@ tenzir:
   #   - /etc/ssl/cert.pem on macOS
   #cacert:
 
-  # TLS configuration that applies to operators supporting node-level TLS, such
-  # as from_http, to_opensearch, from_opensearch, to_splunk, and save_email.
-  # Operators can override these settings individually via their `tls` option.
+  # TLS configuration that applies to operators supporting global TLS
+  # settings, such as from_http, to_opensearch, from_opensearch, to_splunk,
+  # and save_email. Operators can override these settings individually via
+  # their `tls` option.
   tls:
     # Enable TLS on all operators that support it.
     #enable: false
@@ -157,7 +159,7 @@ tenzir:
   #state-directory:
 
   # The file system path used for recoverable state.
-  # In a node process, defaults to the first of the following paths that is
+  # In a deployment process, defaults to the first of the following paths that is
   # available:
   #   - $CACHE_DIRECTORY
   #   - $XDG_CACHE_HOME
@@ -189,9 +191,8 @@ tenzir:
 
   # Configures the minimum severity of messages written to the log file.
   # Possible values: quiet, error, warning, info, verbose, debug, trace.
-  # File logging is only available for commands that start a node (e.g.,
-  # tenzir-node). The levels above 'verbose' are usually not available in
-  # release builds.
+  # File logging is only available for long-running `tenzir` processes. The
+  # levels above 'verbose' are usually not available in release builds.
   file-verbosity: debug
 
   # Whether to enable automatic log rotation. If set to false, a new log file
@@ -255,7 +256,8 @@ tenzir:
   # keywords, e.g., remotely reading from a file.
   no-location-overrides: false
 
-  # Prevent all pipelines from automatically starting when the node starts.
+  # Prevent all pipelines from automatically starting when the `tenzir`
+  # process starts.
   no-autostart: false
 
   # Enable subprocess pipelines.
@@ -296,15 +298,15 @@ tenzir:
 
   # Automatic rebuild collects arrivals until the next local hour boundary.
   # Inputs are grouped by schema and the day of their maximum import time.
-  # Use the node's system timezone unless you set an explicit IANA timezone.
+  # Uses the host's system timezone unless you set an explicit IANA timezone.
   # rebuild-timezone: Europe/Berlin
   #
   # rebuild-interval is deprecated. Positive values use hourly collection;
   # zero still disables automatic rebuild.
 
-  # Total decoded-memory budget shared by concurrent rebuilds. By default, the
-  # node estimates the budget from available memory. The value is in bytes; set
-  # it to 0 to disable the memory limit.
+  # Total decoded-memory budget shared by concurrent rebuilds. By default,
+  # Tenzir estimates the budget from available memory. The value is in bytes;
+  # set it to 0 to disable the memory limit.
   #rebuild-memory-budget: 1073741824
 
   # Minimum fraction of input partitions that a closed calendar day must
@@ -330,10 +332,10 @@ tenzir:
   # Setting this to `true` is strongly discouraged.
   platform-skip-peer-verification: false
 
-  # The name to use when connecting to the platform as an ephemeral node.
-  # This setting is ignored unless a workspace token is used to connect to
-  # the platform. Workspace tokens are currently only available for the
-  # Sovereign Edition of the Tenzir Platform.
+  # The name to use when connecting to the Tenzir Platform as an ephemeral
+  # deployment. This setting is ignored unless a workspace token is used to
+  # connect to the platform. Workspace tokens are currently only available for
+  # the Sovereign Edition of the Tenzir Platform.
   platform-ephemeral-node-name: Ephemeral Node
 
   # Control how operator's calculate demand from their upstream operator. Note
@@ -405,24 +407,24 @@ tenzir:
     #   - targets: [:ip]
     #     fp-rate: 0.01
 
-  # The `tenzir-ctl start` command starts a new Tenzir server process.
+  # Options for starting a `tenzir` process.
   start:
 
-    # Prints the endpoint for clients when the server is ready to accept
-    # connections. This comes in handy when letting the OS choose an
+    # Prints the endpoint for clients when the `tenzir` process is ready to
+    # accept connections. This comes in handy when letting the OS choose an
     # available random port, i.e., when specifying 0 as port value.
     print-endpoint: false
 
-    # Writes the endpoint for clients when the server is ready to accept
-    # connections to the specified destination. This comes in handy when letting
-    # the OS choose an available random port, i.e., when specifying 0 as port
-    # value, and `print-endpoint` is not sufficient.
+    # Writes the endpoint for clients when the `tenzir` process is ready to
+    # accept connections to the specified destination. This comes in handy when
+    # letting the OS choose an available random port, i.e., when specifying 0 as
+    # port value, and `print-endpoint` is not sufficient.
     #write-endpoint: /tmp/tenzir-node-endpoint
 
-    # An ordered list of commands to run inside the node after starting.
-    # As an example, to configure an auto-starting PCAP source that listens
-    # on the interface 'en0' and lives inside the Tenzir node, add `spawn
-    # source pcap -i en0`.
+    # An ordered list of commands to run inside the `tenzir` process after
+    # starting. As an example, to configure an auto-starting PCAP source that
+    # listens on the interface 'en0' and runs inside the `tenzir` process, add
+    # `spawn source pcap -i en0`.
     # Note that commands are not executed sequentially but in parallel.
     commands: []
 
@@ -460,7 +462,7 @@ tenzir:
              json-streaming-logs"
       read_zeek_json
     # The Suricata operator is analogous to the above Zeek example, with the
-    # difference that we are using Suricata. The commmand line configures
+    # difference that we are using Suricata. The command line configures
     # Suricata such that it reads PCAP on stdin and produces EVE JSON logs on
     # stdout, which we then parse with the `suricata` format.
     suricata: |
@@ -470,9 +472,9 @@ tenzir:
      read_suricata
 
   # In addition to running pipelines interactively, you can also deploy
-  # *Pipelines as Code*. This infrastrucutre-as-code-like method differs from
-  # pipelines run on the command-line or through app.tenzir.com in two ways:
-  # 1. Pipelines deployed as code always start alongside the Tenzir node.
+  # *Pipelines as Code*. This infrastructure-as-code-like method differs from
+  # pipelines run on the command line or through platform.tenzir.com in two ways:
+  # 1. Pipelines deployed as code always start alongside the `tenzir` process.
   # 2. Deletion via the user interface is not allowed for pipelines configured
   #    as code.
   pipelines:
@@ -482,7 +484,7 @@ tenzir:
       # An optional user-facing name for the pipeline. Defaults to the id.
       name: Import Suricata from TCP
       # The definition of the pipeline. Configured pipelines that fail to start
-      # cause the node to fail to start.
+      # cause the `tenzir` process to fail to start.
       definition: |
         accept_tcp "0.0.0.0:34343" { read_suricata schema_only=true }
         | where event_type != "stats"
@@ -520,12 +522,13 @@ tenzir:
 
 # Plugin-specific configuration.
 #plugins:
-#  # TLS settings for the connection from the node to the Tenzir Platform.
-#  # These options share the semantics of the corresponding node-level
-#  # tenzir.tls settings, but apply only to the node <-> platform connection and
-#  # override the matching node-level setting. The node connects to the platform
-#  # as an outbound client, so the server-side mTLS options (`tls-client-ca`,
-#  # `require-client-cert`) and the `enable` toggle do not apply here.
+#  # TLS settings for the connection from a deployment to the Tenzir Platform.
+#  # These options share the semantics of the corresponding global tenzir.tls
+#  # settings, but apply only to the deployment <-> platform connection and
+#  # override the matching global setting. The deployment connects to the
+#  # platform as an outbound client, so the server-side mTLS options
+#  # (`tls-client-ca`, `require-client-cert`) and the `enable` toggle do not
+#  # apply here.
 #  platform:
 #    # Supported TLS overrides:
 #    #skip-peer-verification:
@@ -556,7 +559,7 @@ caf:
     profiling-resolution: 100ms
 
     # Forces a fixed number of threads if set. Defaults to the number of
-    # available CPU cores if starting a Tenzir node, or *2* for client commands.
+    # available CPU cores for a deployment process, or *2* for client commands.
     #max-threads: <number of cores>
 
     # Maximum number of messages actors can consume in one run.
@@ -635,14 +638,14 @@ caf:
       # List of excluded actors from run-time metrics.
       excludes: []
 
-  # Configure using OpenSSL for node-to-node connections.
+  # Configure using OpenSSL for connections between `tenzir` processes.
   # NOTE: Use the tenzir.endpoint variable to configure the endpoint.
   openssl:
 
     # Path to the PEM-formatted certificate file.
     certificate:
 
-    # Path to the private key file for this node.
+    # Path to the private key file for this `tenzir` process.
     key:
 
     # Passphrase to decrypt the private key.
