@@ -15,6 +15,7 @@
 #include <tenzir/error.hpp>
 #include <tenzir/logger.hpp>
 #include <tenzir/make_byte_reader.hpp>
+#include <tenzir/metered_push.hpp>
 #include <tenzir/nova/array_builder.hpp>
 #include <tenzir/nova/bitmap_iteration.hpp>
 #include <tenzir/nova/events.hpp>
@@ -969,11 +970,19 @@ public:
   explicit ReadPcapEvents(ReadPcapArgs args) : args_{std::move(args)} {
   }
 
-  auto process(chunk_ptr input, Push<nova::Events>& push, OpCtx& ctx)
+  auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
+    co_return;
+  }
+
+  auto process(chunk_ptr input, Push<nova::Events>& downstream, OpCtx& ctx)
     -> Task<void> override {
     if (failed_) {
       co_return;
     }
+    ingress_bytes_.add(input->size());
+    auto push = IngressPush{downstream, ingress_events_};
     append(as_bytes(input));
     co_await parse_available(push, ctx.dh());
     co_await builder_.push_ready(push);
@@ -984,13 +993,15 @@ public:
     co_return {};
   }
 
-  auto process_task(Any, Push<nova::Events>& push, OpCtx&)
+  auto process_task(Any, Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     co_await builder_.push_ready(push);
   }
 
-  auto finalize(Push<nova::Events>& push, OpCtx& ctx)
+  auto finalize(Push<nova::Events>& downstream, OpCtx& ctx)
     -> Task<FinalizeBehavior> override {
+    auto push = IngressPush{downstream, ingress_events_};
     if (not failed_) {
       co_await parse_available(push, ctx.dh());
     }
@@ -1058,8 +1069,9 @@ public:
     co_return FinalizeBehavior::done;
   }
 
-  auto prepare_snapshot(Push<nova::Events>& push, OpCtx&)
+  auto prepare_snapshot(Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     co_await flush_packets(push);
   }
 
@@ -1550,6 +1562,8 @@ private:
   uint64_t pcapng_section_id_ = std::numeric_limits<uint64_t>::max();
   std::vector<PcapngInterface> pcapng_interfaces_;
   EventBatch builder_;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 struct WritePcapArgs {
@@ -2253,12 +2267,21 @@ public:
     }
   }
 
-  auto process(nova::Events input, Push<chunk_ptr>& push, OpCtx& ctx)
+  auto start(OpCtx& ctx) -> Task<void> override {
+    egress_events_ = ctx.make_meter(MeterKind::egress_events);
+    egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+    co_return;
+  }
+
+  auto process(nova::Events input, Push<chunk_ptr>& downstream, OpCtx& ctx)
     -> Task<void> override {
+    auto push = EgressPush{downstream, egress_bytes_};
     if (failed_) {
       co_return;
     }
     auto buffer = std::vector<std::byte>{};
+    // The rows serialized into `buffer`, which leave when it is flushed.
+    auto rows = uint64_t{0};
     // Deduplicate warnings within a batch. The views point into `input`.
     auto unknown_schemas = std::set<std::string_view>{};
     auto warned_malformed = false;
@@ -2278,7 +2301,9 @@ public:
           }
           continue;
         }
-        append_file_header(buffer, record, ctx.dh());
+        if (append_file_header(buffer, record, ctx.dh())) {
+          ++rows;
+        }
         continue;
       }
       auto packet = Option<nova::RowView<nova::Record>>{};
@@ -2318,11 +2343,12 @@ public:
         failed_ = true;
         co_return;
       }
+      ++rows;
       if (buffer.size() >= pcapng_output_flush_size) {
-        co_await flush(buffer, push);
+        co_await flush(buffer, rows, push);
       }
     }
-    co_await flush(buffer, push);
+    co_await flush(buffer, rows, push);
   }
 
   auto snapshot(Serde& serde) -> void override {
@@ -2345,28 +2371,31 @@ public:
   }
 
 private:
-  auto flush(std::vector<std::byte>& buffer, Push<chunk_ptr>& push)
-    -> Task<void> {
+  auto flush(std::vector<std::byte>& buffer, uint64_t& rows,
+             Push<chunk_ptr>& push) -> Task<void> {
+    auto events = std::exchange(rows, 0);
     if (buffer.empty()) {
       co_return;
     }
     auto const& metadata
       = format_ == CaptureFormat::pcapng ? pcapng_metadata_ : metadata_;
     co_await push(chunk::make(std::exchange(buffer, {}), metadata));
+    egress_events_.add(events);
   }
 
   auto append_file_header(std::vector<std::byte>& buffer,
                           nova::RowView<nova::Record> const& row,
-                          diagnostic_handler& dh) -> void {
+                          diagnostic_handler& dh) -> bool {
     auto header = make_nova_file_header(row);
     if (auto* error = std::get_if<diagnostic>(&header)) {
       dh.emit(std::move(*error));
-      return;
+      return false;
     }
     current_file_header_ = std::get<FileHeader>(header);
     auto serialized_header = serialize_file_header(*current_file_header_);
     auto bytes = as_bytes(serialized_header);
     buffer.insert(buffer.end(), bytes.begin(), bytes.end());
+    return true;
   }
 
   auto validated_packet_event(nova::RowView<nova::Record> const& row,
@@ -2482,6 +2511,8 @@ private:
   detail::flat_map<uint16_t, uint32_t> pcapng_interface_ids_;
   bool pcapng_section_emitted_ = false;
   bool failed_ = false;
+  Meter egress_events_;
+  Meter egress_bytes_;
 };
 
 class ReadPlugin final : public virtual operator_factory_plugin,

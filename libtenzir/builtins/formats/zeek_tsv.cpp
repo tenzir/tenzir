@@ -26,6 +26,7 @@
 #include "tenzir/detail/to_xsv_sep.hpp"
 #include "tenzir/detail/zeekify.hpp"
 #include "tenzir/generator.hpp"
+#include "tenzir/metered_push.hpp"
 #include "tenzir/modules.hpp"
 #include "tenzir/nova/array.hpp"
 #include "tenzir/nova/bitmap_iteration.hpp"
@@ -995,6 +996,8 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     dh_.emplace(std::in_place, ctx.dh(), [this](diagnostic d) {
       if (args_.operator_location and not d.has_location()) {
         d.annotations.emplace_back(true, std::string{},
@@ -1010,15 +1013,17 @@ public:
     co_return {};
   }
 
-  auto process_task(Any, Push<nova::Events>& push, OpCtx&)
+  auto process_task(Any, Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     if (not failed_) {
       co_await maybe_emit_ready(push);
     }
   }
 
-  auto process(chunk_ptr input, Push<nova::Events>& push, OpCtx&)
+  auto process(chunk_ptr input, Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     if (failed_) {
       co_return;
     }
@@ -1026,6 +1031,7 @@ public:
       co_await maybe_emit_ready(push);
       co_return;
     }
+    ingress_bytes_.add(input->size());
     auto const* begin = reinterpret_cast<char const*>(input->data());
     auto const* const end = begin + input->size();
     if (ended_on_carriage_return_ and *begin == '\n') {
@@ -1060,8 +1066,9 @@ public:
     co_await maybe_emit_ready(push);
   }
 
-  auto finalize(Push<nova::Events>& push, OpCtx&)
+  auto finalize(Push<nova::Events>& downstream, OpCtx&)
     -> Task<FinalizeBehavior> override {
+    auto push = IngressPush{downstream, ingress_events_};
     if (not failed_ and not buffer_.empty()) {
       co_await process_line(buffer_, push);
       buffer_.clear();
@@ -1072,8 +1079,9 @@ public:
     co_return FinalizeBehavior::done;
   }
 
-  auto prepare_snapshot(Push<nova::Events>& push, OpCtx&)
+  auto prepare_snapshot(Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     if (not failed_) {
       co_await emit_finished(push);
     }
@@ -1340,6 +1348,8 @@ private:
   size_t line_nr_ = 0;
   bool failed_ = false;
   bool log_has_body_ = false;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 class WriteZeekTsv final : public Operator<table_slice, chunk_ptr> {
@@ -1551,8 +1561,15 @@ public:
                args_.disable_timestamp_tags} {
   }
 
-  auto process(nova::Events input, Push<chunk_ptr>& push, OpCtx& ctx)
+  auto start(OpCtx& ctx) -> Task<void> override {
+    egress_events_ = ctx.make_meter(MeterKind::egress_events);
+    egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+    co_return;
+  }
+
+  auto process(nova::Events input, Push<chunk_ptr>& downstream, OpCtx& ctx)
     -> Task<void> override {
+    auto push = EgressPush{downstream, egress_bytes_};
     auto buffer = std::string{};
     auto fixed = true;
     auto rows = std::vector<nova::storage::Index>{};
@@ -1591,6 +1608,7 @@ public:
     }
     co_await push(
       chunk::make(std::move(buffer), {.content_type = "application/x-zeek"}));
+    egress_events_.add(static_cast<uint64_t>(input.active_count()));
   }
 
   auto snapshot(Serde& serde) -> void override {
@@ -1608,8 +1626,9 @@ public:
     }
   }
 
-  auto finalize(Push<chunk_ptr>& push, OpCtx&)
+  auto finalize(Push<chunk_ptr>& downstream, OpCtx&)
     -> Task<FinalizeBehavior> override {
+    auto push = EgressPush{downstream, egress_bytes_};
     auto buffer = std::string{};
     if (written_) {
       auto it = std::back_inserter(buffer);
@@ -1965,6 +1984,8 @@ private:
   std::vector<Leaf const*> columns_;
   bool warned_mixed_list_ = false;
   bool warned_record_in_list_ = false;
+  Meter egress_events_;
+  Meter egress_bytes_;
 };
 
 auto is_zeek_separator_header(std::string_view line) -> bool {

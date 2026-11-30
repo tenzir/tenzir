@@ -580,7 +580,7 @@ public:
          Receiver<FromControl> from_control, Sender<ToControl> to_control,
          OpId id, ExecCtx& exec_ctx, caf::actor_system& sys, DiagHandler& dh,
          Option<Ref<PlanRegistration>> plan_registration,
-         size_t planned_operator)
+         size_t planned_operator, OperatorMeters::Config meters)
     : job_{job},
       pull_upstream_{std::move(pull_upstream)},
       push_downstream_{std::move(push_downstream)},
@@ -590,6 +590,7 @@ public:
       exec_ctx_{exec_ctx},
       plan_registration_{std::move(plan_registration)},
       planned_operator_{planned_operator},
+      meters_{std::move(meters)},
       dh_{Arc<DiagHandler>::from_non_null(
         std::make_shared<CensoringDiagHandler>(dh, censor_))},
       sys_{sys},
@@ -686,6 +687,11 @@ private:
     TENZIR_ASSERT(not connector.empty());
     return exec_ctx_.make_counter(label, direction, visibility, type,
                                   connector);
+  }
+
+  auto make_meter(MeterKind kind, std::span<MetricsLabel const> labels)
+    -> Meter override {
+    return meters_.make_meter(kind, labels);
   }
 
   auto metrics_receiver() const -> metrics_receiver_actor override {
@@ -879,12 +885,14 @@ private:
     co_return {};
   }
 
-  auto spawn_sub(SubKey key, ir::Plan plan, DiagnosticBehavior diag_behavior)
+  auto spawn_sub(SubKey key, ir::Plan plan, DiagnosticBehavior diag_behavior,
+                 std::vector<MetricsLabel> meter_labels)
     -> Task<AnySubHandle&> override {
     switch (diag_behavior) {
       case DiagnosticBehavior::Unchanged:
         return spawn_sub_impl(std::move(key), std::move(plan), dh_,
-                              folly::CancellationToken{});
+                              folly::CancellationToken{},
+                              std::move(meter_labels));
       case DiagnosticBehavior::ErrorToWarning: {
         auto cancel_source = std::make_shared<folly::CancellationSource>();
         auto sub_cancel_token = cancel_source->getToken();
@@ -892,20 +900,20 @@ private:
           std::move(key), std::move(plan),
           Arc<DiagHandler>{std::in_place_type<ErrorDemotingDiagHandler>, *dh_,
                            std::move(cancel_source)},
-          sub_cancel_token);
+          sub_cancel_token, std::move(meter_labels));
       }
       case DiagnosticBehavior::SuppressWarnings:
         return spawn_sub_impl(
           std::move(key), std::move(plan),
           Arc<DiagHandler>{std::in_place_type<WarningSuppressingDiagHandler>,
                            *dh_},
-          folly::CancellationToken{});
+          folly::CancellationToken{}, std::move(meter_labels));
       case DiagnosticBehavior::WarningToError: {
         return spawn_sub_impl(
           std::move(key), std::move(plan),
           Arc<DiagHandler>{std::in_place_type<WarningPromotingDiagHandler>,
                            *dh_, nullptr},
-          folly::CancellationToken{});
+          folly::CancellationToken{}, std::move(meter_labels));
       }
     }
     TENZIR_UNREACHABLE();
@@ -940,7 +948,8 @@ private:
   }
 
   auto spawn_sub_impl(SubKey key, ir::Plan planned, Arc<DiagHandler> sub_dh,
-                      folly::CancellationToken sub_cancel_token)
+                      folly::CancellationToken sub_cancel_token,
+                      std::vector<MetricsLabel> meter_labels)
     -> Task<AnySubHandle&> {
     auto plan = Arc<ir::Plan const>{std::move(planned)};
     // Each physical parent lane has its own sequence. Interleave their IDs so
@@ -950,6 +959,7 @@ private:
     auto output = plan->output_type();
     auto input_id = plan->input_id();
     auto output_id = plan->output_id();
+    auto boundary = meters_.subpipeline_boundary(meter_labels);
     auto registration = Option<Box<PlanRegistration>>{};
     auto input_tap = Option<Ref<ChannelTap const>>{};
     auto output_tap = Option<Ref<ChannelTap const>>{};
@@ -993,7 +1003,8 @@ private:
                   std::move(to_control_sender), std::move(sub_id), exec_ctx_,
                   sys_, *sub_dh, registration.map([](auto& owned) {
                     return Ref{*owned};
-                  }));
+                  }),
+                  std::move(boundary));
                 return {
                   std::move(runner),
                   AnyOpPush{std::move(push_upstream)},
@@ -1884,6 +1895,7 @@ private:
   ExecCtx& exec_ctx_;
   Option<Ref<PlanRegistration>> plan_registration_;
   size_t planned_operator_;
+  OperatorMeters meters_;
   secret_censor censor_;
   Arc<DiagHandler> dh_;
   caf::actor_system& sys_;
@@ -1948,7 +1960,8 @@ auto run_operator(AnyOperator op, JobId job, std::vector<AnyOpPull> pulls,
                   Sender<ToControl> to_control, OpId id, ExecCtx& exec_ctx,
                   caf::actor_system& sys, DiagHandler& dh,
                   Option<Ref<PlanRegistration>> plan_registration,
-                  size_t planned_operator) -> Task<void> {
+                  size_t planned_operator, OperatorMeters::Config meters)
+  -> Task<void> {
   co_await folly::coro::co_safe_point;
   auto runner = Runner{
     std::move(op),
@@ -1963,6 +1976,7 @@ auto run_operator(AnyOperator op, JobId job, std::vector<AnyOpPull> pulls,
     dh,
     std::move(plan_registration),
     planned_operator,
+    std::move(meters),
   };
   auto result
     = co_await catch_cancellation(std::move(runner).run_to_completion());
@@ -1980,9 +1994,10 @@ public:
              AnyOpPush push_downstream, Receiver<FromControl> from_control,
              Sender<ToControl> to_control, PipeId id, ExecCtx& exec_ctx,
              caf::actor_system& sys, DiagHandler& dh,
-             Option<Ref<PlanRegistration>> registration)
+             Option<Ref<PlanRegistration>> registration, MeterBoundary boundary)
     : plan_{std::move(plan)},
       registration_{std::move(registration)},
+      boundary_{std::move(boundary)},
       pull_upstream_{std::move(pull_upstream)},
       push_downstream_{std::move(push_downstream)},
       from_control_{std::move(from_control)},
@@ -2156,20 +2171,49 @@ private:
         port.rows_assigned.assign(port.lanes.size(), uint64_t{0});
       }
     }
+    auto meters = bind_operator_meters(instances_of);
     for (auto index = size_t{0}; index < operators_.size(); ++index) {
       start_operator_task(index, op_id(instance_of_[index]), job_ids_[index],
-                          std::move(inputs[index]),
-                          std::move(out_ports[index]));
+                          std::move(inputs[index]), std::move(out_ports[index]),
+                          meters.empty() ? OperatorMeters::Config{}
+                                         : meters[instance_of_[index]]);
     }
     for (auto index = size_t{0}; index < operators_.size(); ++index) {
       add_control_read(index);
     }
   }
 
+  /// The metering configuration of each planned operator, or nothing if
+  /// measurements are not collected.
+  auto
+  bind_operator_meters(const std::vector<std::vector<size_t>>& instances_of)
+    -> std::vector<OperatorMeters::Config> {
+    auto registry = exec_ctx_.meters();
+    if (not registry) {
+      return {};
+    }
+    auto result = std::vector<OperatorMeters::Config>{};
+    result.reserve(plan_->operators.size());
+    for (auto const& instances : instances_of) {
+      // All instances of a planned operator are clones of each other, and
+      // count under the same name.
+      TENZIR_ASSERT(not instances.empty());
+      match(operators_[instances.front()], [&](auto& op) {
+        result.push_back(OperatorMeters::Config{
+          .registry = *registry,
+          .connector = std::string{op->name()},
+          .labels = boundary_.labels,
+        });
+      });
+    }
+    return result;
+  }
+
   /// Start the runner task for the operator instance at `index`.
   auto start_operator_task(size_t index, OpId op_id, JobId job_id,
                            std::vector<AnyOpPull> input_pulls,
-                           std::vector<OutputPort> ports) -> void {
+                           std::vector<OutputPort> ports,
+                           OperatorMeters::Config meters) -> void {
     auto name = match(operators_[index], [](auto& op) -> std::string {
       return std::string{op->name()};
     });
@@ -2186,11 +2230,12 @@ private:
       (*registration_)
         ->attach_operator_stats(instance_of_[index], std::move(*stats));
     }
-    auto task = run_operator(std::move(operators_[index]), job_id,
-                             std::move(input_pulls), std::move(ports),
-                             std::move(from_control_receiver),
-                             std::move(to_control_sender), op_id, exec_ctx_,
-                             sys_, dh_, registration_, instance_of_[index]);
+    auto task
+      = run_operator(std::move(operators_[index]), job_id,
+                     std::move(input_pulls), std::move(ports),
+                     std::move(from_control_receiver),
+                     std::move(to_control_sender), op_id, exec_ctx_, sys_, dh_,
+                     registration_, instance_of_[index], std::move(meters));
     driver_.add([task = std::move(task), index,
                  executor = std::move(
                    executor)] mutable -> Task<std::pair<size_t, Terminated>> {
@@ -2318,6 +2363,8 @@ private:
 
   Arc<ir::Plan const> plan_;
   Option<Ref<PlanRegistration>> registration_;
+  /// What the plan's input and output mean for metering.
+  MeterBoundary boundary_;
   std::vector<AnyOperator> operators_;
   std::vector<JobId> job_ids_;
 
@@ -2362,7 +2409,8 @@ auto drive_plan(Arc<ir::Plan const> plan,
                 Receiver<FromControl> from_control,
                 Sender<ToControl> to_control, PipeId id, ExecCtx& exec_ctx,
                 caf::actor_system& sys, DiagHandler& dh,
-                Option<Ref<PlanRegistration>> registration) -> Task<void> {
+                Option<Ref<PlanRegistration>> registration,
+                MeterBoundary boundary) -> Task<void> {
   TENZIR_ASSERT(plan->input_type().is<Input>());
   TENZIR_ASSERT(plan->output_type().is<Output>());
   TENZIR_ASSERT(not registration or &(*registration)->plan() == &*plan);
@@ -2385,6 +2433,7 @@ auto drive_plan(Arc<ir::Plan const> plan,
     sys,
     dh,
     std::move(registration),
+    std::move(boundary),
   }
     .run_to_completion();
 }
@@ -2395,8 +2444,8 @@ drive_plan(Arc<ir::Plan const> plan,
            Box<Push<OperatorMsg<table_slice>>> push_downstream,
            Receiver<FromControl> from_control, Sender<ToControl> to_control,
            PipeId id, ExecCtx& exec_ctx, caf::actor_system& sys,
-           DiagHandler& dh, Option<Ref<PlanRegistration>> registration)
-  -> Task<void>;
+           DiagHandler& dh, Option<Ref<PlanRegistration>> registration,
+           MeterBoundary boundary) -> Task<void>;
 
 namespace {
 

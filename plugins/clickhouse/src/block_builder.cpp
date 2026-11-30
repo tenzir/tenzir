@@ -10,6 +10,7 @@
 
 #include "clickhouse/column_writer_detail.hpp"
 #include "tenzir/nova/bitmap_iteration.hpp"
+#include "tenzir/nova/estimate.hpp"
 
 #include <algorithm>
 #include <array>
@@ -254,8 +255,9 @@ auto partition(RootWriter const& root, std::span<Part const> parts)
 }
 
 /// Writes the rows of `partition` into one block.
-auto write(RootWriter const& root, std::span<Part const> parts,
-           Partition partition, std::string_view table, diagnostic_handler& dh)
+auto write(RootWriter const& root, std::span<nova::Events const> events,
+           std::span<Part const> parts, Partition partition,
+           std::string_view table, diagnostic_handler& dh)
   -> Option<PreparedInsert> {
   auto ctx = WriteCtx{dh};
   auto rows = partition.masks;
@@ -320,9 +322,15 @@ auto write(RootWriter const& root, std::span<Part const> parts,
       .emit(dh);
     return None{};
   }
+  auto estimate = uint64_t{0};
+  for (auto p = size_t{0}; p < parts.size(); ++p) {
+    estimate += nova::estimate_bytes(
+      nova::Events{events[p].data, std::move(rows[p]), events[p].meta});
+  }
   return PreparedInsert{
     std::move(block),
     total,
+    estimate,
     std::move(partition.masks),
   };
 }
@@ -398,7 +406,7 @@ auto build_inserts(RootWriter const& root, std::span<nova::Events const> events,
   }
   auto result = std::vector<PreparedInsert>{};
   for (auto& rows : partition(root, parts)) {
-    if (auto insert = write(root, parts, std::move(rows), table, dh)) {
+    if (auto insert = write(root, events, parts, std::move(rows), table, dh)) {
       result.push_back(std::move(*insert));
     }
   }

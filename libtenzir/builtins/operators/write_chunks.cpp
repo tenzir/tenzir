@@ -6,6 +6,7 @@
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+#include <tenzir/metered_push.hpp>
 #include <tenzir/operator_plugin.hpp>
 #include <tenzir/plugin/register.hpp>
 #include <tenzir/table_slice.hpp>
@@ -42,8 +43,15 @@ public:
   explicit WriteChunks(WriteChunksArgs args) : args_{std::move(args)} {
   }
 
-  auto process(Input input, Push<chunk_ptr>& push, OpCtx& ctx)
+  auto start(OpCtx& ctx) -> Task<void> override {
+    egress_events_ = ctx.make_meter(MeterKind::egress_events);
+    egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+    co_return;
+  }
+
+  auto process(Input input, Push<chunk_ptr>& downstream, OpCtx& ctx)
     -> Task<void> override {
+    auto push = EgressPush{downstream, egress_bytes_};
     if constexpr (std::same_as<Input, table_slice>) {
       co_await process_arrow(std::move(input), push, ctx);
     } else {
@@ -75,6 +83,7 @@ public:
       auto value = selected->data.get(row);
       if (auto bytes = try_as<nova::RowView<nova::Blob>>(value)) {
         co_await push(chunk::copy(**bytes));
+        egress_events_.add(1);
       } else if (not is<nova::RowView<nova::Null>>(value)) {
         diagnostic::error("field has unsupported type `{}`",
                           write_bytes::kind(value))
@@ -143,6 +152,8 @@ private:
   }
 
   WriteChunksArgs args_;
+  Meter egress_events_;
+  Meter egress_bytes_;
 };
 
 class plugin final : public virtual OperatorPlugin {

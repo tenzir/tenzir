@@ -415,6 +415,11 @@ struct TcpAccept {
     };
   }
 
+  auto meter_labels(AcceptedInfo const& info) const
+    -> std::vector<MetricsLabel> {
+    return {bytes_metric_label(info)};
+  }
+
   auto emit_accept_warning(folly::AsyncSocketException const& ex,
                            diagnostic_handler& dh) const -> void {
     diagnostic::warning("failed to accept incoming connection")

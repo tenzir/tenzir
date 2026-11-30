@@ -97,6 +97,9 @@ public:
 
   auto start(OpCtx& ctx) -> Task<void> override {
     if constexpr (std::same_as<Output, nova::Events>) {
+      transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
+      ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+      ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
       if (ctx.checkpoint_settings()) {
         lifecycle_ = Lifecycle::done;
         diagnostic::error("`accept_otlp` does not support checkpointing")
@@ -174,6 +177,7 @@ public:
                         .decompressor = std::move(decompressor),
                         .response_signal = std::move(msg.response_signal),
                         .body = {},
+                        .input_bytes = 0,
                         .decompression_finished = false,
                         .rejected = false});
       },
@@ -202,6 +206,7 @@ public:
           request.body.insert(request.body.end(), decoded.bytes.begin(),
                               decoded.bytes.end());
           bytes_read_counter_.add(decoded.bytes.size());
+          request.input_bytes += bytes.size();
           co_return;
         }
         if (request.body.size() + bytes.size() > args_.get_max_message_size()) {
@@ -211,6 +216,7 @@ public:
         }
         request.body.insert(request.body.end(), bytes.begin(), bytes.end());
         bytes_read_counter_.add(bytes.size());
+        request.input_bytes += bytes.size();
       },
       [&](RequestFinished msg) -> Task<void> {
         auto it = active_requests_.find(msg.request_id);
@@ -230,6 +236,7 @@ public:
           request.response_signal->send(make_error_response(400));
           co_return;
         }
+        auto const body_bytes = request.body.size();
         auto slices
           = decode_request(request.metadata.signal, request.metadata.encoding,
                            request.body, std::move(request.decode_ctx));
@@ -254,7 +261,11 @@ public:
           auto const rows = event_count(materialized);
           events_read_counter_.add(rows);
           co_await push(std::move(materialized));
+          emit_events(rows);
         }
+        // Only a request that was decoded in full counts, as it arrived and
+        // as it decompressed.
+        emit_body(request.input_bytes, body_bytes);
         request.response_signal->send(
           make_success_response(request.metadata.encoding));
       },
@@ -272,9 +283,10 @@ public:
             grpc::Status{grpc::StatusCode::INTERNAL, std::move(error)});
           co_return;
         }
-        bytes_read_counter_.add(match(msg.request, [](auto const& request) {
+        auto const request_bytes = match(msg.request, [](auto const& request) {
           return request.ByteSizeLong();
-        }));
+        });
+        bytes_read_counter_.add(request_bytes);
         auto grpc_decode_ctx = std::move(decode_ctx).unwrap();
         grpc_decode_ctx.cancellation_requested = [call = msg.call] {
           return call->finished();
@@ -322,7 +334,11 @@ public:
           auto const rows = event_count(materialized);
           events_read_counter_.add(rows);
           co_await push(std::move(materialized));
+          emit_events(rows);
         }
+        // Only a request that was decoded in full counts. A gRPC message is
+        // all that is known of what arrived.
+        emit_body(request_bytes, request_bytes);
         std::ignore = msg.call->finish(grpc::Status::OK);
       },
       [&](DrainTimeout) -> Task<void> {
@@ -391,6 +407,26 @@ private:
     }
   }
 
+  /// Reports a request: its size as it arrived, and its size as it is
+  /// decoded.
+  auto emit_body(uint64_t accepted, uint64_t payload) -> void {
+    if constexpr (std::same_as<Output, nova::Events>) {
+      transport_bytes_in_.add(accepted);
+      ingress_bytes_.add(payload);
+    } else {
+      TENZIR_UNUSED(accepted, payload);
+    }
+  }
+
+  /// Reports the events of a request that were pushed downstream.
+  auto emit_events(uint64_t rows) -> void {
+    if constexpr (std::same_as<Output, nova::Events>) {
+      ingress_events_.add(rows);
+    } else {
+      TENZIR_UNUSED(rows);
+    }
+  }
+
   enum class Lifecycle {
     starting,
     running,
@@ -404,6 +440,8 @@ private:
     Option<std::shared_ptr<arrow::util::Decompressor>> decompressor;
     Arc<ResponseSignal> response_signal;
     blob body;
+    /// The body bytes that arrived, before decompression.
+    size_t input_bytes = 0;
     bool decompression_finished = false;
     bool rejected = false;
   };
@@ -479,6 +517,9 @@ private:
   size_t pending_http_responses_ = 0;
   MetricsCounter bytes_read_counter_;
   MetricsCounter events_read_counter_;
+  Meter transport_bytes_in_;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
   Lifecycle lifecycle_ = Lifecycle::starting;
   Option<std::chrono::steady_clock::time_point> drain_deadline_ = None{};
 };

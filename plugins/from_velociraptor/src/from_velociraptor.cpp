@@ -294,6 +294,9 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     auto settings = nova::JsonParser::Settings{};
     settings.builder.infer_booleans = false;
     settings.decoding.first_duplicate_wins = true;
@@ -366,6 +369,14 @@ public:
       }
       co_await push(std::move(*events));
       events_read_counter_.add(rows);
+      ingress_events_.add(static_cast<uint64_t>(rows));
+      // Only what became events counts: the rows of a data message, or the
+      // log of a control message, and not the rest of the response.
+      auto const payload = response.response().empty()
+                             ? response.log().size()
+                             : response.response().size();
+      ingress_bytes_.add(static_cast<uint64_t>(payload));
+      transport_bytes_in_.add(static_cast<uint64_t>(payload));
     }
     TENZIR_ASSERT(not stream_finished_ or message_queue_->empty());
     if (terminal_error) {
@@ -403,6 +414,9 @@ private:
   bool stream_finished_ = false;
   MetricsCounter bytes_read_counter_;
   MetricsCounter events_read_counter_;
+  Meter ingress_bytes_;
+  Meter transport_bytes_in_;
+  Meter ingress_events_;
   // Parse failures use the response-specific warning, not JSON diagnostics.
   null_diagnostic_handler json_dh_;
   Option<nova::JsonParser> json_parser_;

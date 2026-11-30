@@ -101,6 +101,8 @@ struct FromKafkaArgs {
   std::string infer_under;
   /// The operator the read metrics are labeled with.
   std::string operator_name = "from_kafka";
+  /// Whether the cluster that is read from is within the deployment.
+  bool internal = false;
 };
 
 /// The `from_kafka` that produces events, for operators built on it.

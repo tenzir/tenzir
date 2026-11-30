@@ -16,6 +16,7 @@
 #include <tenzir/detail/base64.hpp>
 #include <tenzir/diagnostics.hpp>
 #include <tenzir/location.hpp>
+#include <tenzir/metered_push.hpp>
 #include <tenzir/nova/array_builder.hpp>
 #include <tenzir/nova/bitmap_iteration.hpp>
 #include <tenzir/nova/events.hpp>
@@ -168,6 +169,8 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     if (args_.jobs > 0) {
       auto capacity = static_cast<uint32_t>(args_.jobs * 2);
       read_input_queue_ = std::make_shared<ReadInputQueue>(capacity);
@@ -196,9 +199,9 @@ public:
                                            : OperatorState::normal;
   }
 
-  auto process_task(Any result, Push<Output>& push, OpCtx& ctx)
+  auto process_task(Any result, Push<Output>& downstream, OpCtx&)
     -> Task<void> override {
-    TENZIR_UNUSED(ctx);
+    MeteredPush<Output> push = metered(downstream, ingress_events_);
     if (args_.jobs > 0) {
       auto slice = std::move(result).as<Option<Output>>();
       if (not slice) {
@@ -212,11 +215,13 @@ public:
     }
   }
 
-  auto process(chunk_ptr input, Push<Output>& push, OpCtx& ctx)
+  auto process(chunk_ptr input, Push<Output>& downstream, OpCtx& ctx)
     -> Task<void> override {
     if (not input or input->size() == 0) {
       co_return;
     }
+    ingress_bytes_.add(input->size());
+    MeteredPush<Output> push = metered(downstream, ingress_events_);
     if (args_.jobs > 0) {
       co_await process_parallel(std::move(input));
     } else {
@@ -225,8 +230,9 @@ public:
     }
   }
 
-  auto finalize(Push<Output>& push, OpCtx& ctx)
+  auto finalize(Push<Output>& downstream, OpCtx& ctx)
     -> Task<FinalizeBehavior> override {
+    MeteredPush<Output> push = metered(downstream, ingress_events_);
     draining_ = true;
     if (args_.jobs > 0) {
       if (finished_workers_ >= args_.jobs) {
@@ -251,8 +257,9 @@ public:
     co_return FinalizeBehavior::done;
   }
 
-  auto prepare_snapshot(Push<Output>& push, OpCtx& ctx) -> Task<void> override {
-    TENZIR_UNUSED(ctx);
+  auto prepare_snapshot(Push<Output>& downstream, OpCtx&)
+    -> Task<void> override {
+    MeteredPush<Output> push = metered(downstream, ingress_events_);
     if (args_.jobs == 0) {
       co_await flush_non_parallel(push);
     }
@@ -507,6 +514,8 @@ private:
   // Parallel mode state.
   std::shared_ptr<ReadInputQueue> read_input_queue_;
   std::shared_ptr<ReadOutputQueue> read_output_queue_;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 } // namespace
@@ -597,6 +606,8 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    egress_events_ = ctx.make_meter(MeterKind::egress_events);
+    egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
     if (args_.jobs == 0) {
       co_return;
     }
@@ -623,25 +634,27 @@ public:
                                            : OperatorState::normal;
   }
 
-  auto process_task(Any result, Push<chunk_ptr>& push, OpCtx& ctx)
+  auto process_task(Any result, Push<chunk_ptr>& downstream, OpCtx&)
     -> Task<void> override {
-    TENZIR_UNUSED(ctx);
-    auto next = std::move(result).as<chunk_ptr>();
-    if (not next) {
+    auto push = EgressPush{downstream, egress_bytes_};
+    auto next = std::move(result).as<Printed>();
+    if (not next.chunk) {
       ++finished_workers_;
       co_return;
     }
-    co_await push(std::move(next));
+    co_await push(std::move(next.chunk));
+    egress_events_.add(next.events);
   }
 
-  auto process(Input input, Push<chunk_ptr>& push, OpCtx& ctx)
+  auto process(Input input, Push<chunk_ptr>& downstream, OpCtx&)
     -> Task<void> override {
-    TENZIR_UNUSED(ctx);
+    auto push = EgressPush{downstream, egress_bytes_};
     if (args_.jobs > 0) {
       co_await write_input_queue_->enqueue(std::move(input));
       co_return;
     }
     co_await push(print_slice(input));
+    egress_events_.add(events_of(input));
   }
 
   auto finalize(Push<chunk_ptr>& push, OpCtx& ctx)
@@ -659,6 +672,21 @@ public:
   }
 
 private:
+  /// A printed batch, with the events it holds, which count as egress once
+  /// the chunk is pushed. A null chunk signals that a worker finished.
+  struct Printed {
+    chunk_ptr chunk;
+    uint64_t events = 0;
+  };
+
+  static auto events_of(Input const& input) -> uint64_t {
+    if constexpr (std::same_as<Input, nova::Events>) {
+      return static_cast<uint64_t>(input.active_count());
+    } else {
+      return 0;
+    }
+  }
+
   static auto print_slice(Input const& input) -> chunk_ptr {
     auto buffer = std::vector<char>{};
     if constexpr (std::same_as<Input, nova::Events>) {
@@ -692,21 +720,24 @@ private:
           co_await write_input_queue_->enqueue(None{});
           break;
         }
-        write_output_queue_->enqueue(print_slice(*next));
+        write_output_queue_->enqueue(
+          Printed{print_slice(*next), events_of(*next)});
       }
     } catch (folly::OperationCancelled const&) {
     }
-    write_output_queue_->enqueue(chunk_ptr{});
+    write_output_queue_->enqueue(Printed{});
   }
 
   using WriteInputQueue = folly::coro::BoundedQueue<Option<Input>>;
-  using WriteOutputQueue = folly::coro::UnboundedQueue<chunk_ptr>;
+  using WriteOutputQueue = folly::coro::UnboundedQueue<Printed>;
 
   WriteLinesArgs args_;
   bool draining_ = false;
   uint64_t finished_workers_ = 0;
   std::shared_ptr<WriteInputQueue> write_input_queue_;
   std::shared_ptr<WriteOutputQueue> write_output_queue_;
+  Meter egress_events_;
+  Meter egress_bytes_;
 };
 
 class write_lines final : public virtual OperatorPlugin {

@@ -6,6 +6,7 @@
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+#include <tenzir/async.hpp>
 #include <tenzir/async/channel.hpp>
 #include <tenzir/async/dns.hpp>
 #include <tenzir/chunk.hpp>
@@ -285,6 +286,9 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    egress_events_ = ctx.make_meter(MeterKind::egress_events);
+    egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+    transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
     auto expression
       = args_.message ? *args_.message : ast::expression{ast::this_{}};
     auto evaluator = co_await nova::Evaluator::make(std::move(expression), ctx);
@@ -324,7 +328,8 @@ public:
     ctx.spawn_task(folly::coro::co_withExecutor(
       evb_, write_loop(*evb_, std::move(address).unwrap(), args_.self,
                        std::move(write_receiver_), std::move(startup_sender),
-                       bytes_write_counter_, events_write_counter_)));
+                       bytes_write_counter_, events_write_counter_,
+                       egress_events_, egress_bytes_, transport_bytes_out_)));
     // Successful startup is signaled by closing the channel without errors.
     auto failed = false;
     while (auto diagnostic = co_await startup_receiver.recv()) {
@@ -411,11 +416,13 @@ private:
       write_receiver_{std::move(std::get<1>(ch))} {
   }
 
-  static auto write_loop(folly::EventBase& evb, folly::SocketAddress address,
-                         location self, Receiver<SendBatch> write_receiver,
-                         Sender<diagnostic> startup_sender,
-                         MetricsCounter bytes_write_counter,
-                         MetricsCounter events_write_counter) -> Task<void> {
+  static auto
+  write_loop(folly::EventBase& evb, folly::SocketAddress address, location self,
+             Receiver<SendBatch> write_receiver,
+             Sender<diagnostic> startup_sender,
+             MetricsCounter bytes_write_counter,
+             MetricsCounter events_write_counter, Meter egress_events,
+             Meter egress_bytes, Meter transport_bytes_out) -> Task<void> {
     auto socket = folly::AsyncUDPSocket{&evb};
     auto startup_diagnostics = collecting_diagnostic_handler{};
     try {
@@ -475,6 +482,9 @@ private:
         }
         bytes_write_counter.add(payload->size());
         events_write_counter.add(1);
+        egress_events.add(1);
+        egress_bytes.add(payload->size());
+        transport_bytes_out.add(payload->size());
       }
       // This single-shot channel of capacity 1 can always be written to since
       // we don't reuse it.
@@ -496,6 +506,9 @@ private:
   Receiver<SendBatch> write_receiver_;
   MetricsCounter bytes_write_counter_;
   MetricsCounter events_write_counter_;
+  Meter egress_events_;
+  Meter egress_bytes_;
+  Meter transport_bytes_out_;
 };
 
 class ToUdpPlugin final : public OperatorPlugin {

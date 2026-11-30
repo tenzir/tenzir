@@ -68,6 +68,7 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
     if (not co_await resolve_url(ctx, args_, resolved_url_)) {
       lifecycle_ = Lifecycle::done;
       co_return;
@@ -180,6 +181,7 @@ public:
         }
         if (bytes > 0) {
           bytes_read_counter_.add(bytes);
+          transport_bytes_in_.add(bytes);
         }
       },
       [&](CurlDownloadFailed failure) -> Task<void> {
@@ -259,6 +261,7 @@ private:
   Option<CurlDownloadTransfer> download_;
   MetricsCounter bytes_read_counter_;
   MetricsCounter events_read_counter_;
+  Meter transport_bytes_in_;
   FromFtpArgs args_;
   std::string resolved_url_;
   Lifecycle lifecycle_ = Lifecycle::running;

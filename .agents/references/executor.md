@@ -15,13 +15,20 @@ See the docstrings in `async.hpp` for detailed invariants and usage patterns.
 
 ## Type Combinations
 
-| Input         | Output        | Use Case                |
-| ------------- | ------------- | ----------------------- |
-| `void`        | `table_slice` | Source (event producer) |
-| `table_slice` | `table_slice` | Transformation          |
-| `table_slice` | `void`        | Sink (event consumer)   |
-| `chunk_ptr`   | `table_slice` | Parser                  |
-| `table_slice` | `chunk_ptr`   | Serializer              |
+Events are `nova::Events`. An implementation that is not ported yet uses
+`table_slice` instead; see [nova.md](../../nova.md).
+
+| Input        | Output      | Use Case                            |
+| ------------ | ----------- | ----------------------------------- |
+| `void`       | events      | Source (event producer)             |
+| events       | events      | Transformation                      |
+| events       | `void`      | Sink (event consumer)               |
+| `chunk_ptr`  | events      | Reader (parser)                     |
+| `FileHandle` | events      | Reader of a seekable file           |
+| events       | `chunk_ptr` | Writer (printer)                    |
+| `void`       | `chunk_ptr` | Byte source                         |
+| `chunk_ptr`  | `void`      | Byte sink                           |
+| `chunk_ptr`  | `chunk_ptr` | Byte transformation, such as codecs |
 
 ## Guidelines
 
@@ -124,36 +131,110 @@ For timeout-driven flushes, let `await_task()` sleep until the earliest deadline
 and let `process_task()` flush expired buffers. Do not poll time while processing
 each input item. Guard `duration::max()` sentinels before time arithmetic.
 
-### Metrics counters
+### Metering
 
-Operators that form an external pipeline edge should report both byte and event
-throughput when both quantities are meaningful. Create counters in `start()` with
-`ctx.make_counter(label, direction, visibility, type)` and keep them as operator
-members.
+A pipeline is metered where data enters and leaves it. An operator makes a
+`Meter` per kind of traffic with `ctx.make_meter(kind)` in `start`, keeps it as
+a member, and calls `meter.add(value)` where it measures. Every meter counts under the name of the
+operator that made it, so several readers or writers on one path each count
+what they handle. The types are in `<tenzir/pipeline_meters.hpp>`.
 
-- Use `MetricsDirection::read` for ingress/source-side data and
-  `MetricsDirection::write` for egress/sink-side data.
-- Use `MetricsVisibility::external_` for data crossing the pipeline boundary
-  (network, files, stdin/stdout, databases, message brokers). Use internal
-  visibility only for executor-internal handoff accounting.
-- Use `MetricsUnit::bytes` for encoded bytes read or written and
-  `MetricsUnit::events` for event rows.
-- If a source operator emits `table_slice`s directly, increment the events
-  counter by `slice.rows()` immediately before pushing the slice downstream.
-- If a source operator accepts a parsing (`chunk_ptr -> table_slice`) pipeline,
-  increment the events counter in `process_sub()` by the rows that the operator
-  actually pushes downstream. This counts the rows entering the parent pipeline
-  after the full nested parsing pipeline has run.
-- If a sink operator consumes `table_slice`s directly or forwards them into a
-  printing (`table_slice -> chunk_ptr`) pipeline, increment the events counter
-  by `slice.rows()` when accepting the slice for output.
-- Message-oriented connectors that produce or consume one event per message may
-  increment the events counter by `1`; slice-oriented code should use
-  `slice.rows()`.
+| `MeterKind`           | Meaning                                                 |
+| --------------------- | ------------------------------------------------------- |
+| `transport_bytes_in`  | Payload a source accepted, before decompressing it      |
+| `transport_bytes_out` | Bytes a sink handed on, after printing and compressing  |
+| `ingress_bytes`       | Bytes that external events were parsed from             |
+| `ingress_events`      | Events that came from outside the deployment            |
+| `egress_bytes`        | Bytes that events were printed as to leave              |
+| `egress_events`       | Events that left the deployment                         |
+| `internal_bytes_in`   | Bytes of events from within the deployment              |
+| `internal_events_in`  | Events from within the deployment, such as `subscribe`  |
+| `internal_bytes_out`  | Bytes of events that stay within the deployment         |
+| `internal_events_out` | Events that stay within, such as `publish`, `discard`   |
 
-Do not register only a byte counter for an operator that produces or consumes
-rows directly. That causes node-level event throughput to report zero for that
-operator even though data is flowing.
+| Operator                              | Meters                                             |
+| ------------------------------------- | -------------------------------------------------- |
+| Reader, such as `read_json`           | `ingress_bytes` on input, `ingress_events` on push |
+| Writer, such as `write_json`          | `egress_events` and `egress_bytes` on push         |
+| Transport, such as `from_s3`, `to_s3` | `transport_bytes_in` or `transport_bytes_out`      |
+| Direct source or sink, `from_kafka`   | ingress or egress bytes and events, and the        |
+|                                       | transport bytes                                    |
+| Internal source or sink, `publish`    | the `internal_*` kinds                             |
+
+- A transport is an operator that moves bytes and leaves parsing or printing
+  to a subpipeline or to the operators next to it. It never meters ingress or
+  egress.
+- A direct source or sink parses or prints itself. It makes both an
+  `ingress_bytes` and a `transport_bytes_in` meter, or an `egress_bytes` and a
+  `transport_bytes_out` meter. Transport is the payload as it went over the
+  wire, such as before decompression, and equals the ingress or egress bytes
+  where the operator knows no other size. Internal traffic has no transport.
+- Count only data. Transport leaves out control, auth, and planning traffic,
+  acks, and rejected or failed requests and responses. Ingress leaves out
+  data that failed to parse or that a restore skips. Count after the push or
+  once the destination accepted the data; a sink's bytes are the messages it
+  sends, with the framing the destination expects. A source that can receive
+  the same data again counts the bytes of a batch after its push too, so that
+  the second delivery counts them once. Such data comes from a broker that
+  delivers unacknowledged messages again, as for `from_kafka` or
+  `from_amqp`, from a client that sends an unacknowledged batch again, as for
+  `accept_wef`, or from a restore that reads from a checkpoint again, as for
+  `from_amazon_kinesis`. A reader counts its input as it arrives, because
+  nothing sends that input again.
+- Readers and writers wrap the push they are given in `IngressPush` or
+  `EgressPush` from `<tenzir/metered_push.hpp>`, so that every place that
+  pushes reports:
+
+  ```cpp
+  auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
+    co_return;
+  }
+
+  auto process(chunk_ptr input, Push<nova::Events>& downstream, OpCtx& ctx)
+    -> Task<void> override {
+    ingress_bytes_.add(input->size());
+    auto push = IngressPush{downstream, ingress_events_};
+    // ... parse and `co_await push(...)` as before.
+  }
+  ```
+
+  Wrap in every method that pushes, including `process_task`, `finalize`,
+  and `prepare_snapshot`.
+
+- A reader of a `FileHandle` counts the bytes it reads by wrapping the file in
+  `CountingFile` from `<tenzir/counting_file.hpp>`.
+- Use the real payload size where the operator has one. Where a client
+  library hides it, use `nova::estimate_bytes()` from
+  `<tenzir/nova/estimate.hpp>`. Do not use the `approx_*` functions, which
+  measure memory and depend on how the data is stored.
+- Make meters in `start`, or where `start` sets up a helper that measures,
+  never per measurement. Do not snapshot them. A `Meter` is cheap to copy and
+  thread-safe, so a library callback, a detached task, or a file read on
+  another thread captures a copy and adds to it directly.
+- Labels further identify a measurement. Pass a label of the operator, such
+  as a topic, to `make_meter`, where it replaces a label with the same key.
+  Pass labels that apply to a whole subpipeline, such as the peer of
+  a connection, to `spawn_sub` or `plan_and_spawn_sub`. Label only by values
+  with few distinct values per pipeline; label sets beyond a fixed number per
+  connector count unlabelled.
+
+### Legacy counters
+
+Operators that existed before metering also report throughput through
+`ctx.make_counter(label, direction, visibility, type)`, which feeds the legacy
+node. The platform never sees these counters: it reports only what operators
+meter. Keep these counters where they exist, and keep them consistent with
+what the operator meters:
+
+- Use `MetricsDirection::read` for source-side data and
+  `MetricsDirection::write` for sink-side data.
+- Report both bytes and events where both are meaningful. An operator that
+  registers only a byte counter while it produces or consumes rows makes
+  node-level event throughput read zero.
+- Count events when they are pushed downstream or accepted for output, and
+  bytes when they are read or written.
 
 ### Per-chunk parser flushes
 

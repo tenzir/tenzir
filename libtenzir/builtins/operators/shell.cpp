@@ -200,6 +200,7 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
     auto command = co_await resolve_command(args_, ctx);
     if (not command) {
       lifecycle_ = Lifecycle::done;
@@ -242,6 +243,9 @@ public:
     co_await co_match(
       std::move(*message),
       [&](OutputChunk output) -> Task<void> {
+        if (output.chunk) {
+          transport_bytes_in_.add(output.chunk->size());
+        }
         co_await push(std::move(output.chunk));
       },
       [&](OutputClosed) -> Task<void> {
@@ -297,6 +301,7 @@ private:
   bool stdout_closed_ = false;
   bool child_exited_ = false;
   Option<std::string> exit_error_ = None{};
+  Meter transport_bytes_in_;
 };
 
 class ShellTransform final : public Operator<chunk_ptr, chunk_ptr> {

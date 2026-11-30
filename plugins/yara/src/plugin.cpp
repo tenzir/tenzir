@@ -20,6 +20,7 @@
 #include <tenzir/detail/narrow.hpp>
 #include <tenzir/hash/sha.hpp>
 #include <tenzir/logger.hpp>
+#include <tenzir/metered_push.hpp>
 #include <tenzir/nova/data_array_builder.hpp>
 #include <tenzir/nova/events.hpp>
 #include <tenzir/operator_plugin.hpp>
@@ -1016,6 +1017,7 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
     auto normalized_sources = normalize_sources(
       args_.path, args_.rules, args_.include_dirs, args_.operator_location);
     TENZIR_ASSERT(normalized_sources.is_ok());
@@ -1088,7 +1090,7 @@ public:
     auto rules = *rules_;
     auto first_chunk = std::exchange(first_chunk_, {});
     auto buffer = std::exchange(buffer_, std::vector<std::byte>{});
-    input_size_ = 0;
+    auto const scanned = std::exchange(input_size_, 0);
     auto outcome = co_await spawn_blocking(
       [rules, first_chunk = std::move(first_chunk), buffer = std::move(buffer),
        config = config_]() mutable {
@@ -1114,6 +1116,8 @@ public:
         .emit(ctx);
       co_return FinalizeBehavior::done;
     }
+    // Only input that was scanned counts, as the matches come from it.
+    ingress_bytes_.add(scanned);
     for (auto const& warning : outcome.warnings) {
       diagnostic::warning("YARA-X match evidence is incomplete")
         .primary(args_.operator_location.subloc(0, 4))
@@ -1143,6 +1147,7 @@ private:
   std::vector<std::byte> buffer_;
   uint64_t input_size_ = 0;
   Option<Arc<Rules>> rules_;
+  Meter ingress_bytes_;
 };
 
 class YaraEvents final : public Operator<chunk_ptr, nova::Events> {
@@ -1151,6 +1156,8 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     auto normalized_sources = normalize_sources(
       args_.path, args_.rules, args_.include_dirs, args_.operator_location);
     TENZIR_ASSERT(normalized_sources.is_ok());
@@ -1215,15 +1222,16 @@ public:
     }
   }
 
-  auto finalize(Push<nova::Events>& push, OpCtx& ctx)
+  auto finalize(Push<nova::Events>& downstream, OpCtx& ctx)
     -> Task<FinalizeBehavior> override {
     if (failed_ or not rules_) {
       co_return FinalizeBehavior::done;
     }
+    auto push = IngressPush{downstream, ingress_events_};
     auto rules = *rules_;
     auto first_chunk = std::exchange(first_chunk_, {});
     auto buffer = std::exchange(buffer_, std::vector<std::byte>{});
-    input_size_ = 0;
+    auto const scanned = std::exchange(input_size_, 0);
     auto result = co_await spawn_blocking([rules, first_chunk,
                                            buffer = std::move(buffer),
                                            config = config_]() mutable {
@@ -1239,6 +1247,8 @@ public:
         .emit(ctx);
       co_return FinalizeBehavior::done;
     }
+    // Only input that was scanned counts, as the matches come from it.
+    ingress_bytes_.add(scanned);
     for (auto const& warning : outcome.warnings) {
       diagnostic::warning("YARA-X match evidence is incomplete")
         .primary(args_.operator_location.subloc(0, 4))
@@ -1286,6 +1296,8 @@ private:
   std::vector<std::byte> buffer_;
   uint64_t input_size_ = 0;
   Option<Arc<Rules>> rules_;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 // The plugin stays loaded for the process lifetime. Calling `yrx_finalize`

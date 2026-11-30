@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <compare>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -68,11 +69,29 @@ public:
   }
   MetricsLabel(FixedString key, FixedString value) : key_{key}, value_{value} {
   }
+  /// Builds a label from runtime strings, truncating both.
+  static auto make(std::string_view key, std::string_view value)
+    -> MetricsLabel {
+    return {FixedString::truncate(key), FixedString::truncate(value)};
+  }
   auto key() const noexcept -> std::string_view {
     return key_.view();
   }
   auto value() const noexcept -> std::string_view {
     return value_.view();
+  }
+
+  friend auto operator==(MetricsLabel const& lhs, MetricsLabel const& rhs)
+    -> bool {
+    return lhs.key() == rhs.key() and lhs.value() == rhs.value();
+  }
+
+  friend auto operator<=>(MetricsLabel const& lhs, MetricsLabel const& rhs)
+    -> std::strong_ordering {
+    if (auto result = lhs.key() <=> rhs.key(); std::is_neq(result)) {
+      return result;
+    }
+    return lhs.value() <=> rhs.value();
   }
 
 private:

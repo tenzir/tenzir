@@ -18,6 +18,7 @@
 #include <tenzir/detail/base64.hpp>
 #include <tenzir/detail/string.hpp>
 #include <tenzir/error.hpp>
+#include <tenzir/metered_push.hpp>
 #include <tenzir/nova/array.hpp>
 #include <tenzir/nova/array_builder.hpp>
 #include <tenzir/nova/bitmap_iteration.hpp>
@@ -514,6 +515,8 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     dh_.emplace(std::in_place, ctx.dh(), [](diagnostic d) {
       d.message = fmt::format("yaml parser: {}", d.message);
       return d;
@@ -535,13 +538,15 @@ public:
     co_return {};
   }
 
-  auto process_task(Any, Push<nova::Events>& push, OpCtx&)
+  auto process_task(Any, Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     co_await maybe_emit_ready(push);
   }
 
-  auto process(chunk_ptr input, Push<nova::Events>& push, OpCtx&)
+  auto process(chunk_ptr input, Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     if (not builder_) {
       co_return;
     }
@@ -549,6 +554,7 @@ public:
       co_await maybe_emit_ready(push);
       co_return;
     }
+    ingress_bytes_.add(input->size());
     auto const* begin = reinterpret_cast<char const*>(input->data());
     auto const* const end = begin + input->size();
     if (ended_on_carriage_return_ and *begin == '\n') {
@@ -582,8 +588,9 @@ public:
     co_await maybe_emit_ready(push);
   }
 
-  auto finalize(Push<nova::Events>& push, OpCtx&)
+  auto finalize(Push<nova::Events>& downstream, OpCtx&)
     -> Task<FinalizeBehavior> override {
+    auto push = IngressPush{downstream, ingress_events_};
     if (builder_) {
       if (not buffer_.empty()) {
         process_line(buffer_);
@@ -598,8 +605,9 @@ public:
     co_return FinalizeBehavior::done;
   }
 
-  auto prepare_snapshot(Push<nova::Events>& push, OpCtx&)
+  auto prepare_snapshot(Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     co_await emit_finished(push);
   }
 
@@ -645,6 +653,8 @@ private:
   Option<Box<transforming_diagnostic_handler>> dh_;
   Option<nova::EventBuilder> builder_;
   BatchTimeout timeout_;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 class read_yaml final : public virtual operator_factory_plugin,
@@ -895,12 +905,24 @@ public:
     TENZIR_UNUSED(args);
   }
 
-  auto process(nova::Events input, Push<chunk_ptr>& push, OpCtx& ctx)
+  auto start(OpCtx& ctx) -> Task<void> override {
+    egress_events_ = ctx.make_meter(MeterKind::egress_events);
+    egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+    co_return;
+  }
+
+  auto process(nova::Events input, Push<chunk_ptr>& downstream, OpCtx& ctx)
     -> Task<void> override {
+    auto push = EgressPush{downstream, egress_bytes_};
     if (auto chunk = render_yaml(input, ctx.dh())) {
       co_await push(std::move(chunk));
+      egress_events_.add(static_cast<uint64_t>(input.active_count()));
     }
   }
+
+private:
+  Meter egress_events_;
+  Meter egress_bytes_;
 };
 
 class write_yaml final : public virtual operator_factory_plugin,

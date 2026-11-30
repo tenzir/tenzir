@@ -25,8 +25,10 @@
 #include "tenzir/element_type.hpp"
 #include "tenzir/execution_node_name_guard.hpp"
 #include "tenzir/ir.hpp"
+#include "tenzir/nova_flag.hpp"
 #include "tenzir/package.hpp"
 #include "tenzir/pipeline.hpp"
+#include "tenzir/pipeline_meters.hpp"
 #include "tenzir/pipeline_observer.hpp"
 #include "tenzir/profiler_snapshot.hpp"
 #include "tenzir/series_builder.hpp"
@@ -713,6 +715,17 @@ public:
     return metrics_->take_snapshot();
   }
 
+  auto meters() const -> Option<Arc<PipelineMeters>> override {
+    return meters_;
+  }
+
+  /// What the operators metered, if they do.
+  auto take_meter_snapshot() -> Option<std::vector<MeterSnapshotEntry>> {
+    return meters_.map([](auto& meters) {
+      return meters->take_snapshot();
+    });
+  }
+
   /// What all operators cost: their CPU time since the previous call, and the
   /// bytes waiting between them now.
   ///
@@ -947,6 +960,10 @@ private:
   }
 
   Arc<PipelineMetrics> metrics_{std::in_place};
+  /// Only operators of the columnar event model meter.
+  Option<Arc<PipelineMeters>> meters_
+    = nova_enabled() ? Option<Arc<PipelineMeters>>{std::in_place, std::in_place}
+                     : None{};
   Arc<registry const> reg_;
   bool profiling_;
   bool record_backpressure_;
@@ -1610,8 +1627,8 @@ auto run_profiler(Profiler const& profiler, TestExecCtx& exec_ctx,
       // The process's reporter sends what this records, in one batch a second
       // for all runs.
       while (true) {
-        platform.sample(exec_ctx.take_metrics_snapshot(),
-                        exec_ctx.take_resources());
+        platform.sample(exec_ctx.take_resources(),
+                        exec_ctx.take_meter_snapshot());
         // Waking at the start of every second puts one sample into each
         // second the platform aggregates by, rather than none into some and
         // two into others as the wake-ups drift. The reporter batches half a
@@ -1754,8 +1771,8 @@ auto run_plan_impl(ir::Plan plan, Arc<registry const> reg,
   // its tasks join, even when execution unwinds through cancellation.
   auto final_sample = detail::scope_guard{[&]() noexcept {
     if (auto* platform = try_as<PlatformProfiler>(profiler)) {
-      platform->sample(exec_ctx.take_metrics_snapshot(),
-                       exec_ctx.take_resources());
+      platform->sample(exec_ctx.take_resources(),
+                       exec_ctx.take_meter_snapshot());
     }
   }};
   // Take the profiling baseline before any operator can run, so that the first
@@ -1829,8 +1846,8 @@ auto run_plan_with_io(ir::Plan plan, Arc<registry const> reg,
                               /*has_terminal=*/false, is_hidden};
   auto final_sample = detail::scope_guard{[&]() noexcept {
     if (auto* platform = try_as<PlatformProfiler>(profiler)) {
-      platform->sample(exec_ctx.take_metrics_snapshot(),
-                       exec_ctx.take_resources());
+      platform->sample(exec_ctx.take_resources(),
+                       exec_ctx.take_meter_snapshot());
     }
   }};
   auto num_ops = plan.size();

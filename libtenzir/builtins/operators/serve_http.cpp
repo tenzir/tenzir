@@ -681,6 +681,7 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
     auto config = co_await make_config(ctx);
     if (not config) {
       lifecycle_ = Lifecycle::done;
@@ -923,6 +924,7 @@ private:
             // Count bytes per successful client write so the egress metric
             // reflects the actual fan-out to each connected client.
             bytes_counter_.add(chunk->size());
+            transport_bytes_out_.add(chunk->size());
           }
           co_return ok;
         });
@@ -958,6 +960,7 @@ private:
   Arc<Mutex<Clients>> clients_{std::in_place};
   MetricsCounter bytes_counter_;
   MetricsCounter events_counter_;
+  Meter transport_bytes_out_;
   // --- state ---
   Lifecycle lifecycle_ = Lifecycle::running;
 };

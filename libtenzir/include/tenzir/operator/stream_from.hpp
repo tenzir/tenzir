@@ -62,6 +62,7 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
     if (not co_await impl_.prepare(ctx)) {
       done_ = true;
       co_return;
@@ -107,6 +108,9 @@ public:
         };
       },
       [&](Payload payload) -> Task<void> {
+        if (payload.chunk) {
+          transport_bytes_in_.add(payload.chunk->size());
+        }
         if (auto sub = ctx.get_sub(make_view(sub_key(payload.conn_id)))) {
           auto push_result = co_await as<SubHandle<chunk_ptr>>(*sub).push(
             std::move(payload.chunk));
@@ -243,6 +247,7 @@ private:
   Box<folly::CancellationSource> stop_{std::in_place};
   Option<CurrentConnection> current_;
   MetricsCounter events_read_counter_;
+  Meter transport_bytes_in_;
   bool done_ = false;
 };
 

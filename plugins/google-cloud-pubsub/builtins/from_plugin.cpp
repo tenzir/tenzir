@@ -137,6 +137,11 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    if constexpr (std::same_as<Output, nova::Events>) {
+      ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+      transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
+      ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
+    }
     bytes_read_counter_
       = ctx.make_counter(MetricsLabel{"operator", "from_google_cloud_pubsub"},
                          MetricsDirection::read, MetricsVisibility::external_,
@@ -238,9 +243,14 @@ public:
           };
         }
       }();
+      auto payload_bytes = uint64_t{0};
       for (const auto& msg : messages) {
         if (not msg.data.empty()) {
           bytes_read_counter_.add(msg.data.size());
+        }
+        payload_bytes += msg.data.size();
+        if constexpr (std::same_as<Output, nova::Events>) {
+          transport_bytes_in_.add(static_cast<uint64_t>(msg.data.size()));
         }
         auto event = msb.record();
         event.field("message").data(msg.data);
@@ -272,7 +282,12 @@ public:
                                    nova::storage::BitMap{length, true},
                                    nova::Events::Meta::make_empty(length)});
         events_read_counter_.add(length);
+        // The subscriber acknowledged the messages when it received them, so
+        // a failed push loses them and they must not count as ingress.
+        ingress_bytes_.add(payload_bytes);
+        ingress_events_.add(static_cast<uint64_t>(length));
       } else {
+        TENZIR_UNUSED(payload_bytes);
         for (auto&& slice : msb.finalize_as_table_slice()) {
           auto const rows = slice.rows();
           co_await push(std::move(slice));
@@ -319,6 +334,9 @@ private:
   std::shared_ptr<SharedState> shared_ = std::make_shared<SharedState>();
   MetricsCounter bytes_read_counter_;
   MetricsCounter events_read_counter_;
+  Meter ingress_bytes_;
+  Meter transport_bytes_in_;
+  Meter ingress_events_;
 };
 
 } // namespace

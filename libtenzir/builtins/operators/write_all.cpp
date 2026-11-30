@@ -8,6 +8,7 @@
 
 #include <tenzir/as_bytes.hpp>
 #include <tenzir/blob.hpp>
+#include <tenzir/metered_push.hpp>
 #include <tenzir/operator_plugin.hpp>
 #include <tenzir/plugin/register.hpp>
 #include <tenzir/tql2/ast.hpp>
@@ -15,6 +16,7 @@
 #include <tenzir/view3.hpp>
 
 #include <string_view>
+#include <utility>
 
 #include "write_bytes.hpp"
 
@@ -44,6 +46,12 @@ public:
   explicit WriteAll(WriteAllArgs args) : args_{std::move(args)} {
   }
 
+  auto start(OpCtx& ctx) -> Task<void> override {
+    egress_events_ = ctx.make_meter(MeterKind::egress_events);
+    egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+    co_return;
+  }
+
   auto process(Input input, Push<chunk_ptr>& push, OpCtx& ctx)
     -> Task<void> override {
     if constexpr (std::same_as<Input, table_slice>) {
@@ -59,6 +67,8 @@ public:
     if (not selected) {
       co_return;
     }
+    // The buffer leaves as a whole when the operator finishes, so its rows
+    // count as egress only then.
     for (auto row : nova::storage::true_bits(selected->present)) {
       auto value = selected->data.get(row);
       auto invalid = false;
@@ -67,9 +77,11 @@ public:
         [&](nova::RowView<nova::String> text) {
           auto bytes = as_bytes(*text);
           buffer_.insert(buffer_.end(), bytes.begin(), bytes.end());
+          ++pending_events_;
         },
         [&](nova::RowView<nova::Blob> bytes) {
           buffer_.insert(buffer_.end(), (*bytes).begin(), (*bytes).end());
+          ++pending_events_;
         },
         [&](auto const&) {
           invalid = true;
@@ -123,22 +135,29 @@ public:
     co_return;
   }
 
-  auto finalize(Push<chunk_ptr>& push, OpCtx&)
+  auto finalize(Push<chunk_ptr>& downstream, OpCtx&)
     -> Task<FinalizeBehavior> override {
+    auto push = EgressPush{downstream, egress_bytes_};
     if (buffer_.empty()) {
       co_return FinalizeBehavior::done;
     }
     co_await push(chunk::make(std::move(buffer_)));
+    egress_events_.add(std::exchange(pending_events_, 0));
     co_return FinalizeBehavior::done;
   }
 
   auto snapshot(Serde& serde) -> void override {
     serde("buffer", buffer_);
+    serde("pending_events", pending_events_);
   }
 
 private:
   WriteAllArgs args_;
   blob buffer_;
+  /// The rows in `buffer_`, which count as egress once it is pushed.
+  uint64_t pending_events_ = 0;
+  Meter egress_events_;
+  Meter egress_bytes_;
 };
 
 class plugin final : public virtual OperatorPlugin {

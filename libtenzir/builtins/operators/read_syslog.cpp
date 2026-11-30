@@ -11,6 +11,7 @@
 #include <tenzir/detail/string.hpp>
 #include <tenzir/detail/syslog.hpp>
 #include <tenzir/diagnostics.hpp>
+#include <tenzir/metered_push.hpp>
 #include <tenzir/multi_series_builder_argument_parser.hpp>
 #include <tenzir/nova/event_builder.hpp>
 #include <tenzir/nova/events.hpp>
@@ -559,6 +560,8 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     warn_deprecated_octet_counting(args_, ctx.dh());
     dh_.emplace(make_dh(ctx.dh(), args_.operator_location));
     co_return;
@@ -569,16 +572,19 @@ public:
     co_return {};
   }
 
-  auto process_task(Any, Push<nova::Events>& push, OpCtx&)
+  auto process_task(Any, Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     co_await emit_expired(push);
   }
 
-  auto process(chunk_ptr input, Push<nova::Events>& push, OpCtx&)
+  auto process(chunk_ptr input, Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
     if (done_ or not input or input->size() == 0) {
       co_return;
     }
+    ingress_bytes_.add(input->size());
+    auto push = IngressPush{downstream, ingress_events_};
     auto bytes = std::string_view{reinterpret_cast<char const*>(input->data()),
                                   input->size()};
     if (not octet_counting_) {
@@ -595,8 +601,9 @@ public:
     }
   }
 
-  auto finalize(Push<nova::Events>& push, OpCtx&)
+  auto finalize(Push<nova::Events>& downstream, OpCtx&)
     -> Task<FinalizeBehavior> override {
+    auto push = IngressPush{downstream, ingress_events_};
     if (done_) {
       co_return FinalizeBehavior::done;
     }
@@ -632,8 +639,9 @@ public:
     co_return FinalizeBehavior::done;
   }
 
-  auto prepare_snapshot(Push<nova::Events>& push, OpCtx&)
+  auto prepare_snapshot(Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     // Only unfinished frames and the pending multiline message remain.
     // Both are bounded by the maximum message size.
     co_await flush(push);
@@ -1044,6 +1052,8 @@ private:
   syslog::builder_tag last_ = syslog::builder_tag::unknown_syslog_builder;
   bool ended_on_carriage_return_ = false;
   bool done_ = false;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 class plugin final : public virtual ReadOperatorPlugin {

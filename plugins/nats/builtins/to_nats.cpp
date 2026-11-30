@@ -6,6 +6,7 @@
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+#include "tenzir/async.hpp"
 #include "tenzir/option.hpp"
 #include "tenzir_plugins/nats/common.hpp"
 
@@ -664,6 +665,10 @@ public:
   /// stall wait once the limit is reached, and then fails the publish.
   Semaphore permits;
   PublishAckFailures failures;
+  /// Count a message only once the server acknowledged it.
+  Meter egress_events;
+  Meter egress_bytes;
+  Meter transport_bytes_out;
   // Declared in dependency order, so that destruction releases the JetStream
   // context before the connection, and the connection before the event base
   // that it runs on.
@@ -680,6 +685,12 @@ void publish_ack_handler(jsCtx*, natsMsg* msg, jsPubAck*, jsPubAckErr* error,
   TENZIR_ASSERT(publisher);
   if (error) {
     publisher->failures.record(*error);
+  } else {
+    auto const bytes
+      = detail::narrow_cast<uint64_t>(natsMsg_GetDataLength(msg));
+    publisher->egress_events.add(1);
+    publisher->egress_bytes.add(bytes);
+    publisher->transport_bytes_out.add(bytes);
   }
   natsMsg_Destroy(msg);
   publisher->permits.add_permit();
@@ -697,6 +708,10 @@ public:
   auto operator=(ToNats&&) noexcept -> ToNats& = default;
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    publisher_->egress_events = ctx.make_meter(MeterKind::egress_events);
+    publisher_->egress_bytes = ctx.make_meter(MeterKind::egress_bytes);
+    publisher_->transport_bytes_out
+      = ctx.make_meter(MeterKind::transport_bytes_out);
     if (auto options = try_make_json_printer(args_.message)) {
       printer_.emplace(std::move(*options));
     } else {

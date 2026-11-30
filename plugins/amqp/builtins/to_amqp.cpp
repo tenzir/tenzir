@@ -8,6 +8,7 @@
 
 #include <tenzir/arc.hpp>
 #include <tenzir/as_bytes.hpp>
+#include <tenzir/async.hpp>
 #include <tenzir/async/blocking_executor.hpp>
 #include <tenzir/async/mutex.hpp>
 #include <tenzir/async/task.hpp>
@@ -319,6 +320,9 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    egress_events_ = ctx.make_meter(MeterKind::egress_events);
+    egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+    transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
     if (is_default_message(args_.message)) {
       printer_.emplace(json_printer_options{
         .style = no_style(),
@@ -458,6 +462,9 @@ public:
     if (published > 0) {
       bytes_write_counter_.add(ends[published - 1]);
       events_write_counter_.add(published);
+      egress_events_.add(static_cast<uint64_t>(published));
+      egress_bytes_.add(static_cast<uint64_t>(ends[published - 1]));
+      transport_bytes_out_.add(static_cast<uint64_t>(ends[published - 1]));
     }
     if (err.valid()) {
       auto const begin = published == 0 ? size_t{0} : ends[published - 1];
@@ -515,6 +522,9 @@ private:
   uint16_t channel_ = default_channel;
   MetricsCounter bytes_write_counter_;
   MetricsCounter events_write_counter_;
+  Meter egress_events_;
+  Meter egress_bytes_;
+  Meter transport_bytes_out_;
   bool done_ = false;
 };
 

@@ -249,6 +249,7 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
     auto pipe = ir::pipeline{};
     if (args_.pipe) {
       pipe = std::move(args_.pipe->inner);
@@ -333,6 +334,7 @@ public:
       std::ignore = queue_->try_enqueue(std::move(write_error));
     } else {
       bytes_write_counter_.add(bytes);
+      transport_bytes_out_.add(bytes);
     }
     co_return;
   }
@@ -369,6 +371,7 @@ private:
   mutable Box<ErrorQueue> queue_{std::in_place, error_queue_capacity};
   MetricsCounter bytes_write_counter_;
   MetricsCounter events_write_counter_;
+  Meter transport_bytes_out_;
   bool done_ = false;
 };
 
@@ -378,6 +381,7 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
     bytes_write_counter_
       = ctx.make_counter(MetricsLabel{"operator", "save_stdout"},
                          MetricsDirection::write, MetricsVisibility::external_,
@@ -416,6 +420,7 @@ public:
       std::ignore = queue_->try_enqueue(std::move(write_error));
     } else {
       bytes_write_counter_.add(bytes);
+      transport_bytes_out_.add(bytes);
     }
     co_return;
   }
@@ -438,6 +443,7 @@ private:
   // which owns the operator lifecycle state.
   mutable Box<ErrorQueue> queue_{std::in_place, error_queue_capacity};
   MetricsCounter bytes_write_counter_;
+  Meter transport_bytes_out_;
   bool done_ = false;
 };
 

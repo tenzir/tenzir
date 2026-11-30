@@ -59,6 +59,8 @@ struct PreparedInsert {
   ::clickhouse::Block block;
   /// The number of rows in `block`.
   uint64_t rows = 0;
+  /// The estimated size of the input rows in `block`, without rejected rows.
+  uint64_t estimate = 0;
   /// The input rows of each batch that this insert covers, including rows that
   /// were rejected.
   std::vector<nova::storage::BitMap> input_rows;

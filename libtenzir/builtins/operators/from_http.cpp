@@ -1396,6 +1396,9 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     evb_ = ctx.io_executor()->getEventBase();
     TENZIR_ASSERT(evb_);
     // prepare pagination
@@ -1467,6 +1470,7 @@ public:
           .decompressor = nullptr,
           .error_body = {},
         };
+        error_body_bytes_ = 0;
         if (content_encoding) {
           if (auto dec = http::make_decompressor(*content_encoding, ctx)) {
             response_->decompressor = std::move(*dec);
@@ -1516,6 +1520,13 @@ public:
             co_return;
           }
           payload = std::move(decompressed).unwrap();
+        }
+        // What arrived, before decompression. An error body counts once it
+        // becomes an event.
+        if (response_->is_success()) {
+          transport_bytes_in_.add(body.data->size());
+        } else {
+          error_body_bytes_ += body.data->size();
         }
         if (payload.empty()) {
           co_return;
@@ -1764,6 +1775,8 @@ private:
   auto push_error_field(Push<nova::Events>& push, OpCtx& ctx) -> Task<void> {
     auto data = nova::Array<nova::Record>::make_empty(1);
     auto const path = args_.error_field->path();
+    auto const body_bytes = uint64_t{response_->error_body.size()};
+    auto const transport_bytes = std::exchange(error_body_bytes_, uint64_t{0});
     if (path.empty()) {
       diagnostic::warning(
         "assignment to `this` requires `record`, but got `blob`")
@@ -1780,6 +1793,12 @@ private:
     co_await push(nova::Events{std::move(data), nova::storage::BitMap{1, true},
                                nova::Events::Meta::make_empty(1)});
     events_read_.add(1);
+    ingress_events_.add(1);
+    // The error body is data only where the event holds it.
+    if (not path.empty()) {
+      ingress_bytes_.add(body_bytes);
+      transport_bytes_in_.add(transport_bytes);
+    }
   }
 
   auto response_body_needed() const -> bool {
@@ -1791,6 +1810,11 @@ private:
   folly::EventBase* evb_{};
   MetricsCounter bytes_read_;
   MetricsCounter events_read_;
+  Meter transport_bytes_in_;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
+  /// The bytes of the error body that arrived, before decompression.
+  uint64_t error_body_bytes_ = 0;
   // --- args ---
   FromHttpArgs args_;
   FetchConfig fetch_config_;

@@ -10,12 +10,14 @@
 #include <tenzir/controller/transport.hpp>
 #include <tenzir/diagnostics.hpp>
 #include <tenzir/option.hpp>
+#include <tenzir/pipeline_meters.hpp>
 #include <tenzir/pipeline_metrics.hpp>
 #include <tenzir/platform_connection.hpp>
 #include <tenzir/time.hpp>
 
 #include <span>
 #include <string>
+#include <vector>
 
 namespace tenzir {
 
@@ -98,12 +100,17 @@ public:
 
   auto diagnostic(tenzir::diagnostic const& value,
                   SourceMap const& sources) const -> void;
-  /// Records the connector counters, and what the operators cost if known.
+  /// Records what the pipeline moved, and what the operators cost if known.
+  ///
+  /// What it moved is what its operators metered: one entry per operator and
+  /// label set, with a count of each kind. Without `meters`, it moved nothing
+  /// that the platform learns about.
   ///
   /// A sample with resources is recorded even without traffic, so that a
   /// running pipeline reports regularly.
-  auto sample(std::span<MetricsSnapshotEntry const> counters,
-              Option<PipelineResources> resources = None{}) const -> void;
+  auto sample(Option<PipelineResources> resources = None{},
+              Option<std::vector<MeterSnapshotEntry>> meters = None{}) const
+    -> void;
   auto transition(std::string state, Option<std::string> error = {}) const
     -> void;
 

@@ -9,6 +9,7 @@
 #include "tenzir_plugins/nats/common.hpp"
 
 #include <tenzir/arc.hpp>
+#include <tenzir/async.hpp>
 #include <tenzir/async/blocking_executor.hpp>
 #include <tenzir/async/task.hpp>
 #include <tenzir/atomic.hpp>
@@ -1206,6 +1207,9 @@ public:
   auto operator=(FromNats&&) noexcept -> FromNats& = default;
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     read_bytes_counter_
       = ctx.make_counter(MetricsLabel{"operator", "from_nats"},
                          MetricsDirection::read, MetricsVisibility::external_,
@@ -1385,6 +1389,7 @@ public:
     }
     auto accepted = std::vector<nats_msg_ptr>{};
     accepted.reserve(batch->messages.size());
+    auto payload_bytes = uint64_t{0};
     for (auto& msg : batch->messages) {
       if (done_ or (args_.count and received_ >= args_.count->inner)) {
         // The stop flushes these NAKs.
@@ -1396,6 +1401,7 @@ public:
       auto const size = natsMsg_GetDataLength(msg.get());
       if (size > 0) {
         read_bytes_counter_.add(static_cast<size_t>(size));
+        payload_bytes += static_cast<uint64_t>(size);
       }
       ++received_;
       accepted.push_back(std::move(msg));
@@ -1415,6 +1421,10 @@ public:
       TENZIR_ASSERT(rows == accepted.size());
       co_await push(std::move(events));
       read_events_counter_.add(rows);
+      // A failed push NAKs the messages, so that their redelivery counts them.
+      ingress_bytes_.add(payload_bytes);
+      transport_bytes_in_.add(payload_bytes);
+      ingress_events_.add(static_cast<uint64_t>(rows));
       for (auto& msg : accepted) {
         session_->delivered.push_back(std::move(msg));
         session_->queue->release_message_slot();
@@ -1645,6 +1655,9 @@ private:
   mutable Arc<Session> session_;
   MetricsCounter read_bytes_counter_;
   MetricsCounter read_events_counter_;
+  Meter ingress_bytes_;
+  Meter transport_bytes_in_;
+  Meter ingress_events_;
   uint64_t received_ = 0;
   bool done_ = false;
 };

@@ -14,6 +14,7 @@
 #include "tenzir/blob.hpp"
 #include "tenzir/defaults.hpp"
 #include "tenzir/diagnostics.hpp"
+#include "tenzir/metered_push.hpp"
 #include "tenzir/multi_series_builder.hpp"
 #include "tenzir/nova/bitmap_iteration.hpp"
 #include "tenzir/nova/event_builder.hpp"
@@ -738,13 +739,16 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     dh_.emplace(make_dh(ctx.dh(), args_.operator_location));
     builders_.start(*dh_);
     co_return;
   }
 
-  auto process(chunk_ptr input, Push<nova::Events>& push, OpCtx& ctx)
+  auto process(chunk_ptr input, Push<nova::Events>& downstream, OpCtx& ctx)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     if (failed_) {
       co_return;
     }
@@ -763,6 +767,7 @@ public:
       buffer_.clear();
       co_return;
     }
+    ingress_bytes_.add(input->size());
     buffer_.insert(buffer_.end(), bytes.begin(), bytes.end());
     co_await pusher_.push(
       with_ambiguous_frame_wakeup(process_available(false, ctx)), push);
@@ -773,8 +778,9 @@ public:
     co_return {};
   }
 
-  auto process_task(Any, Push<nova::Events>& push, OpCtx& ctx)
+  auto process_task(Any, Push<nova::Events>& downstream, OpCtx& ctx)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     auto ready = ReadyEvents{};
     auto const now = std::chrono::steady_clock::now();
     if (auto frame_size = ambiguous_frame_.take_expired(now)) {
@@ -788,8 +794,9 @@ public:
                           push);
   }
 
-  auto finalize(Push<nova::Events>& push, OpCtx& ctx)
+  auto finalize(Push<nova::Events>& downstream, OpCtx& ctx)
     -> Task<FinalizeBehavior> override {
+    auto push = IngressPush{downstream, ingress_events_};
     ambiguous_frame_.reset();
     if (not failed_) {
       co_await pusher_.push(process_available(true, ctx), push);
@@ -801,8 +808,9 @@ public:
     co_return FinalizeBehavior::done;
   }
 
-  auto prepare_snapshot(Push<nova::Events>& push, OpCtx&)
+  auto prepare_snapshot(Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     for (auto& events : builders_.finalize()) {
       co_await push(std::move(events));
     }
@@ -902,6 +910,8 @@ private:
   std::vector<std::byte> buffer_;
   IdleFrameTimer ambiguous_frame_{ambiguous_stream_timeout};
   bool failed_ = false;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 class ReadNetflowMessageEvents final

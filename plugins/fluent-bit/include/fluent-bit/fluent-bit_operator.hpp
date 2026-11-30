@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "tenzir/async.hpp"
 #include "tenzir/option.hpp"
 #include "tenzir/tls_options.hpp"
 
@@ -1374,6 +1375,9 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     read_bytes_counter_ = ctx.make_counter(
       MetricsLabel{
         "operator",
@@ -1478,6 +1482,10 @@ public:
         auto const batch_size
           = args_.builder_options.settings.desired_batch_size;
         for (auto& chunk : as<std::vector<chunk_ptr>>(message)) {
+          // What the plugin hands over is the payload as it received it.
+          auto const bytes = chunk ? chunk->size() : 0;
+          ingress_bytes_.add(bytes);
+          transport_bytes_in_.add(bytes);
           parse_fluent_bit_chunk(chunk, *builder_, log_decoder_, ctx.dh());
           if (rows() >= batch_size) {
             co_await flush(push);
@@ -1527,6 +1535,7 @@ private:
     co_await push(std::move(events));
     read_bytes_counter_.add(bytes);
     read_events_counter_.add(rows);
+    ingress_events_.add(static_cast<uint64_t>(rows));
   }
 
   FluentBitArgs args_;
@@ -1538,6 +1547,9 @@ private:
   Arc<Atomic<bool>> stop_requested_{std::in_place, false};
   MetricsCounter read_bytes_counter_;
   MetricsCounter read_events_counter_;
+  Meter ingress_bytes_;
+  Meter transport_bytes_in_;
+  Meter ingress_events_;
   bool source_exhausted_ = false;
 };
 
@@ -1547,6 +1559,9 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    egress_events_ = ctx.make_meter(MeterKind::egress_events);
+    egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+    transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
     write_bytes_counter_ = ctx.make_counter(
       MetricsLabel{
         "operator",
@@ -1613,6 +1628,9 @@ public:
     // plugin delivers and possibly compresses it.
     write_bytes_counter_.add(bytes);
     write_events_counter_.add(events);
+    egress_events_.add(events);
+    egress_bytes_.add(bytes);
+    transport_bytes_out_.add(bytes);
   }
 
   auto prepare_snapshot(OpCtx& ctx) -> Task<void> override {
@@ -1641,6 +1659,9 @@ private:
   std::unique_ptr<engine> engine_;
   MetricsCounter write_bytes_counter_;
   MetricsCounter write_events_counter_;
+  Meter egress_events_;
+  Meter egress_bytes_;
+  Meter transport_bytes_out_;
   bool done_ = false;
 };
 

@@ -440,6 +440,11 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    if constexpr (std::same_as<Input, nova::Events>) {
+      egress_events_ = ctx.make_meter(MeterKind::egress_events);
+      egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+      transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
+    }
     // A non-empty writer id this early means `snapshot` ran with restored
     // checkpoint state before `start`; commits then align with checkpoints
     // from the beginning.
@@ -1613,7 +1618,8 @@ private:
         // `close_partition`. Rotation on `max_size` therefore triggers on
         // flushed bytes, and files can overshoot by up to one row group.
         if (*written > partition.bytes) {
-          bytes_counter_.add(*written - partition.bytes);
+          auto const bytes = *written - partition.bytes;
+          bytes_counter_.add(bytes);
         }
         partition.bytes = *written;
       }
@@ -1777,7 +1783,8 @@ private:
     // Add the delta that `Length()` had not flushed yet (final row group
     // and footer).
     if (serialized->file_size > partition.bytes) {
-      bytes_counter_.add(serialized->file_size - partition.bytes);
+      auto const bytes = serialized->file_size - partition.bytes;
+      bytes_counter_.add(bytes);
     }
     TENZIR_DEBUG("to_iceberg: staged data file `{}` ({} events, {} bytes)",
                  serialized->path, serialized->record_count,
@@ -1915,6 +1922,21 @@ private:
     }
   }
 
+  /// Counts the first `count` staged files as egress once a commit made them
+  /// part of the table. Rows that are only written or staged have not left
+  /// yet.
+  auto count_committed(std::vector<StagedFile> const& staged,
+                       size_t count) const -> void {
+    if constexpr (std::same_as<Input, nova::Events>) {
+      for (auto it = staged.begin(); it != staged.begin() + count; ++it) {
+        egress_events_.add(static_cast<uint64_t>(it->serialized.record_count));
+        egress_bytes_.add(static_cast<uint64_t>(it->serialized.file_size));
+        transport_bytes_out_.add(
+          static_cast<uint64_t>(it->serialized.file_size));
+      }
+    }
+  }
+
   /// Commits the given staged files as one FastAppend snapshot tagged with
   /// the current commit sequence, clearing them and advancing the sequence
   /// on success. Transient failures retry with exponential backoff; a
@@ -1960,6 +1982,7 @@ private:
         TENZIR_DEBUG("to_iceberg: committed {} data files ({} bytes) as seq "
                      "{} of writer `{}` on attempt {}",
                      staged_count, bytes, tag.sequence, tag.writer_id, attempt);
+        count_committed(staged, staged_count);
         staged.erase(staged.begin(), staged.begin() + staged_count);
         commit_seq_ += 1;
         co_await adopt_table(std::move(*result), ctx);
@@ -2055,6 +2078,7 @@ private:
           TENZIR_DEBUG("to_iceberg: commit seq {} had already landed; "
                        "dropping {} staged files",
                        tag.sequence, staged_count);
+          count_committed(staged, staged_count);
           staged.erase(staged.begin(), staged.begin() + staged_count);
           commit_seq_ += 1;
         }
@@ -2199,6 +2223,9 @@ private:
   std::unordered_set<std::string> evolved_schemas_;
   MetricsCounter events_counter_;
   MetricsCounter bytes_counter_;
+  Meter egress_events_;
+  Meter egress_bytes_;
+  Meter transport_bytes_out_;
   /// Unbounded by type, bounded in practice: producers are one-shot,
   /// generation-checked timer tasks -- at most one rotation timer per open
   /// partition (capped by `max_open_partitions`) plus one commit timer --

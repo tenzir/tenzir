@@ -7,7 +7,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "tenzir/chunk.hpp"
+#include "tenzir/detail/narrow.hpp"
 #include "tenzir/json_parser.hpp"
+#include "tenzir/metered_push.hpp"
 #include "tenzir/nova/array.hpp"
 #include "tenzir/nova/array_builder.hpp"
 #include "tenzir/nova/bitmap.hpp"
@@ -630,6 +632,8 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     co_await Operator<chunk_ptr, nova::Events>::start(ctx);
     builder_dh_
       = nova_json::make_operator_dh(args_.operator_location, ctx.dh());
@@ -653,19 +657,21 @@ public:
     return builder_ ? OperatorState::normal : OperatorState::done;
   }
 
-  auto process_task(Any, Push<nova::Events>& push, OpCtx&)
+  auto process_task(Any, Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     if (timeout_.poll(rows())) {
       co_await flush(push);
     }
   }
 
-  auto process(chunk_ptr input, Push<nova::Events>& push, OpCtx& ctx)
+  auto process(chunk_ptr input, Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
-    TENZIR_UNUSED(ctx);
     if (not builder_ or not input or input->size() == 0) {
       co_return;
     }
+    ingress_bytes_.add(input->size());
+    auto push = IngressPush{downstream, ingress_events_};
     auto& dh = *builder_dh_;
     buffer_.append(
       {reinterpret_cast<const char*>(input->data()), input->size()});
@@ -675,9 +681,9 @@ public:
     }
   }
 
-  auto finalize(Push<nova::Events>& push, OpCtx& ctx)
+  auto finalize(Push<nova::Events>& downstream, OpCtx&)
     -> Task<FinalizeBehavior> override {
-    TENZIR_UNUSED(ctx);
+    auto push = IngressPush{downstream, ingress_events_};
     if (not builder_) {
       co_return FinalizeBehavior::done;
     }
@@ -840,6 +846,8 @@ private:
   detail::padded_buffer<simdjson::SIMDJSON_PADDING, '\0'> buffer_;
   simdjson::ondemand::parser parser_;
   size_t batch_size_ = nova_json::initial_batch_size;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 class ReadNdjson final : public Operator<chunk_ptr, table_slice> {
@@ -1212,6 +1220,8 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     co_await Operator<chunk_ptr, nova::Events>::start(ctx);
     if (args_.jobs > 0 and args_.optimization.order != EventOrder::unordered) {
       diagnostic::error("`_jobs` requires unordered downstream")
@@ -1273,9 +1283,10 @@ public:
                                            : OperatorState::normal;
   }
 
-  auto process_task(Any result, Push<nova::Events>& push, OpCtx& ctx)
+  auto process_task(Any result, Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
-    TENZIR_UNUSED(result, ctx);
+    TENZIR_UNUSED(result);
+    auto push = IngressPush{downstream, ingress_events_};
     if (args_.jobs > 0) {
       while (auto next = read_output_queue_->try_dequeue()) {
         TENZIR_ASSERT(not is<Flushed>(*next));
@@ -1288,12 +1299,13 @@ public:
     }
   }
 
-  auto process(chunk_ptr input, Push<nova::Events>& push, OpCtx& ctx)
+  auto process(chunk_ptr input, Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
-    TENZIR_UNUSED(ctx);
     if (done_ or not input or input->size() == 0) {
       co_return;
     }
+    ingress_bytes_.add(input->size());
+    auto push = IngressPush{downstream, ingress_events_};
     if (args_.jobs > 0) {
       co_await process_parallel(std::move(input));
       co_return;
@@ -1304,9 +1316,9 @@ public:
     co_await push_ready(push);
   }
 
-  auto finalize(Push<nova::Events>& push, OpCtx& ctx)
+  auto finalize(Push<nova::Events>& downstream, OpCtx&)
     -> Task<FinalizeBehavior> override {
-    TENZIR_UNUSED(ctx);
+    auto push = IngressPush{downstream, ingress_events_};
     draining_ = true;
     if (done_) {
       co_return FinalizeBehavior::done;
@@ -1337,9 +1349,9 @@ public:
     co_return FinalizeBehavior::done;
   }
 
-  auto prepare_snapshot(Push<nova::Events>& push, OpCtx& ctx)
+  auto prepare_snapshot(Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
-    TENZIR_UNUSED(ctx);
+    auto push = IngressPush{downstream, ingress_events_};
     if (parser_) {
       parser_->flush();
       co_await push_ready(push);
@@ -1564,6 +1576,8 @@ private:
   std::shared_ptr<SignalQueue> output_ready_;
   /// Receives one signal per worker that may continue after a `Flush`.
   std::shared_ptr<SignalQueue> resume_;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 class read_json_plugin final : public virtual operator_factory_plugin,
@@ -2086,6 +2100,8 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    egress_events_ = ctx.make_meter(MeterKind::egress_events);
+    egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
     if (args_.jobs == 0) {
       co_return;
     }
@@ -2097,11 +2113,12 @@ public:
     }
   }
 
-  auto process(Input input, Push<chunk_ptr>& push, OpCtx& ctx)
+  auto process(Input input, Push<chunk_ptr>& downstream, OpCtx&)
     -> Task<void> override {
-    TENZIR_UNUSED(ctx);
+    auto push = EgressPush{downstream, egress_bytes_};
     if (args_.jobs == 0) {
       co_await push(print_slice(input));
+      egress_events_.add(events_of(input));
       co_return;
     }
     co_await write_input_queue_->enqueue(std::move(input));
@@ -2124,26 +2141,27 @@ public:
                                            : OperatorState::normal;
   }
 
-  auto process_task(Any result, Push<chunk_ptr>& push, OpCtx& ctx)
+  auto process_task(Any result, Push<chunk_ptr>& downstream, OpCtx&)
     -> Task<void> override {
-    TENZIR_UNUSED(ctx);
-    auto next = std::move(result).as<chunk_ptr>();
-    if (not next) {
+    auto push = EgressPush{downstream, egress_bytes_};
+    auto next = std::move(result).as<Printed>();
+    if (not next.chunk) {
       ++finished_workers_;
       co_return;
     }
-    co_await push(std::move(next));
+    co_await push(std::move(next.chunk));
+    egress_events_.add(next.events);
   }
 
-  auto finalize(Push<chunk_ptr>& push, OpCtx& ctx)
+  auto finalize(Push<chunk_ptr>& downstream, OpCtx&)
     -> Task<FinalizeBehavior> override {
+    auto push = EgressPush{downstream, egress_bytes_};
     draining_ = true;
     if (args_.jobs > 0 and finished_workers_ < args_.jobs) {
       // Close the input queue and drain until all workers signaled completion.
       co_await write_input_queue_->enqueue(None{});
       co_return FinalizeBehavior::continue_;
     }
-    TENZIR_UNUSED(ctx);
     if (not args_.arrays_of_objects) {
       co_return FinalizeBehavior::done;
     }
@@ -2157,6 +2175,21 @@ public:
   }
 
 private:
+  /// A printed batch, with the events it holds, which count as egress once
+  /// the chunk is pushed. A null chunk signals that a worker finished.
+  struct Printed {
+    chunk_ptr chunk;
+    uint64_t events = 0;
+  };
+
+  static auto events_of(Input const& input) -> uint64_t {
+    if constexpr (std::same_as<Input, nova::Events>) {
+      return detail::narrow<uint64_t>(input.active_count());
+    } else {
+      return 0;
+    }
+  }
+
   /// Worker coroutine that prints input batches on the CPU executor.
   auto write_worker_loop() const -> Task<void> {
     try {
@@ -2168,16 +2201,17 @@ private:
           co_await write_input_queue_->enqueue(None{});
           break;
         }
-        write_output_queue_->enqueue(print_slice(*next));
+        write_output_queue_->enqueue(
+          Printed{print_slice(*next), events_of(*next)});
       }
     } catch (folly::OperationCancelled const&) {
     }
-    write_output_queue_->enqueue(chunk_ptr{});
+    write_output_queue_->enqueue(Printed{});
   }
 
   using WriteInputQueue = folly::coro::BoundedQueue<Option<Input>>;
   /// @ref ReadOutputQueue
-  using WriteOutputQueue = folly::coro::UnboundedQueue<chunk_ptr>;
+  using WriteOutputQueue = folly::coro::UnboundedQueue<Printed>;
 
   WriteJsonArgs args_;
   json_printer_options opts_ = {};
@@ -2186,6 +2220,8 @@ private:
   std::shared_ptr<WriteOutputQueue> write_output_queue_;
   bool draining_ = false;
   uint64_t finished_workers_ = 0;
+  Meter egress_events_;
+  Meter egress_bytes_;
 };
 
 class write_json_plugin final : public virtual operator_factory_plugin,

@@ -9,6 +9,7 @@
 #include "tenzir/async.hpp"
 #include "tenzir/compile_ctx.hpp"
 #include "tenzir/ir.hpp"
+#include "tenzir/nova/estimate.hpp"
 #include "tenzir/operator_plugin.hpp"
 #include "tenzir/substitute_ctx.hpp"
 #include "tenzir/view3.hpp"
@@ -47,6 +48,12 @@ public:
         MetricsDirection::write, MetricsVisibility::internal_,
         MetricsUnit::events);
     }
+    if constexpr (std::same_as<Input, nova::Events>) {
+      internal_events_out_ = ctx.make_meter(MeterKind::internal_events_out);
+    }
+    if constexpr (concepts::one_of<Input, nova::Events, chunk_ptr>) {
+      internal_bytes_out_ = ctx.make_meter(MeterKind::internal_bytes_out);
+    }
     co_return;
   }
 
@@ -68,12 +75,21 @@ public:
     if constexpr (std::same_as<Input, nova::Events>) {
       write_events_counter_.add(input.active_count());
     }
+    // What is discarded goes nowhere, so it does not leave the deployment.
+    if constexpr (std::same_as<Input, nova::Events>) {
+      internal_events_out_.add(static_cast<uint64_t>(input.active_count()));
+      internal_bytes_out_.add(nova::estimate_bytes(input));
+    } else if constexpr (std::same_as<Input, chunk_ptr>) {
+      internal_bytes_out_.add(static_cast<uint64_t>(bytes));
+    }
     co_return;
   }
 
 private:
   MetricsCounter write_bytes_counter_;
   MetricsCounter write_events_counter_;
+  Meter internal_events_out_;
+  Meter internal_bytes_out_;
 };
 
 class plugin final : public virtual OperatorPlugin {

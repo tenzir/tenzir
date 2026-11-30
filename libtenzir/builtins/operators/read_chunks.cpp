@@ -9,6 +9,7 @@
 #include <tenzir/as_bytes.hpp>
 #include <tenzir/async/pusher.hpp>
 #include <tenzir/defaults.hpp>
+#include <tenzir/metered_push.hpp>
 #include <tenzir/nova/array_builder.hpp>
 #include <tenzir/nova/events.hpp>
 #include <tenzir/operator_plugin.hpp>
@@ -33,8 +34,16 @@ public:
   explicit ReadChunks(ReadChunksArgs args) : args_{args} {
   }
 
-  auto process(chunk_ptr input, Push<Output>& push, OpCtx&)
+  auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
+    co_return;
+  }
+
+  auto process(chunk_ptr input, Push<Output>& downstream, OpCtx&)
     -> Task<void> override {
+    ingress_bytes_.add(input->size());
+    MeteredPush<Output> push = metered(downstream, ingress_events_);
     builder_.record().field("data").data(blob_view{as_bytes(input)});
     co_await push_ready(push);
   }
@@ -48,16 +57,22 @@ public:
     co_return {};
   }
 
-  auto process_task(Any, Push<Output>& push, OpCtx&) -> Task<void> override {
+  auto process_task(Any, Push<Output>& downstream, OpCtx&)
+    -> Task<void> override {
+    MeteredPush<Output> push = metered(downstream, ingress_events_);
     co_await push_ready(push);
   }
 
-  auto finalize(Push<Output>& push, OpCtx&) -> Task<FinalizeBehavior> override {
+  auto finalize(Push<Output>& downstream, OpCtx&)
+    -> Task<FinalizeBehavior> override {
+    MeteredPush<Output> push = metered(downstream, ingress_events_);
     co_await flush(push);
     co_return FinalizeBehavior::done;
   }
 
-  auto prepare_snapshot(Push<Output>& push, OpCtx&) -> Task<void> override {
+  auto prepare_snapshot(Push<Output>& downstream, OpCtx&)
+    -> Task<void> override {
+    MeteredPush<Output> push = metered(downstream, ingress_events_);
     co_await flush(push);
   }
 
@@ -97,6 +112,8 @@ private:
   Builder builder_;
   SeriesPusher pusher_;
   BatchTimeout timeout_{defaults::import::batch_timeout};
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 class plugin final : public virtual OperatorPlugin {

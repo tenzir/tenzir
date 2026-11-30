@@ -391,6 +391,8 @@ struct InFlightRequest {
   Arc<ResponseSignal> response_signal;
   Option<std::shared_ptr<arrow::util::Decompressor>> decompressor;
   SimdjsonPaddedBuffer body;
+  /// The bytes that arrived, before decompression.
+  size_t input_bytes = 0;
   size_t output_bytes = 0;
   bool decompression_finished = false;
 };
@@ -712,6 +714,7 @@ public:
                                    = std::move(message.response_signal),
                                    .decompressor = std::move(decompressor),
                                    .body = {},
+                                   .input_bytes = 0,
                                    .output_bytes = 0,
                                    .decompression_finished = false,
                                  });
@@ -1324,6 +1327,9 @@ public:
   auto operator=(AcceptSplunkEvents&&) -> AcceptSplunkEvents& = delete;
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     auto result = co_await args_.hec_token.evaluate_string(ctx, "hec_token");
     if (not result) {
       lifecycle_ = Lifecycle::done;
@@ -1398,6 +1404,7 @@ public:
                                    = std::move(message.response_signal),
                                    .decompressor = std::move(decompressor),
                                    .body = {},
+                                   .input_bytes = 0,
                                    .output_bytes = 0,
                                    .decompression_finished = false,
                                  });
@@ -1410,6 +1417,7 @@ public:
         }
         auto& request = it->second;
         bytes_read_counter_.add(message.data.size());
+        request.input_bytes += message.data.size();
         auto data = std::move(message.data);
         if (request.decompressor) {
           auto remaining
@@ -1493,9 +1501,14 @@ public:
                          nova::Events::Meta::make_empty(length, schema_name)};
         if (length > 0) {
           co_await push(std::move(events));
+          // Only a request whose events were accepted counts, not acks or
+          // requests that were rejected.
+          transport_bytes_in_.add(request.input_bytes);
+          ingress_bytes_.add(request.output_bytes);
         }
         auto rows = static_cast<uint64_t>(length);
         events_read_counter_.add(rows);
+        ingress_events_.add(rows);
         if (args_.ack) {
           TENZIR_ASSERT(request.metadata.channel);
           auto ack_id = make_ack_id(*request.metadata.channel);
@@ -1728,6 +1741,9 @@ private:
   AckState acks_;
   MetricsCounter bytes_read_counter_;
   MetricsCounter events_read_counter_;
+  Meter transport_bytes_in_;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
   mutable Arc<MessageQueue> message_queue_{std::in_place, uint32_t{64}};
   Lifecycle lifecycle_ = Lifecycle::starting;
   Option<std::chrono::steady_clock::time_point> drain_deadline_ = None{};

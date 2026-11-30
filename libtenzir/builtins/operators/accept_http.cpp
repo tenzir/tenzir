@@ -642,6 +642,7 @@ public:
   auto operator=(AcceptHttp&&) -> AcceptHttp& = delete;
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
     auto config = co_await make_config(ctx);
     if (not config) {
       lifecycle_ = Lifecycle::done;
@@ -724,6 +725,8 @@ public:
       },
       [&](RequestBody body) -> Task<void> {
         auto chunk = std::move(body.chunk);
+        // What arrived, before decompression.
+        auto const input_bytes = chunk->size();
         {
           auto active_requests = co_await active_requests_.lock();
           auto it = active_requests->find(body.request_id);
@@ -759,6 +762,7 @@ public:
             co_return;
           }
           req.bytes_read.add(chunk->size());
+          req.input_bytes += input_bytes;
           req.output_bytes += chunk->size();
         }
         if (auto sub = ctx.get_sub(body.request_id)) {
@@ -794,24 +798,13 @@ public:
 
   auto finish_sub(SubKeyView key, Push<nova::Events>&, OpCtx&)
     -> Task<void> override {
-    auto request_id = as<uint64_t>(key);
-    {
-      auto active_requests = co_await active_requests_.lock();
-      auto it = active_requests->find(request_id);
-      if (it == active_requests->end()) {
-        co_return;
-      }
-      // notify the handler to respond
-      it->second.finished->send(200);
-      active_requests->erase(request_id);
-    }
-    co_return;
+    co_await finish_request(as<uint64_t>(key), true);
   }
 
-  auto finish_sub(SubKeyView key, failure error, Push<nova::Events>& push,
-                  OpCtx& ctx) -> Task<void> override {
+  auto finish_sub(SubKeyView key, failure error, Push<nova::Events>&, OpCtx&)
+    -> Task<void> override {
     TENZIR_UNUSED(error);
-    co_await finish_sub(key, push, ctx);
+    co_await finish_request(as<uint64_t>(key), false);
   }
 
   auto finalize(Push<nova::Events>& push, OpCtx& ctx)
@@ -860,6 +853,8 @@ private:
     RequestMetadata metadata;
     // Non-null only when the request carries a supported Content-Encoding.
     Option<std::shared_ptr<arrow::util::Decompressor>> decompressor;
+    // The body bytes that arrived, before decompression.
+    size_t input_bytes = 0;
     size_t output_bytes = 0;
     bool drop_body = false;
     Arc<ResponseSignal> finished;
@@ -867,6 +862,22 @@ private:
   };
 
   static constexpr auto drain_timeout = std::chrono::seconds{5};
+
+  /// Answers a request whose parser finished. Only the body of a request that
+  /// was parsed in full counts as transport, not one that was rejected.
+  auto finish_request(uint64_t request_id, bool parsed) -> Task<void> {
+    auto active_requests = co_await active_requests_.lock();
+    auto it = active_requests->find(request_id);
+    if (it == active_requests->end()) {
+      co_return;
+    }
+    if (parsed and not it->second.drop_body) {
+      transport_bytes_in_.add(it->second.input_bytes);
+    }
+    // notify the handler to respond
+    it->second.finished->send(200);
+    active_requests->erase(it);
+  }
 
   MetricsCounter events_read_counter_;
   Lifecycle lifecycle_ = Lifecycle::starting;
@@ -951,6 +962,7 @@ private:
   Option<Box<http_server::Server>> server_;
   Mutex<std::unordered_map<uint64_t, ActiveRequest>> active_requests_{{}};
   Arc<Semaphore> active_connections_;
+  Meter transport_bytes_in_;
 };
 
 class AcceptHttpPlugin final : public virtual OperatorPlugin {

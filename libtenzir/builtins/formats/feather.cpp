@@ -22,6 +22,7 @@
 #include <tenzir/fwd.hpp>
 #include <tenzir/generator.hpp>
 #include <tenzir/make_byte_reader.hpp>
+#include <tenzir/metered_push.hpp>
 #include <tenzir/nova/arrow_export.hpp>
 #include <tenzir/nova/arrow_import.hpp>
 #include <tenzir/nova/arrow_metadata.hpp>
@@ -801,6 +802,8 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     if (done_) {
       co_return;
     }
@@ -815,11 +818,13 @@ public:
     co_return;
   }
 
-  auto process(chunk_ptr input, Push<nova::Events>& push, OpCtx& ctx)
+  auto process(chunk_ptr input, Push<nova::Events>& downstream, OpCtx& ctx)
     -> Task<void> override {
     if (done_ or not input or input->size() == 0) {
       co_return;
     }
+    ingress_bytes_.add(input->size());
+    auto push = IngressPush{downstream, ingress_events_};
     available_ += input->size();
     chunks_.push_back(std::move(input));
     if (mode_ == Mode::undecided) {
@@ -833,8 +838,9 @@ public:
     }
   }
 
-  auto finalize(Push<nova::Events>& push, OpCtx& ctx)
+  auto finalize(Push<nova::Events>& downstream, OpCtx& ctx)
     -> Task<FinalizeBehavior> override {
+    auto push = IngressPush{downstream, ingress_events_};
     if (not done_) {
       if (mode_ == Mode::file) {
         co_await parse_file(push, ctx.dh());
@@ -1225,6 +1231,8 @@ private:
   Box<arrow::ipc::StreamDecoder> stream_decoder_;
   Option<Box<arrow::ipc::MessageDecoder>> empty_decoder_;
   std::vector<nova::Evaluator> filters_;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 namespace legacy {
@@ -1726,6 +1734,12 @@ public:
     : location_{args.operator_location}, writer_{std::move(args)} {
   }
 
+  auto start(OpCtx& ctx) -> Task<void> override {
+    egress_events_ = ctx.make_meter(MeterKind::egress_events);
+    egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+    co_return;
+  }
+
   auto snapshot(Serde& serde) -> void override {
     writer_.snapshot(serde);
   }
@@ -1734,8 +1748,9 @@ public:
     return failed_ ? OperatorState::done : writer_.state();
   }
 
-  auto process(nova::Events input, Push<chunk_ptr>& push, OpCtx& ctx)
+  auto process(nova::Events input, Push<chunk_ptr>& downstream, OpCtx& ctx)
     -> Task<void> override {
+    auto push = EgressPush{downstream, egress_bytes_};
     if (failed_) {
       co_return;
     }
@@ -1745,15 +1760,16 @@ public:
       co_return;
     }
     for (auto& slice : *slices) {
-      co_await writer_.process(std::move(slice), push, ctx);
+      co_await write(std::move(slice), push, ctx);
       if (writer_.state() == OperatorState::done) {
         co_return;
       }
     }
   }
 
-  auto finalize(Push<chunk_ptr>& push, OpCtx& ctx)
+  auto finalize(Push<chunk_ptr>& downstream, OpCtx& ctx)
     -> Task<FinalizeBehavior> override {
+    auto push = EgressPush{downstream, egress_bytes_};
     if (failed_ or writer_.state() == OperatorState::done) {
       co_return FinalizeBehavior::done;
     }
@@ -1763,7 +1779,7 @@ public:
       co_return FinalizeBehavior::done;
     }
     for (auto& slice : *slices) {
-      co_await writer_.process(std::move(slice), push, ctx);
+      co_await write(std::move(slice), push, ctx);
       if (writer_.state() == OperatorState::done) {
         co_return FinalizeBehavior::done;
       }
@@ -1772,10 +1788,22 @@ public:
   }
 
 private:
+  /// Writes `slice`, and counts its rows as egress once they are written.
+  auto write(table_slice slice, Push<chunk_ptr>& push, OpCtx& ctx)
+    -> Task<void> {
+    auto const rows = slice.rows();
+    co_await writer_.process(std::move(slice), push, ctx);
+    if (writer_.state() != OperatorState::done) {
+      egress_events_.add(rows);
+    }
+  }
+
   location location_;
   nova::ArrowExportBuilder exporter_;
   bool failed_ = false;
   WriteFeather writer_;
+  Meter egress_events_;
+  Meter egress_bytes_;
 };
 
 class plugin final : public virtual store_plugin {

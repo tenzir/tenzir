@@ -22,12 +22,14 @@
 #include <folly/coro/Timeout.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <deque>
 #include <exception>
 #include <map>
 #include <mutex>
 #include <random>
+#include <set>
 #include <sstream>
 #include <tuple>
 #include <utility>
@@ -38,8 +40,8 @@ namespace {
 
 constexpr auto max_batch_bytes = std::size_t{256} << 10;
 // The platform refuses a batch with more rows than this for any one of its
-// tables: pipeline samples, connector flows (the sources and sinks of all
-// pipeline samples together), diagnostics, run transitions, deployment samples
+// tables: pipeline samples, connector meters (those of all pipeline samples
+// together), diagnostics, run transitions, deployment samples
 // and served requests each count on their own.
 constexpr auto max_batch_rows = std::size_t{10'000};
 constexpr auto max_diagnostic_bytes = std::size_t{16} << 10;
@@ -334,25 +336,74 @@ auto add(TelemetrySeconds const& a, TelemetrySeconds const& b)
   return TelemetrySeconds::make(a.value() + b.value()).expect("finite seconds");
 }
 
+/// The count of one kind of a connector's meters.
+auto count_of(ConnectorMeters& meters, MeterKind kind) -> TelemetryCount& {
+  switch (kind) {
+    case MeterKind::transport_bytes_in:
+      return meters.transport_bytes_in;
+    case MeterKind::transport_bytes_out:
+      return meters.transport_bytes_out;
+    case MeterKind::ingress_bytes:
+      return meters.ingress_bytes;
+    case MeterKind::ingress_events:
+      return meters.ingress_events;
+    case MeterKind::egress_bytes:
+      return meters.egress_bytes;
+    case MeterKind::egress_events:
+      return meters.egress_events;
+    case MeterKind::internal_bytes_in:
+      return meters.internal_bytes_in;
+    case MeterKind::internal_events_in:
+      return meters.internal_events_in;
+    case MeterKind::internal_bytes_out:
+      return meters.internal_bytes_out;
+    case MeterKind::internal_events_out:
+      return meters.internal_events_out;
+  }
+  TENZIR_UNREACHABLE();
+}
+
+/// Whether a kind counts events, rather than bytes.
+auto counts_events(MeterKind kind) -> bool {
+  switch (kind) {
+    case MeterKind::ingress_events:
+    case MeterKind::egress_events:
+    case MeterKind::internal_events_in:
+    case MeterKind::internal_events_out:
+      return true;
+    case MeterKind::transport_bytes_in:
+    case MeterKind::transport_bytes_out:
+    case MeterKind::ingress_bytes:
+    case MeterKind::egress_bytes:
+    case MeterKind::internal_bytes_in:
+    case MeterKind::internal_bytes_out:
+      return false;
+  }
+  TENZIR_UNREACHABLE();
+}
+
 /// Adds `later` into `earlier`, as one sample would have reported both: the
 /// counters and the CPU time add up over the combined interval, and the queue
 /// is as `later` found it.
 auto merge(PipelineSample& earlier, PipelineSample later) -> void {
-  auto merge_flows
-    = [](std::vector<ConnectorFlow>& into, std::vector<ConnectorFlow> from) {
-        for (auto& flow : from) {
-          auto found = std::ranges::find(into, flow.connector,
-                                         &ConnectorFlow::connector);
-          if (found == into.end()) {
-            into.push_back(std::move(flow));
-            continue;
-          }
-          found->events = add(found->events, flow.events);
-          found->bytes = add(found->bytes, flow.bytes);
-        }
-      };
-  merge_flows(earlier.sources, std::move(later.sources));
-  merge_flows(earlier.sinks, std::move(later.sinks));
+  // The profiler always sends its meters.
+  TENZIR_ASSERT(earlier.meters.is_some() and later.meters.is_some());
+  auto& merged = *earlier.meters;
+  for (auto& meters : *later.meters) {
+    auto found = std::ranges::find_if(merged, [&](auto const& candidate) {
+      return candidate.connector == meters.connector
+             and candidate.labels == meters.labels;
+    });
+    if (found == merged.end()) {
+      merged.push_back(std::move(meters));
+      continue;
+    }
+    for (auto i = std::size_t{0}; i < meter_kinds; ++i) {
+      auto const kind = static_cast<MeterKind>(i);
+      auto& into = count_of(*found, kind);
+      into = add(into, count_of(meters, kind));
+    }
+  }
   earlier.window = later.window;
   // Resources come all together or not at all.
   if (not later.cpu_seconds) {
@@ -398,12 +449,12 @@ public:
 
   /// Takes `sample` if it fits, and leaves it as it is otherwise.
   auto add(PipelineSample& sample) -> bool {
-    auto flows = sample.sources.size() + sample.sinks.size();
-    if (pipelines_.size() >= max_batch_rows or flows_ + flows > max_batch_rows
+    auto const meters = sample.meters ? sample.meters->size() : 0;
+    if (pipelines_.size() >= max_batch_rows or meters_ + meters > max_batch_rows
         or not fits(sample)) {
       return false;
     }
-    flows_ += flows;
+    meters_ += meters;
     pipelines_.push_back(std::move(sample));
     return true;
   }
@@ -461,7 +512,7 @@ private:
   }
 
   std::size_t bytes_ = envelope_bytes();
-  std::size_t flows_ = 0;
+  std::size_t meters_ = 0;
   std::vector<PipelineSample> pipelines_;
   std::vector<DiagnosticSample> diagnostics_;
   std::vector<RunTransition> runs_;
@@ -522,51 +573,20 @@ public:
     : id{std::move(id)}, run{std::move(run)} {
   }
 
-  /// Records the connector counters, and what the operators cost if known.
-  auto sample(std::span<MetricsSnapshotEntry const> counters,
-              Option<PipelineResources> resources) const -> void {
+  /// Records what the pipeline moved, and what the operators cost if known.
+  ///
+  /// With `meters`, what it moved is what the operators metered, for every
+  /// connector and label set. Without, it moved nothing.
+  auto sample(Option<PipelineResources> resources,
+              Option<std::vector<MeterSnapshotEntry>> const& meters) const
+    -> void {
     auto lock = std::scoped_lock{mutex};
-    if (not counters.empty()) {
-      totals.clear();
-      all_events = 0;
-      for (auto const& entry : counters) {
-        if (entry.instrument == MetricsInstrument::counter
-            and entry.type == MetricsUnit::events) {
-          all_events += entry.value;
-        }
-        if (entry.visibility != MetricsVisibility::external_
-            or entry.instrument != MetricsInstrument::counter
-            or entry.connector.empty()) {
-          continue;
-        }
-        auto& [events, bytes] = totals[{entry.direction, entry.connector}];
-        auto& value = entry.type == MetricsUnit::events ? events : bytes;
-        value += entry.value;
-      }
+    auto moved_meters = std::vector<ConnectorMeters>{};
+    auto activity = uint64_t{0};
+    if (meters) {
+      activity = take_metered(*meters, moved_meters);
     }
-    auto sources = std::vector<ConnectorFlow>{};
-    auto sinks = std::vector<ConnectorFlow>{};
-    for (auto const& [key, value] : totals) {
-      auto& previous = baseline[key];
-      auto events = value.first >= previous.first ? value.first - previous.first
-                                                  : value.first;
-      auto bytes = value.second >= previous.second
-                     ? value.second - previous.second
-                     : value.second;
-      previous = value;
-      if (events == 0 and bytes == 0) {
-        continue;
-      }
-      auto& flows = key.first == MetricsDirection::read ? sources : sinks;
-      flows.emplace_back(key.second, count<TelemetryCount>(events),
-                         count<TelemetryCount>(bytes));
-    }
-    // Counters never go away, so their sum only shrinks if one started over.
-    auto activity = all_events >= activity_baseline
-                      ? all_events - activity_baseline
-                      : all_events;
-    activity_baseline = all_events;
-    if (sources.empty() and sinks.empty() and not resources) {
+    if (moved_meters.empty() and not resources) {
       return;
     }
     auto window = floor(time::clock::now(), std::chrono::milliseconds{1});
@@ -590,8 +610,7 @@ public:
     auto sample = PipelineSample{id,
                                  run,
                                  window,
-                                 std::move(sources),
-                                 std::move(sinks),
+                                 std::move(moved_meters),
                                  std::move(cpu),
                                  std::move(interval),
                                  std::move(queued),
@@ -662,25 +681,80 @@ public:
   mutable Atomic<bool> closed{false};
 
 private:
+  /// What one connector moves under one label set.
+  struct MeteredFlow {
+    std::string connector;
+    std::vector<MetricsLabel> labels;
+
+    friend auto operator<=>(MeteredFlow const&, MeteredFlow const&) = default;
+  };
+
+  /// One counter of a metered flow.
+  struct MeterKey {
+    MeteredFlow flow;
+    MeterKind kind;
+
+    friend auto operator<=>(MeterKey const&, MeterKey const&) = default;
+  };
+
+  /// The amounts of a metered flow, per kind.
+  using MeteredTotals = std::array<uint64_t, meter_kinds>;
+
+  /// Adds what the operators metered since the previous sample to `moved`,
+  /// and returns the events that entered and left the pipeline.
+  auto take_metered(std::span<MeterSnapshotEntry const> meters,
+                    std::vector<ConnectorMeters>& moved) const -> uint64_t {
+    auto current = std::map<MeterKey, uint64_t>{};
+    auto growths = std::map<MeteredFlow, MeteredTotals>{};
+    auto activity = uint64_t{0};
+    for (auto const& entry : meters) {
+      auto key = MeterKey{{entry.connector, entry.labels}, entry.kind};
+      // A counter that the registry dropped is gone from the baseline, so one
+      // that comes back for the same key starts from zero.
+      auto before = uint64_t{0};
+      if (auto found = metered_baseline.find(key);
+          found != metered_baseline.end()) {
+        before = found->second;
+      }
+      TENZIR_ASSERT(entry.value >= before);
+      if (auto const growth = entry.value - before; growth != 0) {
+        growths[key.flow][static_cast<std::size_t>(entry.kind)] += growth;
+        if (counts_events(entry.kind)) {
+          activity += growth;
+        }
+      }
+      current.emplace(std::move(key), entry.value);
+    }
+    metered_baseline = std::move(current);
+    for (auto const& [flow, growth] : growths) {
+      auto labels = std::vector<Label>{};
+      labels.reserve(flow.labels.size());
+      for (auto const& label : flow.labels) {
+        labels.emplace_back(std::string{label.key()},
+                            std::string{label.value()});
+      }
+      auto const at = [&](MeterKind kind) {
+        return count<TelemetryCount>(growth[static_cast<std::size_t>(kind)]);
+      };
+      moved.emplace_back(
+        flow.connector, std::move(labels), at(MeterKind::transport_bytes_in),
+        at(MeterKind::transport_bytes_out), at(MeterKind::ingress_bytes),
+        at(MeterKind::ingress_events), at(MeterKind::egress_bytes),
+        at(MeterKind::egress_events), at(MeterKind::internal_bytes_in),
+        at(MeterKind::internal_events_in), at(MeterKind::internal_bytes_out),
+        at(MeterKind::internal_events_out));
+    }
+    return activity;
+  }
+
   mutable std::mutex mutex;
-  // Guarded by `mutex`. The totals are the counters' latest, the baselines
-  // what the samples carried.
+  // Guarded by `mutex`.
   mutable std::deque<PipelineSample> samples;
   mutable std::map<std::string, DiagnosticSample> diagnostics;
   mutable std::deque<RunTransition> transitions;
   mutable Option<time> last_sample;
-  mutable std::map<std::pair<MetricsDirection, std::string>,
-                   std::pair<uint64_t, uint64_t>>
-    totals;
-  mutable std::map<std::pair<MetricsDirection, std::string>,
-                   std::pair<uint64_t, uint64_t>>
-    baseline;
-  /// The sum of all event counters: what all sources read and all sinks
-  /// wrote, external or internal, in both directions together. It is the
-  /// activity of a pipeline, which also shows one that has no external
-  /// connectors at work.
-  mutable uint64_t all_events = 0;
-  mutable uint64_t activity_baseline = 0;
+  /// The value of every counter at the previous sample.
+  mutable std::map<MeterKey, uint64_t> metered_baseline;
 };
 
 /// When the batch after `now` is due: half a second into a second, when the
@@ -1013,10 +1087,10 @@ auto PlatformProfiler::diagnostic(tenzir::diagnostic const& value,
   state_->report->diagnostic(std::move(sample), dropped);
 }
 
-auto PlatformProfiler::sample(std::span<MetricsSnapshotEntry const> counters,
-                              Option<PipelineResources> resources) const
-  -> void {
-  state_->report->sample(counters, std::move(resources));
+auto PlatformProfiler::sample(
+  Option<PipelineResources> resources,
+  Option<std::vector<MeterSnapshotEntry>> meters) const -> void {
+  state_->report->sample(std::move(resources), meters);
 }
 
 auto PlatformProfiler::transition(std::string state,

@@ -10,6 +10,7 @@
 
 #include <tenzir/detail/assert.hpp>
 #include <tenzir/detail/eval_as.hpp>
+#include <tenzir/metered_push.hpp>
 #include <tenzir/nova/bitmap_iteration.hpp>
 #include <tenzir/nova/eval.hpp>
 #include <tenzir/nova/events.hpp>
@@ -344,6 +345,8 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    egress_events_ = ctx.make_meter(MeterKind::egress_events);
+    egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
     for (auto i = size_t{0}; i < fields.size(); ++i) {
       auto evaluator
         = co_await nova::Evaluator::make(args_.*fields[i].expr, ctx);
@@ -354,8 +357,9 @@ public:
     }
   }
 
-  auto process(nova::Events input, Push<chunk_ptr>& push, OpCtx& ctx)
+  auto process(nova::Events input, Push<chunk_ptr>& downstream, OpCtx& ctx)
     -> Task<void> override {
+    auto push = EgressPush{downstream, egress_bytes_};
     if (not evaluators_.back()) {
       co_return;
     }
@@ -461,6 +465,8 @@ public:
     }
     if (not buffer.empty()) {
       co_await push(chunk::make(std::move(buffer)));
+      // Every row becomes a message, with defaults for what it lacks.
+      egress_events_.add(static_cast<uint64_t>(input.active_count()));
     }
   }
 
@@ -530,6 +536,8 @@ private:
 
   WriteSyslogArgs args_;
   std::array<Option<nova::Evaluator>, fields.size()> evaluators_;
+  Meter egress_events_;
+  Meter egress_bytes_;
 };
 
 class plugin final : public virtual OperatorPlugin {

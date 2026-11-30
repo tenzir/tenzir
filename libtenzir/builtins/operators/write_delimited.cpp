@@ -8,6 +8,7 @@
 
 #include <tenzir/as_bytes.hpp>
 #include <tenzir/blob.hpp>
+#include <tenzir/metered_push.hpp>
 #include <tenzir/nova/eval.hpp>
 #include <tenzir/operator_plugin.hpp>
 #include <tenzir/plugin/register.hpp>
@@ -51,6 +52,8 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    egress_events_ = ctx.make_meter(MeterKind::egress_events);
+    egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
     if constexpr (std::same_as<Input, nova::Events>) {
       auto evaluator = co_await nova::Evaluator::make(args_.value, ctx);
       if (evaluator) {
@@ -60,8 +63,9 @@ public:
     co_return;
   }
 
-  auto process(Input input, Push<chunk_ptr>& push, OpCtx& ctx)
+  auto process(Input input, Push<chunk_ptr>& downstream, OpCtx& ctx)
     -> Task<void> override {
+    auto push = EgressPush{downstream, egress_bytes_};
     if constexpr (std::same_as<Input, table_slice>) {
       co_await process_arrow(std::move(input), push, ctx);
     } else {
@@ -72,11 +76,14 @@ public:
       auto buffer = blob{};
       auto warned_null = false;
       auto warned_types = std::set<std::string_view>{};
+      // Dropped values do not leave, so only the appended rows count.
+      auto rows = uint64_t{0};
       for (auto row : nova::storage::true_bits(input.mask)) {
         auto value = values.get(row);
         auto append = [&](auto bytes) {
           buffer.insert(buffer.end(), bytes.begin(), bytes.end());
           buffer.insert(buffer.end(), separator_.begin(), separator_.end());
+          ++rows;
         };
         match(
           value,
@@ -105,6 +112,7 @@ public:
       }
       if (not buffer.empty()) {
         co_await push(chunk::make(std::move(buffer)));
+        egress_events_.add(rows);
       }
     }
   }
@@ -166,6 +174,8 @@ private:
   WriteDelimitedArgs args_;
   blob separator_;
   Option<nova::Evaluator> evaluator_;
+  Meter egress_events_;
+  Meter egress_bytes_;
 };
 
 class plugin final : public virtual OperatorPlugin {

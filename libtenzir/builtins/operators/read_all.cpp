@@ -9,6 +9,7 @@
 #include <tenzir/as_bytes.hpp>
 #include <tenzir/defaults.hpp>
 #include <tenzir/detail/narrow.hpp>
+#include <tenzir/metered_push.hpp>
 #include <tenzir/nova/array_builder.hpp>
 #include <tenzir/nova/events.hpp>
 #include <tenzir/operator_plugin.hpp>
@@ -34,13 +35,21 @@ public:
   explicit ReadAll(ReadAllArgs args) : args_{args} {
   }
 
+  auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
+    co_return;
+  }
+
   auto process(chunk_ptr input, Push<Output>&, OpCtx&) -> Task<void> override {
+    ingress_bytes_.add(input->size());
     buffer_.push_back(std::move(input));
     co_return;
   }
 
-  auto finalize(Push<Output>& push, OpCtx& ctx)
+  auto finalize(Push<Output>& downstream, OpCtx& ctx)
     -> Task<FinalizeBehavior> override {
+    MeteredPush<Output> push = metered(downstream, ingress_events_);
     auto joined = join_chunks(buffer_);
     auto builder
       = std::conditional_t<std::same_as<Output, nova::Events>,
@@ -80,6 +89,8 @@ public:
 private:
   ReadAllArgs args_;
   std::vector<chunk_ptr> buffer_;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 class plugin final : public virtual OperatorPlugin {

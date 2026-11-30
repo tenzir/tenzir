@@ -7,6 +7,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <tenzir/arrow_table_slice.hpp>
+#include <tenzir/async.hpp>
 #include <tenzir/compile_ctx.hpp>
 #include <tenzir/diagnostics.hpp>
 #include <tenzir/file.hpp>
@@ -15,6 +16,7 @@
 #include <tenzir/ir.hpp>
 #include <tenzir/multi_series_builder.hpp>
 #include <tenzir/nova/const_eval.hpp>
+#include <tenzir/nova/estimate.hpp>
 #include <tenzir/nova/eval.hpp>
 #include <tenzir/nova/events.hpp>
 #include <tenzir/nova_flag.hpp>
@@ -129,6 +131,8 @@ public:
       },
       MetricsDirection::read, MetricsVisibility::internal_,
       MetricsUnit::events);
+    internal_events_in_ = ctx.make_meter(MeterKind::internal_events_in);
+    internal_bytes_in_ = ctx.make_meter(MeterKind::internal_bytes_in);
     co_return;
   }
 
@@ -154,10 +158,15 @@ public:
       = nova::Events{std::move(record->data), std::move(record->present),
                      nova::Events::Meta::make_empty(length)};
     auto const bytes = events.approx_active_bytes();
+    auto const estimate = nova::estimate_bytes(events);
     auto const rows = events.length();
+    auto const active = static_cast<uint64_t>(events.active_count());
     co_await push(std::move(events));
     read_bytes_counter_.add(bytes);
     read_events_counter_.add(rows);
+    // The events are part of the pipeline, so they come from nowhere outside.
+    internal_events_in_.add(active);
+    internal_bytes_in_.add(estimate);
     next_ += 1;
   }
 
@@ -177,6 +186,8 @@ private:
   std::vector<ast::expression> events_;
   MetricsCounter read_bytes_counter_;
   MetricsCounter read_events_counter_;
+  Meter internal_events_in_;
+  Meter internal_bytes_in_;
 };
 
 class from_ir final : public ir::Operator {

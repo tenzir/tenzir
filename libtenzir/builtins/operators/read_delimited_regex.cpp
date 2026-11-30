@@ -11,6 +11,7 @@
 #include <tenzir/async/task.hpp>
 #include <tenzir/defaults.hpp>
 #include <tenzir/detail/narrow.hpp>
+#include <tenzir/metered_push.hpp>
 #include <tenzir/nova/array_builder.hpp>
 #include <tenzir/nova/events.hpp>
 #include <tenzir/operator_plugin.hpp>
@@ -182,20 +183,29 @@ public:
                          boost::regex_constants::optimize};
   }
 
+  auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
+    co_return;
+  }
+
   auto await_task(diagnostic_handler&) const -> Task<Any> override {
     co_await timeout_.wait();
     co_return {};
   }
 
-  auto process_task(Any, Push<nova::Events>& push, OpCtx&)
+  auto process_task(Any, Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     if (timeout_.poll(builder_.length())) {
       co_await flush(push);
     }
   }
 
-  auto process(chunk_ptr input, Push<nova::Events>& push, OpCtx& ctx)
+  auto process(chunk_ptr input, Push<nova::Events>& downstream, OpCtx& ctx)
     -> Task<void> override {
+    ingress_bytes_.add(input->size());
+    auto push = IngressPush{downstream, ingress_events_};
     buffer_.append(reinterpret_cast<char const*>(input->data()), input->size());
     co_await match_and_consume(push, /*has_finished=*/false, ctx);
     if (timeout_.poll(builder_.length())) {
@@ -203,15 +213,17 @@ public:
     }
   }
 
-  auto finalize(Push<nova::Events>& push, OpCtx& ctx)
+  auto finalize(Push<nova::Events>& downstream, OpCtx& ctx)
     -> Task<FinalizeBehavior> override {
+    auto push = IngressPush{downstream, ingress_events_};
     co_await match_and_consume(push, /*has_finished=*/true, ctx);
     co_await flush(push);
     co_return FinalizeBehavior::done;
   }
 
-  auto prepare_snapshot(Push<nova::Events>& push, OpCtx&)
+  auto prepare_snapshot(Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     co_await flush(push);
   }
 
@@ -300,6 +312,8 @@ private:
   bool last_match_zero_ = false;
   nova::ArrayBuilder<nova::Record> builder_;
   BatchTimeout timeout_{defaults::import::batch_timeout};
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 class plugin final : public virtual OperatorPlugin {

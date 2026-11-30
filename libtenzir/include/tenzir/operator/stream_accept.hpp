@@ -54,7 +54,7 @@ struct StreamConnection {
   /// once the subpipeline finishes.
   Arc<Mutex<Option<std::string>>> read_error;
   /// The name and location under which the source shows up in diagnostics and
-  /// pipeline insights.
+  /// pipeline insights. What the connection accepts counts under this name.
   std::string name;
   location source;
 };
@@ -75,6 +75,11 @@ public:
       record_read_{std::move(connection.record_read)},
       read_error_{std::move(connection.read_error)},
       done_{transport_.is_none()} {
+  }
+
+  auto start(OpCtx& ctx) -> Task<void> override {
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
+    co_return;
   }
 
   auto await_task(diagnostic_handler&) const -> Task<Any> override {
@@ -107,6 +112,7 @@ public:
       co_return;
     }
     record_read_((*chunk)->size());
+    transport_bytes_in_.add((*chunk)->size());
     co_await push(std::move(*chunk));
   }
 
@@ -131,6 +137,7 @@ private:
   std::function<void(size_t)> record_read_;
   Arc<Mutex<Option<std::string>>> read_error_;
   bool done_;
+  Meter transport_bytes_in_;
 };
 
 /// The IR operator that `StreamAccept` places in front of the user's pipeline
@@ -284,12 +291,15 @@ public:
                 Impl::record_read(state, bytes);
               },
             .read_error = read_error,
-            .name = std::string{impl_.debug_name()},
+            .name = std::string{this->name()},
             .source = impl_.pipeline().source,
           }});
+        // Everything that the connection's subpipeline measures carries the
+        // labels of its peer.
         if (not co_await ctx.plan_and_spawn_sub<void>(
               sub_key_for(conn_id), std::move(pipeline_copy),
-              DiagnosticBehavior::ErrorToWarning)) {
+              DiagnosticBehavior::ErrorToWarning,
+              impl_.meter_labels(accepted.info))) {
           Impl::close_connection_state(state);
           close_stream_transport(std::move(transport));
           release_connection_slot();

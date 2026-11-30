@@ -6,6 +6,7 @@
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+#include "tenzir/async.hpp"
 #include "tenzir/option.hpp"
 
 #include <tenzir/as_bytes.hpp>
@@ -358,6 +359,9 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     // A restored pipeline receives the messages that a committed checkpoint
     // does not cover only if they stay on the server. Without `ack=true`, the
     // server forgets messages once it pushed them to us, which can happen
@@ -670,6 +674,7 @@ private:
     auto bytes = as_bytes(delivery.body);
     builder_.record().field("message").data(blob_view{bytes});
     bytes_read_counter_.add(bytes.size());
+    batch_bytes_ += bytes.size();
     // Acknowledging a tag acknowledges all earlier ones, so we must handle
     // deliveries in order.
     TENZIR_ASSERT(delivery.tag > handled_tag_);
@@ -696,6 +701,7 @@ private:
       co_return;
     }
     auto data = std::exchange(builder_, {}).finish();
+    auto const bytes = std::exchange(batch_bytes_, uint64_t{0});
     timeout_.reset();
     auto const length = data.length();
     co_await push(nova::Events{
@@ -704,6 +710,11 @@ private:
       nova::Events::Meta::make_empty(length, "tenzir.amqp"),
     });
     events_read_counter_.add(detail::narrow<uint64_t>(length));
+    // With `ack=true`, the server delivers the messages of a failed push
+    // again, and their redelivery counts them.
+    ingress_bytes_.add(bytes);
+    transport_bytes_in_.add(bytes);
+    ingress_events_.add(detail::narrow<uint64_t>(length));
     emitted_tag_ = handled_tag_;
     // Without checkpoints, the messages are acknowledged once the next
     // operator has them.
@@ -721,6 +732,11 @@ private:
   BatchTimeout timeout_{defaults::import::batch_timeout};
   MetricsCounter bytes_read_counter_;
   MetricsCounter events_read_counter_;
+  Meter ingress_bytes_;
+  Meter transport_bytes_in_;
+  Meter ingress_events_;
+  /// The payload bytes of the messages in the batch.
+  uint64_t batch_bytes_ = 0;
   /// All deliveries up to this tag are in the batch or emitted.
   uint64_t handled_tag_ = 0;
   /// All deliveries up to this tag are emitted.

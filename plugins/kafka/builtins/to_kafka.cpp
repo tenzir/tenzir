@@ -8,6 +8,7 @@
 
 #include "kafka/librdkafka_utils.hpp"
 #include "kafka/operator_args.hpp"
+#include "tenzir/async.hpp"
 #include "tenzir/aws_iam.hpp"
 #include "tenzir/concept/printable/tenzir/json2.hpp"
 #include "tenzir/option.hpp"
@@ -576,8 +577,16 @@ public:
       done_.store(true, std::memory_order_release);
       co_return;
     }
-    if (auto counted
-        = count_deliveries(*cfg, write_bytes_counter_, write_events_counter_);
+    // A message counts once the brokers acknowledged it, like for the
+    // counters.
+    if (auto counted = count_deliveries(
+          *cfg, write_bytes_counter_, write_events_counter_,
+          DeliveryMeters{
+            .egress_events = ctx.make_meter(MeterKind::egress_events),
+            .egress_bytes = ctx.make_meter(MeterKind::egress_bytes),
+            .transport_bytes_out
+            = ctx.make_meter(MeterKind::transport_bytes_out),
+          });
         not counted) {
       diagnostic::error("failed to create kafka configuration: {}",
                         counted.error())

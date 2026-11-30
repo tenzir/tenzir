@@ -385,8 +385,8 @@ public:
     co_return {};
   }
 
-  auto spawn_sub(SubKey, ir::Plan, DiagnosticBehavior)
-    -> Task<AnySubHandle&> override {
+  auto spawn_sub(SubKey, ir::Plan, DiagnosticBehavior,
+                 std::vector<MetricsLabel>) -> Task<AnySubHandle&> override {
     panic("unexpected call");
   }
 

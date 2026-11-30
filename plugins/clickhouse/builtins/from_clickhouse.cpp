@@ -22,6 +22,7 @@
 #include "tenzir/detail/string.hpp"
 #include "tenzir/http.hpp"
 #include "tenzir/logger.hpp"
+#include "tenzir/nova/estimate.hpp"
 #include "tenzir/nova/events.hpp"
 #include "tenzir/operator_plugin.hpp"
 #include "tenzir/pipeline_metrics.hpp"
@@ -553,6 +554,9 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
     auto& dh = ctx.dh();
     auto const hydrolix = source_.hydrolix.has_value();
     auto const names = backend_names(hydrolix);
@@ -617,8 +621,14 @@ public:
         }
         auto const rows = x.events.active_count();
         if (rows > 0) {
-          events_counter_.add(rows);
+          // The client library does not tell what it receives and decodes, so
+          // the bytes are an estimate of the events.
+          auto const bytes = nova::estimate_bytes(x.events);
+          ingress_bytes_.add(bytes);
+          transport_bytes_in_.add(bytes);
           co_await push(std::move(x.events));
+          events_counter_.add(rows);
+          ingress_events_.add(static_cast<uint64_t>(rows));
         }
       },
       [&](DoneMessage) -> Task<void> {
@@ -836,6 +846,9 @@ private:
   mutable Arc<Shared> shared_ = Arc<Shared>{std::in_place};
   bool done_ = false;
   MetricsCounter events_counter_;
+  Meter ingress_events_;
+  Meter ingress_bytes_;
+  Meter transport_bytes_in_;
 };
 
 class Plugin final : public virtual OperatorPlugin {

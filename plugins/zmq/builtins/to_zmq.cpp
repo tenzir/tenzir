@@ -6,6 +6,7 @@
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+#include "tenzir/async.hpp"
 #include "tenzir/option.hpp"
 #include "zmq/transport.hpp"
 
@@ -267,6 +268,9 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    egress_events_ = ctx.make_meter(MeterKind::egress_events);
+    egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+    transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
     if (ctx.checkpoint_settings()) {
       diagnostic::error("ZeroMQ sinks do not support checkpointing")
         .primary(args_.endpoint.source)
@@ -352,6 +356,9 @@ public:
       // subscribers whose filter matches, which it does not tell.
       bytes_write_counter_.add(payload->size());
       events_write_counter_.add(1);
+      egress_events_.add(uint64_t{1});
+      egress_bytes_.add(static_cast<uint64_t>(payload->size()));
+      transport_bytes_out_.add(static_cast<uint64_t>(payload->size()));
     }
   }
 
@@ -427,6 +434,9 @@ private:
   bool ready_ = false;
   MetricsCounter bytes_write_counter_;
   MetricsCounter events_write_counter_;
+  Meter egress_events_;
+  Meter egress_bytes_;
+  Meter transport_bytes_out_;
 };
 
 template <transport::ConnectionMode Mode>

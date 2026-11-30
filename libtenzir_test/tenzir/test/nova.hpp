@@ -50,8 +50,8 @@ public:
   auto actor_system() -> caf::actor_system& override {
     panic("unused");
   }
-  auto spawn_sub(SubKey, ir::Plan, DiagnosticBehavior)
-    -> Task<AnySubHandle&> override {
+  auto spawn_sub(SubKey, ir::Plan, DiagnosticBehavior,
+                 std::vector<MetricsLabel>) -> Task<AnySubHandle&> override {
     panic("unused");
   }
   auto get_sub(SubKeyView) -> Option<AnySubHandle&> override {

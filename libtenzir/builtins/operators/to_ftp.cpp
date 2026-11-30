@@ -84,6 +84,7 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
     if (not co_await resolve_url(ctx, args_, resolved_url_)) {
       lifecycle_ = Lifecycle::done;
       co_return;
@@ -278,6 +279,7 @@ private:
           if (co_await upload.push(std::move(message.chunk))) {
             uploaded_anything = true;
             bytes_write_counter_.add(bytes);
+            transport_bytes_out_.add(bytes);
             co_return false;
           }
           accepting_chunks = false;
@@ -345,6 +347,7 @@ private:
   std::string resolved_url_;
   MetricsCounter bytes_write_counter_;
   MetricsCounter events_write_counter_;
+  Meter transport_bytes_out_;
   Lifecycle lifecycle_ = Lifecycle::running;
 };
 

@@ -142,6 +142,11 @@ struct UnixSocketAccept {
     return {"operator", "accept_unix_socket"};
   }
 
+  /// A peer on a Unix domain socket has no address to tell it apart by.
+  auto meter_labels(AcceptedInfo const&) const -> std::vector<MetricsLabel> {
+    return {};
+  }
+
   auto emit_accept_warning(folly::AsyncSocketException const& ex,
                            diagnostic_handler& dh) const -> void {
     diagnostic::warning("failed to accept incoming connection")

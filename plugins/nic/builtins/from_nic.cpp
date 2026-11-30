@@ -355,6 +355,7 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
     auto parser = ir::pipeline{};
     if (args_.parser) {
       parser = args_.parser->inner;
@@ -438,6 +439,7 @@ public:
       done_ = true;
     } else if (bytes > 0) {
       bytes_read_counter_.add(bytes);
+      transport_bytes_in_.add(bytes);
     }
   }
 
@@ -556,6 +558,7 @@ private:
   bool capture_closed_ = false;
   MetricsCounter bytes_read_counter_;
   MetricsCounter events_read_counter_;
+  Meter transport_bytes_in_;
   mutable std::shared_ptr<Notify> sub_finished_ = std::make_shared<Notify>();
   mutable std::shared_ptr<ChunkQueue> chunk_queue_
     = std::make_shared<ChunkQueue>(queue_capacity);

@@ -14,6 +14,7 @@
 #include <tenzir/concept/parseable/tenzir/data.hpp>
 #include <tenzir/detail/assert.hpp>
 #include <tenzir/detail/string.hpp>
+#include <tenzir/metered_push.hpp>
 #include <tenzir/multi_series_builder.hpp>
 #include <tenzir/multi_series_builder_argument_parser.hpp>
 #include <tenzir/nova/array.hpp>
@@ -667,6 +668,8 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     dh_.emplace(std::in_place, ctx.dh(), [this](diagnostic d) {
       if (args_.operator_location and not d.has_location()) {
         d.annotations.emplace_back(true, std::string{},
@@ -694,18 +697,21 @@ public:
     co_return {};
   }
 
-  auto process_task(Any, Push<nova::Events>& push, OpCtx&)
+  auto process_task(Any, Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     if (timeout_.poll(rows())) {
       co_await flush(push);
     }
   }
 
-  auto process(chunk_ptr input, Push<nova::Events>& push, OpCtx&)
+  auto process(chunk_ptr input, Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
     if (done_ or not input or input->size() == 0) {
       co_return;
     }
+    ingress_bytes_.add(input->size());
+    auto push = IngressPush{downstream, ingress_events_};
     auto const* begin = reinterpret_cast<char const*>(input->data());
     auto const* const end = begin + input->size();
     if (ended_on_carriage_return_ and *begin == '\n') {
@@ -755,8 +761,9 @@ public:
     }
   }
 
-  auto finalize(Push<nova::Events>& push, OpCtx&)
+  auto finalize(Push<nova::Events>& downstream, OpCtx&)
     -> Task<FinalizeBehavior> override {
+    auto push = IngressPush{downstream, ingress_events_};
     if (done_ or not builder_) {
       co_return FinalizeBehavior::done;
     }
@@ -768,8 +775,9 @@ public:
     co_return FinalizeBehavior::done;
   }
 
-  auto prepare_snapshot(Push<nova::Events>& push, OpCtx&)
+  auto prepare_snapshot(Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     co_await flush(push);
   }
 
@@ -835,6 +843,8 @@ private:
   bool finishing_ = false;
   Option<Box<transforming_diagnostic_handler>> dh_;
   Option<nova::EventBuilder> builder_;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 struct WriteKvArgs {
@@ -1319,22 +1329,32 @@ public:
   explicit WriteKvEvents(WriteKvArgs args) : args_{std::move(args)} {
   }
 
-  auto process(nova::Events input, Push<chunk_ptr>& push, OpCtx&)
+  auto start(OpCtx& ctx) -> Task<void> override {
+    egress_events_ = ctx.make_meter(MeterKind::egress_events);
+    egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+    co_return;
+  }
+
+  auto process(nova::Events input, Push<chunk_ptr>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = EgressPush{downstream, egress_bytes_};
     auto printer = NovaKvPrinter{args_};
-    auto printed = false;
+    auto rows = uint64_t{0};
     for (auto row : nova::storage::true_bits(input.mask)) {
       printer.print(input.data.get(row));
-      printed = true;
+      ++rows;
     }
-    if (not printed) {
+    if (rows == 0) {
       co_return;
     }
     co_await push(chunk::make(std::move(printer).take()));
+    egress_events_.add(rows);
   }
 
 private:
   WriteKvArgs args_;
+  Meter egress_events_;
+  Meter egress_bytes_;
 };
 
 auto validate_split_expression(const located<std::string>& split,

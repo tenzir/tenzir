@@ -339,6 +339,11 @@ public:
   auto operator=(AcceptOpenSearch&&) -> AcceptOpenSearch& = delete;
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    if constexpr (std::same_as<Output, nova::Events>) {
+      transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
+      ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+      ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
+    }
     auto config = co_await make_config(ctx);
     if (not config) {
       lifecycle_ = Lifecycle::done;
@@ -429,6 +434,8 @@ public:
         is_action = req.is_action;
         failed = req.failed;
         auto data = std::move(msg.data);
+        // What arrived, before decompression.
+        [[maybe_unused]] auto const accepted_bytes = data.size();
         auto failing_dh = failing_diagnostic_handler{ctx.dh(), failed};
         if (decompressor) {
           auto remaining = args_.get_max_request_size() - req.output_bytes;
@@ -478,6 +485,12 @@ public:
               co_await push_slice(std::move(filtered), push, ctx);
             }
           }
+        }
+        // Only a chunk that parsed counts, not one that was rejected, and only
+        // once its events are pushed.
+        if constexpr (std::same_as<Output, nova::Events>) {
+          transport_bytes_in_.add(accepted_bytes);
+          ingress_bytes_.add(data.size());
         }
         req.is_action = is_action;
       },
@@ -584,10 +597,12 @@ private:
       auto records
         = std::move(imported).unwrap().get_alternative<nova::Record>();
       TENZIR_ASSERT(records);
+      auto const rows = slice.rows();
       auto meta = nova::ArrowMetadata::from_arrow(*batch->schema())
                     .to_meta(slice.rows());
       co_await push(nova::Events{std::move(records->data),
                                  std::move(records->present), std::move(meta)});
+      ingress_events_.add(rows);
     } else {
       co_await push(std::move(slice));
     }
@@ -673,6 +688,9 @@ private:
   std::unordered_map<uint64_t, InFlightRequest> active_requests_{{}};
   MetricsCounter bytes_read_counter_;
   MetricsCounter events_read_counter_;
+  Meter transport_bytes_in_;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
   mutable Arc<MessageQueue> message_queue_{std::in_place, uint32_t{64}};
   Lifecycle lifecycle_ = Lifecycle::starting;
   Atomic<uint64_t> active_request_count_ = 0;

@@ -384,6 +384,7 @@ private:
   };
   MetricsCounter bytes_read_counter_;
   MetricsCounter events_read_counter_;
+  Meter transport_bytes_in_;
   /// Whether the subpipeline accepts files as a whole instead of their bytes.
   /// Fixed by the subpipeline definition.
   bool file_handles_ = false;
@@ -656,6 +657,7 @@ private:
   bool finalized_ = false;
   MetricsCounter bytes_written_counter_;
   MetricsCounter events_written_counter_;
+  Meter transport_bytes_out_;
 };
 
 } // namespace tenzir

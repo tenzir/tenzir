@@ -127,6 +127,9 @@ public:
 private:
   FromSqsArgs args_;
   SqsReceiver receiver_;
+  Meter ingress_bytes_;
+  Meter transport_bytes_in_;
+  Meter ingress_events_;
 };
 
 class ToSqs final : public Operator<table_slice, void> {
@@ -154,6 +157,9 @@ private:
   ToSqsArgs args_;
   SqsSender sender_;
   Option<nova::Evaluator> message_;
+  Meter egress_events_;
+  Meter egress_bytes_;
+  Meter transport_bytes_out_;
 };
 
 } // namespace tenzir::plugins::sqs

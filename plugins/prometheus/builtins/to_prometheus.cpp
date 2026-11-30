@@ -724,6 +724,9 @@ public:
 
   auto start(OpCtx& ctx) -> Task<void> override {
     if constexpr (std::same_as<Input, nova::Events>) {
+      egress_events_ = ctx.make_meter(MeterKind::egress_events);
+      egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+      transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
       if (ctx.checkpoint_settings()) {
         diagnostic::error("`to_prometheus` does not support checkpoints")
           .primary(args_.operator_location)
@@ -1219,6 +1222,9 @@ private:
     if (not compressed) {
       co_return false;
     }
+    // What goes over the wire is the compressed payload.
+    [[maybe_unused]] auto const compressed_size
+      = static_cast<uint64_t>(compressed->size());
     auto headers = headers_;
     http::set(headers, "Content-Type",
               protocol_ == Protocol::v1 ? v1_content_type : v2_content_type);
@@ -1252,6 +1258,11 @@ private:
     }
     bytes_write_counter_.add(payload_size);
     events_write_counter_.add(sample_count);
+    if constexpr (std::same_as<Input, nova::Events>) {
+      egress_events_.add(sample_count);
+      egress_bytes_.add(static_cast<uint64_t>(payload_size));
+      transport_bytes_out_.add(compressed_size);
+    }
     co_return true;
   }
 
@@ -1305,6 +1316,9 @@ private:
   bool done_ = false;
   MetricsCounter bytes_write_counter_;
   MetricsCounter events_write_counter_;
+  Meter egress_events_;
+  Meter egress_bytes_;
+  Meter transport_bytes_out_;
   Option<std::chrono::steady_clock::time_point> next_flush_;
   mutable Arc<Notify> flush_ready_{std::in_place};
 };

@@ -890,6 +890,7 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
     bytes_write_counter_ = ctx.make_counter(
       MetricsLabel{
         "operator",
@@ -1043,13 +1044,14 @@ public:
     }
     // A streamed body goes out as it is sent, so it counts as sent, even if
     // the request fails later. Like the buffered body, it counts before
-    // compression.
+    // compression for the counter, and after it for the transport.
     bytes_write_counter_.add(chunk->size());
     auto encoded = encode(std::move(chunk), true, ctx.dh());
     if (not encoded) {
       lifecycle_ = Lifecycle::done;
       co_return;
     }
+    transport_bytes_out_.add((*encoded)->size());
     co_await body_tx_->send(std::move(*encoded));
   }
 
@@ -1066,6 +1068,7 @@ public:
     } else if (response.status_code != 0 and is_buffer_all()) {
       // The buffered body went out once, however many attempts it took.
       bytes_write_counter_.add(buffered_bytes_);
+      transport_bytes_out_.add(buffered_encoded_bytes_);
     }
     // Close the sub-pipeline to stop process_sub() from blocking on
     // the body queue. Then mark the operator as done.
@@ -1104,6 +1107,7 @@ public:
             lifecycle_ = Lifecycle::done;
             co_return;
           }
+          transport_bytes_out_.add((*trailer)->size());
           co_await body_tx_->send(std::move(*trailer));
         }
         // Send a null chunk as end-of-body sentinel.
@@ -1172,6 +1176,7 @@ private:
 
   auto start_buffered_request_task(OpCtx& ctx) -> void {
     request_started_ = true;
+    buffered_encoded_bytes_ = buffered_body_.chainLength();
     auto body = buffered_body_.move();
     ctx.spawn_task(
       [this, dh = &ctx.dh(), body = std::move(body)]() mutable -> Task<void> {
@@ -1455,11 +1460,14 @@ private:
   folly::IOBufQueue buffered_body_{folly::IOBufQueue::cacheChainLength()};
   Option<GzipBodyStream> gzip_;
   uint64_t buffered_bytes_ = 0;
+  /// The size of the buffered body as it goes out, after compression.
+  uint64_t buffered_encoded_bytes_ = 0;
   mutable Arc<Oneshot<http::Response>> response_{std::in_place};
   bool request_started_ = false;
   Lifecycle lifecycle_ = Lifecycle::running;
   MetricsCounter bytes_write_counter_;
   MetricsCounter events_write_counter_;
+  Meter transport_bytes_out_;
 };
 
 class ToHttpPlugin final : public OperatorPlugin {

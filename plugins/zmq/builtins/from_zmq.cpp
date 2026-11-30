@@ -301,6 +301,7 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
     if (ctx.checkpoint_settings()) {
       diagnostic::error("ZeroMQ sources do not support checkpointing")
         .primary(args_.endpoint.source)
@@ -404,6 +405,7 @@ public:
           stop_.requestCancellation();
         } else {
           bytes_read_counter_.add(bytes);
+          transport_bytes_in_.add(bytes);
         }
         co_await parser.close();
       });
@@ -460,6 +462,7 @@ private:
   uint64_t next_sub_id_ = 0;
   MetricsCounter bytes_read_counter_;
   MetricsCounter events_read_counter_;
+  Meter transport_bytes_in_;
 };
 
 template <transport::ConnectionMode Mode>

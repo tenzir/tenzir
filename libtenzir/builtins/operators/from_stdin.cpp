@@ -228,6 +228,7 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
     bytes_read_counter_
       = ctx.make_counter(MetricsLabel{"operator", "load_stdin"},
                          MetricsDirection::read, MetricsVisibility::external_,
@@ -259,6 +260,7 @@ public:
     co_await push(std::move(chunk));
     if (bytes > 0) {
       bytes_read_counter_.add(bytes);
+      transport_bytes_in_.add(bytes);
     }
   }
 
@@ -269,6 +271,7 @@ public:
 private:
   bool done_ = false;
   MetricsCounter bytes_read_counter_;
+  Meter transport_bytes_in_;
   mutable Arc<ChunkQueue> chunk_queue_{std::in_place, queue_capacity};
 };
 
@@ -279,6 +282,7 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
     auto pipe = args_.pipe.inner;
     bytes_read_counter_
       = ctx.make_counter(MetricsLabel{"operator", "from_stdin"},
@@ -341,6 +345,7 @@ public:
     }
     if (bytes > 0) {
       bytes_read_counter_.add(bytes);
+      transport_bytes_in_.add(bytes);
     }
   }
 
@@ -372,6 +377,7 @@ private:
   bool stdin_closed_ = false;
   MetricsCounter bytes_read_counter_;
   MetricsCounter events_read_counter_;
+  Meter transport_bytes_in_;
   mutable Arc<Notify> sub_finished_{std::in_place};
   mutable Arc<ChunkQueue> chunk_queue_{std::in_place, queue_capacity};
 };

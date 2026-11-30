@@ -444,36 +444,95 @@ struct std::hash<tenzir::PipelineId> {
 
 namespace tenzir {
 
-/// What the sources or the sinks of one connector type moved. Two of the same
-/// type are summed
-class ConnectorFlow {
+/// A key and its value that tell apart what one connector moved, such as the
+/// `topic` of a `publish` or the `peer_ip` of an `accept_tcp` connection
+class Label {
 public:
-  ConnectorFlow(std::string connector, TelemetryCount events,
-                TelemetryCount bytes)
-    : connector{std::move(connector)},
-      events{std::move(events)},
-      bytes{std::move(bytes)} {
+  Label(std::string key, std::string value)
+    : key{std::move(key)}, value{std::move(value)} {
   }
 
-  std::string connector;
-  TelemetryCount events;
-  TelemetryCount bytes;
+  std::string key;
+  std::string value;
 
-  friend auto operator==(ConnectorFlow const&, ConnectorFlow const&) -> bool
-    = default;
+  friend auto operator==(Label const&, Label const&) -> bool = default;
 
   template <class HashAlgorithm>
-  friend auto hash_append(HashAlgorithm& h, ConnectorFlow const& value)
-    -> void {
-    hash_append(h, value.connector, value.events, value.bytes);
+  friend auto hash_append(HashAlgorithm& h, Label const& value) -> void {
+    hash_append(h, value.key, value.value);
   }
 };
 
 } // namespace tenzir
 
 template <>
-struct std::hash<tenzir::ConnectorFlow> {
-  auto operator()(tenzir::ConnectorFlow const& value) const -> std::size_t {
+struct std::hash<tenzir::Label> {
+  auto operator()(tenzir::Label const& value) const -> std::size_t {
+    return tenzir::hash(value);
+  }
+};
+
+namespace tenzir {
+
+/// What the operators of one connector type moved under one label set. Two of
+/// the same type and the same label set are summed
+class ConnectorMeters {
+public:
+  ConnectorMeters(std::string connector, std::vector<Label> labels,
+                  TelemetryCount transport_bytes_in,
+                  TelemetryCount transport_bytes_out,
+                  TelemetryCount ingress_bytes, TelemetryCount ingress_events,
+                  TelemetryCount egress_bytes, TelemetryCount egress_events,
+                  TelemetryCount internal_bytes_in,
+                  TelemetryCount internal_events_in,
+                  TelemetryCount internal_bytes_out,
+                  TelemetryCount internal_events_out)
+    : connector{std::move(connector)},
+      labels{std::move(labels)},
+      transport_bytes_in{std::move(transport_bytes_in)},
+      transport_bytes_out{std::move(transport_bytes_out)},
+      ingress_bytes{std::move(ingress_bytes)},
+      ingress_events{std::move(ingress_events)},
+      egress_bytes{std::move(egress_bytes)},
+      egress_events{std::move(egress_events)},
+      internal_bytes_in{std::move(internal_bytes_in)},
+      internal_events_in{std::move(internal_events_in)},
+      internal_bytes_out{std::move(internal_bytes_out)},
+      internal_events_out{std::move(internal_events_out)} {
+  }
+
+  std::string connector;
+  std::vector<Label> labels;
+  TelemetryCount transport_bytes_in;
+  TelemetryCount transport_bytes_out;
+  TelemetryCount ingress_bytes;
+  TelemetryCount ingress_events;
+  TelemetryCount egress_bytes;
+  TelemetryCount egress_events;
+  TelemetryCount internal_bytes_in;
+  TelemetryCount internal_events_in;
+  TelemetryCount internal_bytes_out;
+  TelemetryCount internal_events_out;
+
+  friend auto operator==(ConnectorMeters const&, ConnectorMeters const&) -> bool
+    = default;
+
+  template <class HashAlgorithm>
+  friend auto hash_append(HashAlgorithm& h, ConnectorMeters const& value)
+    -> void {
+    hash_append(h, value.connector, value.labels, value.transport_bytes_in,
+                value.transport_bytes_out, value.ingress_bytes,
+                value.ingress_events, value.egress_bytes, value.egress_events,
+                value.internal_bytes_in, value.internal_events_in,
+                value.internal_bytes_out, value.internal_events_out);
+  }
+};
+
+} // namespace tenzir
+
+template <>
+struct std::hash<tenzir::ConnectorMeters> {
+  auto operator()(tenzir::ConnectorMeters const& value) const -> std::size_t {
     return tenzir::hash(value);
   }
 };
@@ -526,8 +585,7 @@ namespace tenzir {
 class PipelineSample {
 public:
   PipelineSample(PipelineId pipeline_id, TelemetryCount run, time window,
-                 std::vector<ConnectorFlow> sources,
-                 std::vector<ConnectorFlow> sinks,
+                 Option<std::vector<ConnectorMeters>> meters,
                  Option<TelemetrySeconds> cpu_seconds,
                  Option<TelemetrySeconds> interval_seconds,
                  Option<TelemetryCount> queued_bytes,
@@ -535,8 +593,7 @@ public:
     : pipeline_id{std::move(pipeline_id)},
       run{std::move(run)},
       window{window},
-      sources{std::move(sources)},
-      sinks{std::move(sinks)},
+      meters{std::move(meters)},
       cpu_seconds{std::move(cpu_seconds)},
       interval_seconds{std::move(interval_seconds)},
       queued_bytes{std::move(queued_bytes)},
@@ -546,8 +603,8 @@ public:
   PipelineId pipeline_id;
   TelemetryCount run;
   time window;
-  std::vector<ConnectorFlow> sources;
-  std::vector<ConnectorFlow> sinks;
+  /// `meters`, may be absent.
+  Option<std::vector<ConnectorMeters>> meters;
   /// `cpuSeconds`, may be absent.
   Option<TelemetrySeconds> cpu_seconds;
   /// `intervalSeconds`, may be absent.
@@ -563,9 +620,9 @@ public:
   template <class HashAlgorithm>
   friend auto hash_append(HashAlgorithm& h, PipelineSample const& value)
     -> void {
-    hash_append(h, value.pipeline_id, value.run, value.window, value.sources,
-                value.sinks, value.cpu_seconds, value.interval_seconds,
-                value.queued_bytes, value.activity);
+    hash_append(h, value.pipeline_id, value.run, value.window, value.meters,
+                value.cpu_seconds, value.interval_seconds, value.queued_bytes,
+                value.activity);
   }
 };
 
@@ -3091,8 +3148,9 @@ auto parse_telemetry_count(simdjson::dom::element value)
   -> Result<TelemetryCount, ParseError>;
 auto parse_pipeline_id(simdjson::dom::element value)
   -> Result<PipelineId, ParseError>;
-auto parse_connector_flow(simdjson::dom::element value)
-  -> Result<ConnectorFlow, ParseError>;
+auto parse_label(simdjson::dom::element value) -> Result<Label, ParseError>;
+auto parse_connector_meters(simdjson::dom::element value)
+  -> Result<ConnectorMeters, ParseError>;
 auto parse_telemetry_seconds(simdjson::dom::element value)
   -> Result<TelemetrySeconds, ParseError>;
 auto parse_pipeline_sample(simdjson::dom::element value)
@@ -3216,7 +3274,8 @@ auto write_json(DeploymentPath const& value, std::string& out) -> void;
 auto write_json(Uuid const& value, std::string& out) -> void;
 auto write_json(TelemetryCount const& value, std::string& out) -> void;
 auto write_json(PipelineId const& value, std::string& out) -> void;
-auto write_json(ConnectorFlow const& value, std::string& out) -> void;
+auto write_json(Label const& value, std::string& out) -> void;
+auto write_json(ConnectorMeters const& value, std::string& out) -> void;
 auto write_json(TelemetrySeconds const& value, std::string& out) -> void;
 auto write_json(PipelineSample const& value, std::string& out) -> void;
 auto write_json(TelemetrySmallCount const& value, std::string& out) -> void;

@@ -152,16 +152,16 @@ auto send_until(PlatformReporter const& reporter, Sent const& sent,
     folly::coro::collectAll(reporter.run(stop), watch()));
 }
 
+/// What a run's meters say `from_kafka` read or wrote so far.
 auto external(uint64_t events, MetricsDirection direction
-                               = MetricsDirection::read)
-  -> MetricsSnapshotEntry {
-  return {MetricsLabel{"peer_ip", "192.0.2.1"},
-          "from_kafka",
-          direction,
-          MetricsVisibility::external_,
-          MetricsInstrument::counter,
-          MetricsUnit::events,
-          events};
+                               = MetricsDirection::read) -> MeterSnapshotEntry {
+  return MeterSnapshotEntry{
+    .connector = "from_kafka",
+    .kind = direction == MetricsDirection::read ? MeterKind::ingress_events
+                                                : MeterKind::egress_events,
+    .labels = {},
+    .value = events,
+  };
 }
 
 auto busy(duration cpu = std::chrono::milliseconds{100}) -> PipelineResources {
@@ -217,13 +217,14 @@ TEST("platform telemetry goes to the deployment's nested route") {
                      "telemetry");
 }
 
-TEST("platform profiler differences connector counters and folds diagnostics") {
+TEST("platform profiler differences the meters and folds diagnostics") {
   auto sent = std::make_shared<Sent>();
   auto reporter = recording(sent);
   auto run = uint64_t{4'294'967'296};
   auto profiler = PlatformProfiler{reporter, "pipeline", run};
-  auto counters = std::array{external(5), external(9, MetricsDirection::write)};
-  profiler.sample(counters);
+  auto counters
+    = std::vector{external(5), external(9, MetricsDirection::write)};
+  profiler.sample(None{}, counters);
   flush(reporter);
   counters[0].value = 8;
   auto sources = SourceMap{};
@@ -231,17 +232,20 @@ TEST("platform profiler differences connector counters and folds diagnostics") {
   warning.notes.emplace_back(diagnostic_note_kind::hint, "try again");
   profiler.diagnostic(warning, sources);
   profiler.diagnostic(warning, sources);
-  profiler.sample(counters);
+  profiler.sample(None{}, counters);
   flush(reporter);
   profiler.transition("finished");
   flush(reporter);
   auto const& batches = sent->batches;
   REQUIRE_EQUAL(batches.size(), 3u);
   CHECK_EQUAL(batches[0].pipelines[0].run.value(), run);
-  CHECK_EQUAL(batches[0].pipelines[0].sources[0].events.value(), 5);
-  CHECK_EQUAL(batches[0].pipelines[0].sinks[0].events.value(), 9);
-  CHECK_EQUAL(batches[1].pipelines[0].sources[0].events.value(), 3);
-  CHECK(batches[1].pipelines[0].sinks.empty());
+  // Both kinds of one connector go together.
+  REQUIRE_EQUAL(batches[0].pipelines[0].meters->size(), 1u);
+  CHECK_EQUAL(batches[0].pipelines[0].meters->at(0).ingress_events.value(), 5);
+  CHECK_EQUAL(batches[0].pipelines[0].meters->at(0).egress_events.value(), 9);
+  REQUIRE_EQUAL(batches[1].pipelines[0].meters->size(), 1u);
+  CHECK_EQUAL(batches[1].pipelines[0].meters->at(0).ingress_events.value(), 3);
+  CHECK_EQUAL(batches[1].pipelines[0].meters->at(0).egress_events.value(), 0);
   REQUIRE_EQUAL(batches[1].diagnostics.size(), 1u);
   CHECK_EQUAL(batches[1].diagnostics[0].run.value(), run);
   CHECK_EQUAL(batches[1].diagnostics[0].occurrences.value(), 2);
@@ -263,33 +267,32 @@ TEST("platform profiler reports resources even without traffic") {
   auto reporter = recording(sent);
   auto profiler = PlatformProfiler{reporter, "pipeline", 1};
   // External and internal counters in both directions add up to the activity.
-  auto counters = std::array{external(5), external(2), external(1),
-                             external(4, MetricsDirection::write)};
-  for (auto& counter : std::span{counters}.subspan(1)) {
-    counter.visibility = MetricsVisibility::internal_;
-  }
+  auto counters = std::vector{external(5), external(2), external(1),
+                              external(4, MetricsDirection::write)};
+  counters[1].kind = MeterKind::internal_events_in;
   // Bytes are not events.
-  counters[2].type = MetricsUnit::bytes;
-  profiler.sample(counters,
-                  PipelineResources{.cpu = std::chrono::milliseconds{250},
+  counters[2].kind = MeterKind::internal_bytes_in;
+  counters[3].kind = MeterKind::internal_events_out;
+  profiler.sample(PipelineResources{.cpu = std::chrono::milliseconds{250},
                                     .interval = std::chrono::seconds{1},
-                                    .queued_bytes = 4096});
+                                    .queued_bytes = 4096},
+                  counters);
   flush(reporter);
   // An idle pipeline still reports what it costs, here over a late tick.
   counters[1].value = 9;
-  profiler.sample(counters,
-                  PipelineResources{.cpu = std::chrono::milliseconds{1500},
+  profiler.sample(PipelineResources{.cpu = std::chrono::milliseconds{1500},
                                     .interval = std::chrono::seconds{3},
-                                    .queued_bytes = 0});
+                                    .queued_bytes = 0},
+                  counters);
   flush(reporter);
   // Without resources or traffic, there is no sample to report.
-  profiler.sample({});
+  profiler.sample();
   flush(reporter);
   auto const& batches = sent->batches;
   REQUIRE_EQUAL(batches.size(), 2u);
   REQUIRE_EQUAL(batches[0].pipelines.size(), 1u);
   auto const& active = batches[0].pipelines[0];
-  CHECK_EQUAL(active.sources[0].events.value(), 5);
+  CHECK_EQUAL(active.meters->at(0).ingress_events.value(), 5);
   REQUIRE(active.cpu_seconds.is_some());
   CHECK_EQUAL(active.cpu_seconds->value(), 0.25);
   REQUIRE(active.interval_seconds.is_some());
@@ -300,8 +303,9 @@ TEST("platform profiler reports resources even without traffic") {
   CHECK_EQUAL(active.activity->value(), 11);
   REQUIRE_EQUAL(batches[1].pipelines.size(), 1u);
   auto const& idle = batches[1].pipelines[0];
-  CHECK(idle.sources.empty());
-  CHECK(idle.sinks.empty());
+  REQUIRE_EQUAL(idle.meters->size(), 1u);
+  CHECK_EQUAL(idle.meters->at(0).ingress_events.value(), 0);
+  CHECK_EQUAL(idle.meters->at(0).internal_events_in.value(), 7);
   REQUIRE(idle.cpu_seconds.is_some());
   CHECK_EQUAL(idle.cpu_seconds->value(), 1.5);
   REQUIRE(idle.interval_seconds.is_some());
@@ -328,8 +332,8 @@ TEST("platform profiler keeps rapid samples distinct at millisecond "
   auto copy = profiler;
   for (auto events = uint64_t{1};
        events <= PlatformProfiler::max_pending_samples; ++events) {
-    auto counters = std::array{external(events)};
-    (events % 2 == 0 ? copy : profiler).sample(counters);
+    auto counters = std::vector{external(events)};
+    (events % 2 == 0 ? copy : profiler).sample(None{}, counters);
   }
   flush(reporter);
   REQUIRE_EQUAL(sent->batches.size(), 1u);
@@ -337,7 +341,7 @@ TEST("platform profiler keeps rapid samples distinct at millisecond "
   REQUIRE_EQUAL(samples.size(), PlatformProfiler::max_pending_samples);
   for (auto index = size_t{0}; index < samples.size(); ++index) {
     auto const& sample = samples[index];
-    CHECK_EQUAL(sample.sources[0].events.value(), 1);
+    CHECK_EQUAL(sample.meters->at(0).ingress_events.value(), 1);
     CHECK_EQUAL(sample.window,
                 floor(sample.window, std::chrono::milliseconds{1}));
     if (index > 0) {
@@ -353,8 +357,8 @@ TEST("platform profiler merges the samples that do not fit, losing nothing") {
   auto profiler = PlatformProfiler{reporter, "pipeline", 1};
   // Nothing batches in between, as when the uplink is full.
   for (auto events = uint64_t{1}; events <= 40; ++events) {
-    auto counters = std::array{external(events)};
-    profiler.sample(counters, busy());
+    auto counters = std::vector{external(events)};
+    profiler.sample(busy(), counters);
   }
   flush(reporter);
   REQUIRE_EQUAL(sent->batches.size(), 1u);
@@ -363,7 +367,7 @@ TEST("platform profiler merges the samples that do not fit, losing nothing") {
   REQUIRE_EQUAL(samples.size(), kept);
   auto events = int64_t{0};
   for (auto index = size_t{0}; index < samples.size(); ++index) {
-    events += samples[index].sources[0].events.value();
+    events += samples[index].meters->at(0).ingress_events.value();
     if (index > 0) {
       CHECK(samples[index - 1].window < samples[index].window);
     }
@@ -374,7 +378,8 @@ TEST("platform profiler merges the samples that do not fit, losing nothing") {
   // interval alike, so that the rate stays what it was.
   auto const& merged = samples.back();
   auto const covered = 40 - (kept - 1);
-  CHECK_EQUAL(merged.sources[0].events.value(), static_cast<int64_t>(covered));
+  CHECK_EQUAL(merged.meters->at(0).ingress_events.value(),
+              static_cast<int64_t>(covered));
   REQUIRE(merged.cpu_seconds.is_some());
   REQUIRE(merged.interval_seconds.is_some());
   CHECK_LESS_EQUAL(std::abs(merged.cpu_seconds->value() - 0.1 * covered), 1e-9);
@@ -399,8 +404,8 @@ TEST("platform reporter sends the runs of a process in one batch") {
     auto& profiler
       = profilers.emplace_back(reporter, fmt::format("pipeline-{}", run), run);
     profiler.transition("running");
-    auto counters = std::array{external(run + 1)};
-    profiler.sample(counters, busy());
+    auto counters = std::vector{external(run + 1)};
+    profiler.sample(busy(), counters);
   }
   flush(reporter);
   REQUIRE_EQUAL(sent->batches.size(), 1u);
@@ -411,7 +416,8 @@ TEST("platform reporter sends the runs of a process in one batch") {
   auto pipelines = std::set<std::string>{};
   for (auto const& sample : batch.pipelines) {
     pipelines.emplace(sample.pipeline_id.to_string());
-    CHECK_EQUAL(sample.sources[0].events.value(), sample.run.value() + 1);
+    CHECK_EQUAL(sample.meters->at(0).ingress_events.value(),
+                sample.run.value() + 1);
   }
   CHECK_EQUAL(pipelines.size(), 300u);
 }
@@ -442,9 +448,9 @@ TEST("platform reporter splits batches only at the platform's limits") {
   for (auto run = uint64_t{0}; run < runs; ++run) {
     auto& profiler
       = profilers.emplace_back(reporter, fmt::format("pipeline-{}", run), run);
-    auto counters = std::array{external(run + 1),
-                               external(run + 2, MetricsDirection::write)};
-    profiler.sample(counters, busy());
+    auto counters = std::vector{external(run + 1),
+                                external(run + 2, MetricsDirection::write)};
+    profiler.sample(busy(), counters);
   }
   flush(reporter);
   auto const& batches = sent->batches;
@@ -495,8 +501,8 @@ TEST("platform reporter puts the runs ahead of served requests") {
   }
   auto profiler = PlatformProfiler{reporter, "pipeline", 1};
   profiler.transition("running");
-  auto counters = std::array{external(3)};
-  profiler.sample(counters, busy());
+  auto counters = std::vector{external(3)};
+  profiler.sample(busy(), counters);
   flush(reporter);
   REQUIRE_GREATER(sent->batches.size(), 1u);
   CHECK_EQUAL(sent->batches[0].runs.size(), 1u);
@@ -513,8 +519,8 @@ TEST("platform reporter keeps what a run recorded after its profiler is gone") {
   auto reporter = recording(sent);
   {
     auto profiler = PlatformProfiler{reporter, "pipeline", 1};
-    auto counters = std::array{external(3)};
-    profiler.sample(counters, busy());
+    auto counters = std::vector{external(3)};
+    profiler.sample(busy(), counters);
     profiler.transition("finished");
   }
   flush(reporter);
@@ -567,7 +573,7 @@ TEST("platform reporter sends one batch a second for all runs") {
   auto sampling = [&]() -> Task<void> {
     for (auto second = 0; second < 3; ++second) {
       for (auto const& profiler : profilers) {
-        profiler.sample({}, busy());
+        profiler.sample(busy());
       }
       auto now = time::clock::now();
       auto boundary
@@ -598,8 +604,8 @@ TEST("platform reporter retries the immutable batch") {
   auto sent = std::make_shared<Sent>();
   auto reporter = recording(sent, {0, 429, 204});
   auto profiler = PlatformProfiler{reporter, "pipeline", 1};
-  auto counters = std::array{external(5)};
-  profiler.sample(counters);
+  auto counters = std::vector{external(5)};
+  profiler.sample(None{}, counters);
   send_until(reporter, *sent, 3);
   REQUIRE_EQUAL(sent->batches.size(), 3u);
   auto first = std::string{};
@@ -647,8 +653,8 @@ TEST("platform reporter flushes a canceled batch before later samples") {
   auto sent = std::make_shared<Sent>();
   auto reporter = PlatformReporter{known(), CancelOnceTransport{sent}};
   auto profiler = PlatformProfiler{reporter, "pipeline", 1};
-  auto counters = std::array{external(1)};
-  profiler.sample(counters);
+  auto counters = std::vector{external(1)};
+  profiler.sample(None{}, counters);
   auto stop = StopFlag{};
   // Once the sender took the first batch and was cancelled with it, a later
   // sample comes, and then the stop.
@@ -659,7 +665,7 @@ TEST("platform reporter flushes a canceled batch before later samples") {
       co_await folly::coro::sleep(std::chrono::milliseconds{10});
     }
     counters[0].value = 2;
-    profiler.sample(counters);
+    profiler.sample(None{}, counters);
     stop.request();
   };
   folly::coro::blockingWait(
@@ -688,21 +694,192 @@ TEST("platform reporter rejects permanent failures without retrying") {
   CHECK_EQUAL(sent->batches[1].dropped.value(), 1);
 }
 
-TEST("platform profiler ignores unattributed and internal counters") {
+namespace {
+
+/// One counter of the meters of a run, as its snapshot has it.
+auto metered(std::string connector, MeterKind kind, uint64_t value,
+             std::vector<MetricsLabel> labels = {}) -> MeterSnapshotEntry {
+  return MeterSnapshotEntry{
+    .connector = std::move(connector),
+    .kind = kind,
+    .labels = std::move(labels),
+    .value = value,
+  };
+}
+
+} // namespace
+
+TEST("platform profiler reports what the operators metered") {
   auto sent = std::make_shared<Sent>();
   auto reporter = recording(sent);
   auto profiler = PlatformProfiler{reporter, "pipeline", 1};
-  auto counters = std::array{external(5), external(7), external(9)};
-  counters[1].connector = "from_http";
-  counters[1].visibility = MetricsVisibility::internal_;
-  counters[2].connector.clear();
-  profiler.sample(counters);
+  auto const topic = MetricsLabel{"topic", "alerts"};
+  auto meters = std::vector{
+    metered("from_s3", MeterKind::transport_bytes_in, 16),
+    metered("from_s3", MeterKind::ingress_bytes, 40),
+    metered("from_s3", MeterKind::ingress_events, 2),
+    metered("to_kafka", MeterKind::egress_events, 2),
+    metered("to_kafka", MeterKind::egress_bytes, 30),
+    metered("to_kafka", MeterKind::transport_bytes_out, 30),
+    metered("publish", MeterKind::internal_events_out, 5, {topic}),
+  };
+  profiler.sample(busy(), meters);
   flush(reporter);
   REQUIRE_EQUAL(sent->batches.size(), 1u);
-  auto const& flows = sent->batches[0].pipelines[0].sources;
-  REQUIRE_EQUAL(flows.size(), 1u);
-  CHECK_EQUAL(flows[0].connector, "from_kafka");
-  CHECK_EQUAL(flows[0].events.value(), 5);
+  {
+    auto const& sample = sent->batches[0].pipelines[0];
+    REQUIRE_EQUAL(sample.meters->size(), 3u);
+    auto const of = [&](std::string_view connector) -> ConnectorMeters const& {
+      auto found = std::ranges::find(*sample.meters, connector,
+                                     &ConnectorMeters::connector);
+      REQUIRE(found != sample.meters->end());
+      return *found;
+    };
+    auto const& read = of("from_s3");
+    CHECK_EQUAL(read.ingress_events.value(), 2);
+    CHECK_EQUAL(read.ingress_bytes.value(), 40);
+    CHECK_EQUAL(read.transport_bytes_in.value(), 16);
+    CHECK_EQUAL(read.egress_events.value(), 0);
+    CHECK(read.labels.empty());
+    auto const& written = of("to_kafka");
+    CHECK_EQUAL(written.egress_events.value(), 2);
+    CHECK_EQUAL(written.egress_bytes.value(), 30);
+    CHECK_EQUAL(written.transport_bytes_out.value(), 30);
+    CHECK_EQUAL(written.ingress_events.value(), 0);
+    auto const& published = of("publish");
+    CHECK_EQUAL(published.internal_events_out.value(), 5);
+    CHECK_EQUAL(published.egress_events.value(), 0);
+    CHECK((published.labels == std::vector{Label{"topic", "alerts"}}));
+    // Everything that entered or left, internal or not.
+    REQUIRE(sample.activity.is_some());
+    CHECK_EQUAL(sample.activity->value(), 9);
+  }
+  // The next sample carries what was metered since.
+  meters[2].value = 5;
+  meters[6].value = 6;
+  profiler.sample(None{}, meters);
+  flush(reporter);
+  REQUIRE_EQUAL(sent->batches.size(), 2u);
+  {
+    auto const& sample = sent->batches[1].pipelines[0];
+    // Only what grew is there.
+    REQUIRE_EQUAL(sample.meters->size(), 2u);
+    CHECK_EQUAL(sample.meters->at(0).connector, "from_s3");
+    CHECK_EQUAL(sample.meters->at(0).ingress_events.value(), 3);
+    CHECK_EQUAL(sample.meters->at(0).ingress_bytes.value(), 0);
+    CHECK_EQUAL(sample.meters->at(0).transport_bytes_in.value(), 0);
+    CHECK_EQUAL(sample.meters->at(1).connector, "publish");
+    CHECK_EQUAL(sample.meters->at(1).internal_events_out.value(), 1);
+  }
+}
+
+TEST("platform profiler starts a metered flow over once its counters are "
+     "gone") {
+  auto sent = std::make_shared<Sent>();
+  auto reporter = recording(sent);
+  auto profiler = PlatformProfiler{reporter, "pipeline", 1};
+  auto const peer = MetricsLabel{"peer_ip", "192.0.2.1"};
+  auto const labelled = [&](uint64_t bytes) {
+    return std::vector{
+      metered("accept_tcp", MeterKind::transport_bytes_in, bytes, {peer}),
+    };
+  };
+  profiler.sample(None{}, labelled(100));
+  flush(reporter);
+  // The registry drops a labelled counter that stays idle.
+  profiler.sample(None{}, std::vector<MeterSnapshotEntry>{});
+  flush(reporter);
+  // The peer connects again, and its new counter starts from zero. It may
+  // have grown past the old one by the time it is sampled.
+  profiler.sample(None{}, labelled(250));
+  flush(reporter);
+  auto samples = std::vector<PipelineSample>{};
+  for (auto const& batch : sent->batches) {
+    for (auto const& sample : batch.pipelines) {
+      samples.push_back(sample);
+    }
+  }
+  REQUIRE_EQUAL(samples.size(), 2u);
+  auto const& first = *samples[0].meters;
+  auto const& second = *samples[1].meters;
+  REQUIRE_EQUAL(first.size(), 1u);
+  CHECK_EQUAL(first[0].transport_bytes_in.value(), 100);
+  CHECK((first[0].labels == std::vector{Label{"peer_ip", "192.0.2.1"}}));
+  REQUIRE_EQUAL(second.size(), 1u);
+  CHECK_EQUAL(second[0].transport_bytes_in.value(), 250);
+}
+
+TEST("platform profiler starts one kind over while the others of its flow "
+     "go on") {
+  auto sent = std::make_shared<Sent>();
+  auto reporter = recording(sent);
+  auto profiler = PlatformProfiler{reporter, "pipeline", 1};
+  auto const topic = MetricsLabel{"topic", "alerts"};
+  auto const entries = [&](uint64_t events, Option<uint64_t> bytes) {
+    auto result = std::vector{
+      metered("subscribe", MeterKind::internal_events_in, events, {topic}),
+    };
+    if (bytes) {
+      result.push_back(
+        metered("subscribe", MeterKind::internal_bytes_in, *bytes, {topic}));
+    }
+    return result;
+  };
+  profiler.sample(None{}, entries(1, 100));
+  flush(reporter);
+  // The registry dropped the bytes counter, while the events counter goes on.
+  profiler.sample(None{}, entries(2, None{}));
+  flush(reporter);
+  // A new bytes counter starts from zero.
+  profiler.sample(None{}, entries(3, 40));
+  flush(reporter);
+  auto samples = std::vector<PipelineSample>{};
+  for (auto const& batch : sent->batches) {
+    for (auto const& sample : batch.pipelines) {
+      samples.push_back(sample);
+    }
+  }
+  REQUIRE_EQUAL(samples.size(), 3u);
+  for (auto const& sample : samples) {
+    REQUIRE_EQUAL(sample.meters->size(), 1u);
+    CHECK_EQUAL(sample.meters->at(0).internal_events_in.value(), 1);
+  }
+  CHECK_EQUAL(samples[0].meters->at(0).internal_bytes_in.value(), 100);
+  CHECK_EQUAL(samples[1].meters->at(0).internal_bytes_in.value(), 0);
+  CHECK_EQUAL(samples[2].meters->at(0).internal_bytes_in.value(), 40);
+}
+
+TEST("platform profiler merges metered flows by connector and label set") {
+  auto sent = std::make_shared<Sent>();
+  auto reporter = recording(sent);
+  auto profiler = PlatformProfiler{reporter, "pipeline", 1};
+  auto const labels = [](std::string_view topic) {
+    return std::vector{MetricsLabel::make("topic", topic)};
+  };
+  auto rounds = PlatformProfiler::max_pending_samples + 4;
+  for (auto round = uint64_t{1}; round <= rounds; ++round) {
+    profiler.sample(
+      busy(),
+      std::vector{
+        metered("subscribe", MeterKind::internal_events_in, round, labels("a")),
+        metered("subscribe", MeterKind::internal_events_in, round * 10,
+                labels("b")),
+      });
+  }
+  flush(reporter);
+  auto topics = std::map<std::string, int64_t>{};
+  for (auto const& batch : sent->batches) {
+    for (auto const& sample : batch.pipelines) {
+      for (auto const& flow : *sample.meters) {
+        REQUIRE_EQUAL(flow.labels.size(), 1u);
+        CHECK_EQUAL(flow.ingress_events.value(), 0);
+        topics[flow.labels.front().value] += flow.internal_events_in.value();
+      }
+    }
+  }
+  // Nothing is lost and nothing mixes, however the samples were merged.
+  CHECK_EQUAL(topics["a"], static_cast<int64_t>(rounds));
+  CHECK_EQUAL(topics["b"], static_cast<int64_t>(rounds * 10));
 }
 
 TEST("platform reporter bounds the final flush while HTTP is stalled") {

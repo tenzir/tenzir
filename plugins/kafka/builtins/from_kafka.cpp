@@ -15,6 +15,7 @@
 #include "kafka/message_builder.hpp"
 #include "kafka/offset_commit.hpp"
 #include "kafka/operator_args.hpp"
+#include "tenzir/async.hpp"
 #include "tenzir/async/blocking_executor.hpp"
 #include "tenzir/async/notify.hpp"
 #include "tenzir/aws_iam.hpp"
@@ -505,6 +506,8 @@ struct EventsFrame {
   Option<ObservedAssignmentChange> assignment_change;
   std::vector<diagnostic> diagnostics;
   Option<size_t> reserved_bytes;
+  /// The payload bytes of the messages that became the events.
+  uint64_t payload_bytes = 0;
 };
 
 struct EventsResult {
@@ -2558,6 +2561,13 @@ public:
   auto operator=(FromKafkaEvents const&) -> FromKafkaEvents& = delete;
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    events_in_ = ctx.make_meter(args_.internal ? MeterKind::internal_events_in
+                                               : MeterKind::ingress_events);
+    bytes_in_ = ctx.make_meter(args_.internal ? MeterKind::internal_bytes_in
+                                              : MeterKind::ingress_bytes);
+    if (not args_.internal) {
+      transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
+    }
     if (done_) {
       co_return;
     }
@@ -2782,7 +2792,12 @@ public:
       auto const rows = slice.active_count();
       co_await push(std::move(slice));
       read_events_counter_.add(rows);
+      events_in_.add(static_cast<uint64_t>(rows));
     }
+    // Only the messages that became events count, once they are emitted, so
+    // that what a stop drops before then counts when it is read again.
+    bytes_in_.add(frame.payload_bytes);
+    transport_bytes_in_.add(frame.payload_bytes);
     if (frame.message_count > 0) {
       if (frame.assignment_generation
           and *frame.assignment_generation
@@ -4201,12 +4216,16 @@ private:
           continue;
         }
         auto buffered_avro_bytes = size_t{0};
+        // The payload bytes of the messages in the builder that became
+        // events, which count once the events are emitted.
+        auto event_bytes = uint64_t{0};
         auto avro_schema = Option<type>{};
         auto flush_avro = [&]() -> Task<void> {
           if (builder->length() > 0) {
             auto ready = EventsFrame{};
             ready.assignment_generation = fetched.assignment_generation;
             ready.events.push_back(builder->finish());
+            ready.payload_bytes = std::exchange(event_bytes, uint64_t{0});
             // Commit offsets only after the entire fetched batch is decoded.
             co_await runtime_.table_slice_queue->enqueue(std::move(ready));
           }
@@ -4256,6 +4275,7 @@ private:
               } else {
                 append_avro(value.value, builder->event().field("value"));
               }
+              event_bytes += bytes.size();
               if (builder->length() >= 1024) {
                 co_await flush_avro();
               }
@@ -4264,6 +4284,7 @@ private:
             auto text = std::string_view{
               reinterpret_cast<char const*>(bytes.data()), bytes.size()};
             if (args_._json) {
+              auto const length_before = builder->length();
               auto json = simdjson::padded_string{text};
               auto documents = simdjson::ondemand::document_stream{};
               auto error = parser
@@ -4291,8 +4312,12 @@ private:
                                      builder_dh);
                 }
               }
+              if (builder->length() > length_before) {
+                event_bytes += bytes.size();
+              }
             } else {
               builder->event().field("message").data(text);
+              event_bytes += bytes.size();
             }
           }
           frame.max_offsets[TopicPartition{message.topic(), message.partition()}]
@@ -4301,6 +4326,7 @@ private:
         }
         if (builder->length() > 0) {
           frame.events.push_back(builder->finish());
+          frame.payload_bytes = std::exchange(event_bytes, uint64_t{0});
         }
         if (not builder_dh.empty()) {
           frame.diagnostics.append_range(builder_dh.drain()
@@ -4511,6 +4537,11 @@ private:
   bool commit_offsets_ = true;
   mutable MetricsCounter read_bytes_counter_;
   mutable MetricsCounter read_events_counter_;
+  /// The ingress meters, or the internal ones if the cluster is internal.
+  Meter events_in_;
+  Meter bytes_in_;
+  /// Counts nothing if the cluster is internal.
+  Meter transport_bytes_in_;
   bool done_ = false;
 };
 

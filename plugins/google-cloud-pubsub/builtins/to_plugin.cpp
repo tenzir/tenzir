@@ -84,6 +84,9 @@ public:
 
   auto start(OpCtx& ctx) -> Task<void> override {
     if constexpr (std::same_as<Input, nova::Events>) {
+      egress_events_ = ctx.make_meter(MeterKind::egress_events);
+      egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+      transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
       auto evaluator = co_await nova::Evaluator::make(args_.message, ctx);
       if (not evaluator) {
         co_return;
@@ -195,6 +198,11 @@ private:
       bytes_write_counter_.add(bytes);
     }
     events_write_counter_.add(1);
+    if constexpr (std::same_as<Input, nova::Events>) {
+      egress_events_.add(uint64_t{1});
+      egress_bytes_.add(static_cast<uint64_t>(bytes));
+      transport_bytes_out_.add(static_cast<uint64_t>(bytes));
+    }
   }
 
   auto drain_inflight(diagnostic_handler& dh) -> Task<void> {
@@ -215,6 +223,9 @@ private:
   std::deque<InflightPublish> inflight_;
   MetricsCounter bytes_write_counter_;
   MetricsCounter events_write_counter_;
+  Meter egress_events_;
+  Meter egress_bytes_;
+  Meter transport_bytes_out_;
 };
 
 } // namespace

@@ -512,6 +512,9 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     auto settings = nova::EventBuilder::Settings{};
     settings.default_schema_name = "tenzir.accept_udp";
     auto builder = nova::EventBuilder::make(std::move(settings), ctx.dh());
@@ -603,6 +606,7 @@ public:
             }
           }
           auto bytes = as_bytes(datagram.payload);
+          transport_bytes_in_.add(bytes.size());
           auto string = std::string_view{
             reinterpret_cast<char const*>(bytes.data()), bytes.size()};
           auto utf8_valid = true;
@@ -617,6 +621,7 @@ public:
               .emit(ctx);
             continue;
           }
+          ingress_bytes_.add(bytes.size());
           {
             auto event = builder_->event();
             if (args_.binary) {
@@ -638,7 +643,7 @@ public:
           }
           if (std::cmp_greater_equal(builder_->length(),
                                      defaults::import::table_slice_size)) {
-            co_await flush_builder(push);
+            co_await flush_builder(push, ctx);
           }
         }
       },
@@ -646,7 +651,7 @@ public:
         if (builder_->length() == 0 or flush.generation != batch_generation_) {
           co_return;
         }
-        co_await flush_builder(push);
+        co_await flush_builder(push, ctx);
       },
       [&](Error error) -> Task<void> {
         cancel_batch_flush();
@@ -790,7 +795,7 @@ private:
     }
   }
 
-  auto flush_builder(Push<nova::Events>& push) -> Task<void> {
+  auto flush_builder(Push<nova::Events>& push, OpCtx&) -> Task<void> {
     if (builder_->length() == 0) {
       co_return;
     }
@@ -799,6 +804,7 @@ private:
     auto const rows = events.active_count();
     co_await push(std::move(events));
     events_read_counter_.add(rows);
+    ingress_events_.add(static_cast<uint64_t>(rows));
   }
 
   AcceptUdpArgs args_;
@@ -810,6 +816,9 @@ private:
   mutable Receiver<Message> message_receiver_;
   Option<folly::CancellationSource> batch_flush_cancel_;
   MetricsCounter events_read_counter_;
+  Meter ingress_bytes_;
+  Meter transport_bytes_in_;
+  Meter ingress_events_;
   uint64_t batch_generation_ = 0;
   bool peer_resolution_warning_emitted_ = false;
 };

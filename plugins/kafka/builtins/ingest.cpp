@@ -331,6 +331,9 @@ public:
         result.schema_name = "tenzir.ingest";
         result.infer_under = "received_at";
         result.operator_name = "ingest";
+        // The endpoint's cluster belongs to the platform, which meters what
+        // arrives there itself.
+        result.internal = true;
         return result;
       }())} {
   }

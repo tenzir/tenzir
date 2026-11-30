@@ -177,6 +177,10 @@ public:
   /// Accounts for `count` emitted events.
   auto count_events(uint64_t count) -> void;
 
+  /// Accounts for the bytes of `events` once they are emitted, so that the
+  /// events that a restore reads again count once.
+  auto count_bytes(std::span<CloudWatchEvent const> events) -> void;
+
   auto snapshot(Serde& serde) -> void;
   auto state() -> OperatorState;
   auto stop() -> void;
@@ -195,6 +199,8 @@ private:
   bool done_ = false;
   MetricsCounter bytes_read_counter_;
   MetricsCounter events_read_counter_;
+  Meter ingress_bytes_;
+  Meter transport_bytes_in_;
 };
 
 /// Batches and writes log events for `to_amazon_cloudwatch`, independent of
@@ -256,6 +262,9 @@ private:
   Semaphore request_slots_{1};
   MetricsCounter bytes_write_counter_;
   MetricsCounter events_write_counter_;
+  Meter egress_events_;
+  Meter egress_bytes_;
+  Meter transport_bytes_out_;
   bool done_ = false;
 };
 
@@ -273,6 +282,7 @@ public:
 
 private:
   CloudWatchReader reader_;
+  Meter ingress_events_;
 };
 
 class ToCloudWatch final : public Operator<table_slice, void> {

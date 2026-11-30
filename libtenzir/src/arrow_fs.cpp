@@ -12,10 +12,10 @@
 #include "tenzir/async/task.hpp"
 #include "tenzir/chunk.hpp"
 #include "tenzir/co_match.hpp"
+#include "tenzir/counting_file.hpp"
 #include "tenzir/detail/assert.hpp"
 #include "tenzir/detail/narrow.hpp"
 #include "tenzir/diagnostics.hpp"
-#include "tenzir/forwarding_file.hpp"
 #include "tenzir/fs_url_template.hpp"
 #include "tenzir/glob.hpp"
 #include "tenzir/nova/bitmap_iteration.hpp"
@@ -70,64 +70,6 @@ auto split_at_first_slash(std::string_view path)
 
 namespace {
 
-/// Account for physical reads, not the size of the logical file.
-class CountingFile final : public ForwardingFile {
-public:
-  CountingFile(std::shared_ptr<arrow::io::RandomAccessFile> file,
-               MetricsCounter counter)
-    : ForwardingFile{std::move(file)}, counter_{std::move(counter)} {
-  }
-
-  auto Read(int64_t size, void* out) -> arrow::Result<int64_t> override {
-    ARROW_ASSIGN_OR_RAISE(auto bytes, ForwardingFile::Read(size, out));
-    counter_.add(detail::narrow<uint64_t>(bytes));
-    return bytes;
-  }
-
-  auto Read(int64_t size)
-    -> arrow::Result<std::shared_ptr<arrow::Buffer>> override {
-    ARROW_ASSIGN_OR_RAISE(auto buffer, ForwardingFile::Read(size));
-    count(buffer);
-    return buffer;
-  }
-
-  auto ReadAt(int64_t offset, int64_t size, void* out)
-    -> arrow::Result<int64_t> override {
-    ARROW_ASSIGN_OR_RAISE(auto bytes,
-                          ForwardingFile::ReadAt(offset, size, out));
-    counter_.add(detail::narrow<uint64_t>(bytes));
-    return bytes;
-  }
-
-  auto ReadAt(int64_t offset, int64_t size)
-    -> arrow::Result<std::shared_ptr<arrow::Buffer>> override {
-    ARROW_ASSIGN_OR_RAISE(auto buffer, ForwardingFile::ReadAt(offset, size));
-    count(buffer);
-    return buffer;
-  }
-
-  auto ReadAsync(arrow::io::IOContext const& ctx, int64_t offset, int64_t size)
-    -> arrow::Future<std::shared_ptr<arrow::Buffer>> override {
-    return ForwardingFile::ReadAsync(ctx, offset, size)
-      .Then([counter
-             = counter_](std::shared_ptr<arrow::Buffer> const& buffer) mutable {
-        if (buffer) {
-          counter.add(detail::narrow<uint64_t>(buffer->size()));
-        }
-        return buffer;
-      });
-  }
-
-private:
-  auto count(std::shared_ptr<arrow::Buffer> const& buffer) -> void {
-    if (buffer) {
-      counter_.add(detail::narrow<uint64_t>(buffer->size()));
-    }
-  }
-
-  MetricsCounter counter_;
-};
-
 constexpr auto extract_root_path(glob const& glob_, std::string const& expanded)
   -> std::string {
   if (not glob_.empty()) {
@@ -154,6 +96,7 @@ template <class Output>
   requires concepts::one_of<Output, table_slice, nova::Events>
 auto FromArrowFsOperator<Output>::start(JobId job, OpCtx& ctx) -> Task<void> {
   job_ = job;
+  transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
   auto resolved = co_await resolve_url(ctx);
   if (not resolved) {
     co_return;
@@ -288,6 +231,7 @@ auto FromArrowFsOperator<Output>::process_task(Any result, Push<Output>&,
         co_return;
       }
       bytes_read_counter_.add(bytes);
+      transport_bytes_in_.add(detail::narrow<uint64_t>(bytes));
       file_state.file.offset += detail::narrow<int64_t>(bytes);
       if (detail::narrow<size_t>(bytes) < read_size) {
         co_await pipe.close();
@@ -834,7 +778,7 @@ auto FromArrowFsOperator<Output>::enqueue_open_handle(OpCtx& ctx) -> void {
     ctx,
     [fs = fs_, path = processing_->file.path,
      file_id = processing_->file.file_id, mtime = processing_->file.mtime,
-     counter = bytes_read_counter_,
+     counter = bytes_read_counter_, transport_bytes_in = transport_bytes_in_,
      checkpointing
      = ctx.checkpoint_settings().is_some()]() mutable -> Task<AwaitResult> {
       auto lookup = [&]() -> Task<arrow::Result<arrow::fs::FileInfo>> {
@@ -886,7 +830,12 @@ auto FromArrowFsOperator<Output>::enqueue_open_handle(OpCtx& ctx) -> void {
       co_return HandleOpen{
         file_id,
         FileHandle{
-          .file = std::make_shared<CountingFile>(std::move(*file), counter),
+          .file = std::make_shared<CountingFile>(
+            std::move(*file),
+            [counter, transport_bytes_in](uint64_t bytes) mutable {
+              counter.add(bytes);
+              transport_bytes_in.add(bytes);
+            }),
           .path = std::move(path),
           .mtime = mtime,
           .size = *size,
@@ -922,6 +871,7 @@ auto ToArrowFsOperator<Input>::setup_args(ToArrowFsArgs&, OpCtx&)
 
 template <class Input>
 auto ToArrowFsOperator<Input>::start(OpCtx& ctx) -> Task<void> {
+  transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
   if (not co_await setup_args(base_args_, ctx)) {
     co_return;
   }
@@ -1186,6 +1136,7 @@ auto ToArrowFsOperator<Input>::process_sub(SubKeyView key, chunk_ptr chunk,
     co_return;
   }
   bytes_written_counter_.add(chunk->size());
+  transport_bytes_out_.add(chunk->size());
   part->stream_bytes += chunk->size();
   const auto can_rotate = template_.has_uuid() and not part->is_rotating;
   const auto max_size = base_args_.max_size ? base_args_.max_size->inner

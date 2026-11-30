@@ -249,6 +249,9 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     if (done_ or remaining_ == uint64_t{0}) {
       done_ = true;
       finished_ = true;
@@ -384,7 +387,10 @@ public:
         if (auto const rows = events.active_count(); rows > 0) {
           events_counter_.add(rows);
           co_await push(std::move(events));
+          ingress_events_.add(static_cast<uint64_t>(rows));
         }
+        // A restore reads a batch again unless its push completed.
+        add_bytes(msg.bytes);
         if (remaining_ == uint64_t{0}) {
           done_ = true;
           runtime_->stop();
@@ -396,6 +402,7 @@ public:
         }
         if (msg.bytes > 0) {
           bytes_counter_.add(msg.bytes);
+          add_bytes(msg.bytes);
         }
         completed_files_digest_ = chain_file_digest(
           completed_files_digest_, msg.file_path, msg.start, msg.length);
@@ -489,6 +496,13 @@ public:
   }
 
 private:
+  /// Counts the bytes of the data files that the scan read. The operator
+  /// parses the files itself, so they are both its ingress and its transport.
+  auto add_bytes(uint64_t bytes) -> void {
+    ingress_bytes_.add(bytes);
+    transport_bytes_in_.add(bytes);
+  }
+
   struct ResumeCursor {
     bool restored = false;
     Option<int64_t> pinned_snapshot_id;
@@ -1013,6 +1027,9 @@ private:
         slots.pop_front();
         auto slot_remaining_skip
           = std::exchange(first_slot, false) ? skip_rows : uint64_t{0};
+        // A file that the scan resumes in counted its bytes before the
+        // checkpoint, with the rows that it emitted then.
+        auto const credit_slot = slot_remaining_skip == 0;
         auto slot_pending_bytes = uint64_t{0};
         auto first_batch = true;
         auto slot_done = false;
@@ -1027,7 +1044,9 @@ private:
           auto const keep_going = co_await co_match(
             std::move(*item),
             [&](SlotBatch batch) -> Task<bool> {
-              slot_pending_bytes += batch.bytes;
+              if (credit_slot) {
+                slot_pending_bytes += batch.bytes;
+              }
               for (auto& warning : batch.warnings) {
                 if (not co_await send(WarningMessage{std::move(warning)})) {
                   co_return false;
@@ -1076,7 +1095,9 @@ private:
                   args_.operator_location);
                 co_return false;
               }
-              slot_pending_bytes += eof.remaining_bytes;
+              if (credit_slot) {
+                slot_pending_bytes += eof.remaining_bytes;
+              }
               co_return co_await send(FileDoneMessage{
                 .bytes = slot_pending_bytes,
                 .file_path = slot->file_path,
@@ -1606,6 +1627,9 @@ private:
   std::unordered_set<std::string> warned_;
   MetricsCounter events_counter_;
   MetricsCounter bytes_counter_;
+  Meter ingress_bytes_;
+  Meter transport_bytes_in_;
+  Meter ingress_events_;
 };
 
 class FromIcebergPlugin final : public virtual OperatorPlugin {

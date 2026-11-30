@@ -669,8 +669,11 @@ namespace {
 /// Counts each message the brokers acknowledged.
 class delivery_counter final : public RdKafka::DeliveryReportCb {
 public:
-  delivery_counter(MetricsCounter bytes, MetricsCounter events)
-    : bytes_{std::move(bytes)}, events_{std::move(events)} {
+  delivery_counter(MetricsCounter bytes, MetricsCounter events,
+                   DeliveryMeters meters)
+    : bytes_{std::move(bytes)},
+      events_{std::move(events)},
+      meters_{std::move(meters)} {
   }
 
   auto dr_cb(RdKafka::Message& message) -> void override {
@@ -679,17 +682,22 @@ public:
     }
     bytes_.add(message.len());
     events_.add(1);
+    meters_.egress_events.add(1);
+    meters_.egress_bytes.add(message.len());
+    meters_.transport_bytes_out.add(message.len());
   }
 
 private:
   MetricsCounter bytes_;
   MetricsCounter events_;
+  DeliveryMeters meters_;
 };
 
 } // namespace
 
 auto count_deliveries(producer_configuration& cfg, MetricsCounter bytes,
-                      MetricsCounter events) -> caf::expected<void> {
+                      MetricsCounter events, DeliveryMeters meters)
+  -> caf::expected<void> {
   TENZIR_ASSERT(cfg.conf);
   // Successful deliveries are what counts, so librdkafka has to report them
   // even if the user asked for error reports only. Nothing else listens.
@@ -700,8 +708,8 @@ auto count_deliveries(producer_configuration& cfg, MetricsCounter bytes,
       ec::unspecified,
       fmt::format("failed to set delivery.report.only.error: {}", errstr));
   }
-  cfg.delivery_callback
-    = std::make_shared<delivery_counter>(std::move(bytes), std::move(events));
+  cfg.delivery_callback = std::make_shared<delivery_counter>(
+    std::move(bytes), std::move(events), std::move(meters));
   if (auto err
       = set_conf_callback(*cfg.conf, "dr_cb", cfg.delivery_callback.get());
       err) {

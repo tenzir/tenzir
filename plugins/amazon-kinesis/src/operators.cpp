@@ -9,6 +9,7 @@
 #include "operators.hpp"
 
 #include <tenzir/as_bytes.hpp>
+#include <tenzir/async.hpp>
 #include <tenzir/aws_iam.hpp>
 #include <tenzir/blob.hpp>
 #include <tenzir/detail/base64.hpp>
@@ -492,6 +493,8 @@ KinesisReader::KinesisReader(FromAmazonKinesisArgs args)
 }
 
 auto KinesisReader::start(OpCtx& ctx) -> Task<void> {
+  ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+  transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
   client_ = co_await make_kinesis_http_client(args_.aws_region, args_.aws_iam,
                                               args_.endpoint, ctx);
   if (not client_) {
@@ -765,6 +768,15 @@ auto KinesisReader::count_events(uint64_t count) -> void {
   events_read_counter_.add(count);
 }
 
+auto KinesisReader::count_bytes(std::span<ReadRecord const> records) -> void {
+  auto bytes = uint64_t{0};
+  for (const auto& record : records) {
+    bytes += record.message.size();
+  }
+  ingress_bytes_.add(bytes);
+  transport_bytes_in_.add(bytes);
+}
+
 auto KinesisReader::all_shards_finished() const -> bool {
   // Exit once every shard has either closed or caught up with the stream
   // tip. Both flags are monotone and only set when the shard's own loop has
@@ -805,6 +817,9 @@ KinesisWriter::KinesisWriter(ToAmazonKinesisArgs const& args)
 }
 
 auto KinesisWriter::start(OpCtx& ctx) -> Task<void> {
+  egress_events_ = ctx.make_meter(MeterKind::egress_events);
+  egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+  transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
   client_
     = co_await make_kinesis_http_client(aws_region_, aws_iam_, endpoint_, ctx);
   if (not client_) {
@@ -1000,6 +1015,9 @@ auto KinesisWriter::flush(OpCtx& ctx) -> Task<void> {
 auto KinesisWriter::handle_send_report(SendReport report, OpCtx& ctx) -> void {
   bytes_write_counter_.add(report.bytes);
   events_write_counter_.add(report.events);
+  egress_events_.add(static_cast<uint64_t>(report.events));
+  egress_bytes_.add(static_cast<uint64_t>(report.bytes));
+  transport_bytes_out_.add(static_cast<uint64_t>(report.bytes));
   TENZIR_ASSERT(pending_reports_ > 0);
   --pending_reports_;
   if (not report.errors.empty()) {
@@ -1118,6 +1136,7 @@ auto FromAmazonKinesis::process_task(Any result, Push<table_slice>& push,
     co_await push(std::move(slice));
     reader_.count_events(rows);
   }
+  reader_.count_bytes(records);
 }
 
 auto FromAmazonKinesis::state() -> OperatorState {
@@ -1135,6 +1154,7 @@ FromAmazonKinesisEvents::FromAmazonKinesisEvents(FromAmazonKinesisArgs args)
 }
 
 auto FromAmazonKinesisEvents::start(OpCtx& ctx) -> Task<void> {
+  ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
   co_await reader_.start(ctx);
 }
 
@@ -1160,6 +1180,8 @@ auto FromAmazonKinesisEvents::process_task(Any result, Push<nova::Events>& push,
     std::move(data), nova::storage::BitMap{rows, true},
     nova::Events::Meta::make_empty(rows, "tenzir.amazon_kinesis")});
   reader_.count_events(detail::narrow<uint64_t>(rows));
+  reader_.count_bytes(records);
+  ingress_events_.add(detail::narrow<uint64_t>(rows));
 }
 
 auto FromAmazonKinesisEvents::state() -> OperatorState {

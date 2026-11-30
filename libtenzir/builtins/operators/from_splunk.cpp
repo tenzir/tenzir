@@ -8,6 +8,7 @@
 
 #include "tenzir/arc.hpp"
 #include "tenzir/argument_parser2.hpp"
+#include "tenzir/async.hpp"
 #include "tenzir/async/task.hpp"
 #include "tenzir/checked_math.hpp"
 #include "tenzir/co_match.hpp"
@@ -694,13 +695,14 @@ auto run_spl2_job(HttpPool& pool, std::string_view prefix, std::string body,
 
 // Streams the Splunk export response and forwards results through the queue.
 // Runs detached from the operator, so it must not touch the operator or its
-// diagnostic handler.
+// diagnostic handler. Counts only the frames that carry results, as both
+// ingress and transport.
 auto run_export_request_events(
   std::string url, std::string target, std::string body,
   std::vector<http::Header> headers, HttpPoolConfig config,
   Arc<EventStreamQueue> queue,
-  folly::Executor::KeepAlive<folly::IOExecutor> executor, bool raw, bool spl2)
-  -> Task<void> {
+  folly::Executor::KeepAlive<folly::IOExecutor> executor, bool raw, bool spl2,
+  Meter ingress_bytes, Meter transport_bytes_in) -> Task<void> {
   auto success = false;
   auto stopped = false;
   auto error_body = std::string{};
@@ -754,6 +756,10 @@ auto run_export_request_events(
     if (result) {
       if (auto values
           = std::move(result->data).get_alternative<nova::Record>()) {
+        // Only frames with results count. Messages, progress, and other
+        // envelopes do not.
+        ingress_bytes.add(line.size());
+        transport_bytes_in.add(line.size());
         records.push_back(std::move(values->data));
       }
     }
@@ -856,6 +862,9 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     events_read_
       = ctx.make_counter(MetricsLabel{"operator", "from_splunk"},
                          MetricsDirection::read, MetricsVisibility::external_,
@@ -922,21 +931,23 @@ public:
                                    std::move(latest))
                   : make_form_body(args_, query_->search, std::move(earliest),
                                    std::move(latest));
-    ctx.spawn_task([url = std::move(url), target = std::move(*target),
-                    body = std::move(body),
-                    headers = std::move(resolved_headers),
-                    config = std::move(*config), queue = std::move(queue),
-                    executor = ctx.io_executor(), raw = args_.raw.is_some(),
-                    spl2 = args_.spl2.is_some(),
-                    cancel = cancel_.getToken()]() mutable -> Task<void> {
-      auto token = folly::cancellation_token_merge(
-        co_await folly::coro::co_current_cancellation_token, cancel);
-      co_await folly::coro::co_withCancellation(
-        token, run_export_request_events(std::move(url), std::move(target),
-                                         std::move(body), std::move(headers),
-                                         std::move(config), std::move(queue),
-                                         std::move(executor), raw, spl2));
-    });
+    ctx.spawn_task(
+      [url = std::move(url), target = std::move(*target),
+       body = std::move(body), headers = std::move(resolved_headers),
+       config = std::move(*config), queue = std::move(queue),
+       executor = ctx.io_executor(), raw = args_.raw.is_some(),
+       spl2 = args_.spl2.is_some(), cancel = cancel_.getToken(),
+       ingress_bytes = ingress_bytes_,
+       transport_bytes_in = transport_bytes_in_]() mutable -> Task<void> {
+        auto token = folly::cancellation_token_merge(
+          co_await folly::coro::co_current_cancellation_token, cancel);
+        co_await folly::coro::co_withCancellation(
+          token, run_export_request_events(
+                   std::move(url), std::move(target), std::move(body),
+                   std::move(headers), std::move(config), std::move(queue),
+                   std::move(executor), raw, spl2, std::move(ingress_bytes),
+                   std::move(transport_bytes_in)));
+      });
   }
 
   auto await_task(diagnostic_handler& dh) const -> Task<Any> override {
@@ -1069,8 +1080,10 @@ public:
                      nova::Events::Meta::make_empty(length, "tenzir.splunk")};
     events
       = pushdown::apply_layout(std::move(events), query_->layout, ctx.dh());
-    events_read_.add(events.active_count());
+    auto const rows = static_cast<uint64_t>(events.active_count());
     co_await push(std::move(events));
+    events_read_.add(rows);
+    ingress_events_.add(rows);
   }
 
   auto state() -> OperatorState override {
@@ -1150,6 +1163,9 @@ private:
   bool sentinel_seen_ = false;
   folly::CancellationSource cancel_;
   MetricsCounter events_read_;
+  Meter ingress_bytes_;
+  Meter transport_bytes_in_;
+  Meter ingress_events_;
   bool done_ = false;
 };
 

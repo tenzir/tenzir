@@ -20,6 +20,7 @@
 #include <tenzir/detail/coding.hpp>
 #include <tenzir/detail/string.hpp>
 #include <tenzir/error.hpp>
+#include <tenzir/metered_push.hpp>
 #include <tenzir/module.hpp>
 #include <tenzir/multi_series_builder.hpp>
 #include <tenzir/multi_series_builder_argument_parser.hpp>
@@ -466,6 +467,8 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     quoting_ = detail::quoting_escaping_policy{.unescape_operation = unescape};
     dh_.emplace(std::in_place, ctx.dh(), [this](diagnostic d) {
       if (args_.operator_location and not d.has_location()) {
@@ -499,13 +502,15 @@ public:
     co_return {};
   }
 
-  auto process_task(Any, Push<nova::Events>& push, OpCtx&)
+  auto process_task(Any, Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     co_await maybe_emit_ready(push);
   }
 
-  auto process(chunk_ptr input, Push<nova::Events>& push, OpCtx&)
+  auto process(chunk_ptr input, Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     if (not builder_) {
       co_return;
     }
@@ -513,6 +518,7 @@ public:
       co_await maybe_emit_ready(push);
       co_return;
     }
+    ingress_bytes_.add(input->size());
     auto const* begin = reinterpret_cast<char const*>(input->data());
     auto const* const end = begin + input->size();
     if (ended_on_carriage_return_ and *begin == '\n') {
@@ -546,8 +552,9 @@ public:
     co_await maybe_emit_ready(push);
   }
 
-  auto finalize(Push<nova::Events>& push, OpCtx&)
+  auto finalize(Push<nova::Events>& downstream, OpCtx&)
     -> Task<FinalizeBehavior> override {
+    auto push = IngressPush{downstream, ingress_events_};
     if (builder_ and not buffer_.empty()) {
       process_line(buffer_);
       buffer_.clear();
@@ -556,8 +563,9 @@ public:
     co_return FinalizeBehavior::done;
   }
 
-  auto prepare_snapshot(Push<nova::Events>& push, OpCtx&)
+  auto prepare_snapshot(Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     co_await emit_finished(push);
   }
 
@@ -607,6 +615,8 @@ private:
   Option<Box<transforming_diagnostic_handler>> dh_;
   Option<nova::EventBuilder> builder_;
   BatchTimeout timeout_;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 class read_leef final : public virtual operator_factory_plugin,

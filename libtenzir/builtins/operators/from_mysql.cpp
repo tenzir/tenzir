@@ -1112,6 +1112,19 @@ struct query_config {
   std::vector<std::string> exact = {};
 };
 
+/// Events that a query read, with the payload size of the row packet that
+/// each of them came from.
+struct query_batch {
+  nova::Events events;
+  std::vector<uint64_t> row_bytes;
+};
+
+/// The size of a packet with `payload` bytes on the wire, with the header of
+/// every frame that it spans.
+auto packet_wire_size(uint64_t payload) -> uint64_t {
+  return payload + 4 * (payload / max_packet_size + 1);
+}
+
 using result_row = std::vector<Option<std::string>>;
 using prepared_param
   = std::variant<std::monostate, std::string, int64_t, uint64_t>;
@@ -1570,7 +1583,7 @@ public:
   }
 
   /// Execute query and stream results as events.
-  auto query(query_config cfg) -> AsyncGenerator<MysqlResult<nova::Events>> {
+  auto query(query_config cfg) -> AsyncGenerator<MysqlResult<query_batch>> {
     auto columns_result = co_await start_query(cfg.sql);
     if (columns_result.is_err()) {
       co_yield Err{std::move(columns_result).unwrap_err()};
@@ -1586,6 +1599,7 @@ public:
     }
     // Stream rows, building batches.
     auto builder = nova::ArrayBuilder<nova::Record>{};
+    auto row_bytes = std::vector<uint64_t>{};
     auto row_count = int64_t{0};
     while (true) {
       auto row_packet_result = co_await read_next_row_packet();
@@ -1597,17 +1611,19 @@ public:
       if (not maybe_row_packet) {
         break;
       }
-      // Parse row into builder.
       parse_row_into_builder(*maybe_row_packet, columns, builder);
+      row_bytes.push_back(maybe_row_packet->size());
       ++row_count;
       if (row_count >= cfg.batch_size) {
-        co_yield finish_events(builder, cfg.schema_name);
+        co_yield query_batch{finish_events(builder, cfg.schema_name),
+                             std::exchange(row_bytes, {})};
         builder = nova::ArrayBuilder<nova::Record>{};
         row_count = 0;
       }
     }
     if (row_count > 0) {
-      co_yield finish_events(builder, cfg.schema_name);
+      co_yield query_batch{finish_events(builder, cfg.schema_name),
+                           std::move(row_bytes)};
     }
   }
 
@@ -1825,9 +1841,15 @@ private:
 
   /// Arranges rows read from MySQL as the stages that the query computes
   /// produce them, and emits those that a restored read did not emit before.
-  auto emit(nova::Events output, Push<nova::Events>& push, OpCtx& ctx)
+  ///
+  /// Only the row packets of what it emits count, so the rows that a
+  /// restored read leaves out are not counted again, and neither are the
+  /// handshake, the metadata, or the queries that plan the read.
+  auto emit(query_batch batch, Push<nova::Events>& push, OpCtx& ctx)
     -> Task<void> {
+    auto output = std::move(batch.events);
     events_read_counter_.add(detail::narrow<uint64_t>(output.length()));
+    auto const read = detail::narrow<uint64_t>(output.active_count());
     output = pushdown::skip_rows(std::move(output), skip_);
     auto const rows = detail::narrow<uint64_t>(output.active_count());
     if (rows == 0) {
@@ -1836,8 +1858,18 @@ private:
     if (not live_) {
       emitted_ += rows;
     }
+    // The rows left out are the first ones of the batch.
+    auto payload_bytes = uint64_t{0};
+    auto wire_bytes = uint64_t{0};
+    for (auto bytes : std::span{batch.row_bytes}.subspan(read - rows)) {
+      payload_bytes += bytes;
+      wire_bytes += packet_wire_size(bytes);
+    }
     output = pushdown::apply_layout(std::move(output), layout_, ctx.dh());
     co_await push(std::move(output));
+    ingress_events_.add(rows);
+    ingress_bytes_.add(payload_bytes);
+    transport_bytes_in_.add(wire_bytes);
   }
 
   /// Runs the query that the operator generated, and logs it without its
@@ -2206,6 +2238,9 @@ private:
 
 public:
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     // A read that completed must not run again after a restore.
     if (done_) {
       co_return;
@@ -2456,6 +2491,9 @@ private:
   bool has_client_ = false;
   MetricsCounter bytes_read_counter_;
   MetricsCounter events_read_counter_;
+  Meter ingress_bytes_;
+  Meter transport_bytes_in_;
+  Meter ingress_events_;
   std::string query_;
   std::string schema_name_;
   std::string table_name_;

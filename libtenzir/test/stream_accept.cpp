@@ -140,6 +140,10 @@ struct FakeAccept {
     return {"operator", "fake_accept"};
   }
 
+  auto meter_labels(AcceptedInfo const&) const -> std::vector<MetricsLabel> {
+    return {};
+  }
+
   auto emit_accept_warning(folly::AsyncSocketException const&,
                            diagnostic_handler&) const -> void {
   }

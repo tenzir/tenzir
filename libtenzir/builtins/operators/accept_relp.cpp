@@ -109,6 +109,8 @@ struct RelpFrame {
   uint32_t transaction_id;
   std::string command;
   std::string data;
+  /// The size of the frame as it arrived, header and trailer included.
+  size_t size = 0;
 };
 
 struct RelpPerformanceStats {
@@ -323,10 +325,16 @@ public:
         co_return Err{std::string{"missing RELP frame trailer"}};
       }
     }
+    // The header fields with their delimiters, and the payload with its
+    // trailer.
+    auto const size = transaction_text.size() + 1 + command.size() + 1
+                      + length_text.size() + 1
+                      + (*data_length > 0 ? *data_length + 1 : 0);
     co_return Option<RelpFrame>{RelpFrame{
       .transaction_id = *transaction_id,
       .command = std::move(command),
       .data = std::move(payload),
+      .size = size,
     }};
   }
 
@@ -482,6 +490,8 @@ auto next_transaction_id(uint32_t transaction_id) -> uint32_t {
 struct SyslogMessage {
   std::string payload;
   uint32_t transaction_id;
+  /// The size of the frame that carried the message.
+  size_t frame_size = 0;
 };
 
 struct SyslogBatch {
@@ -934,6 +944,7 @@ private:
         pending.push_back(SyslogMessage{
           .payload = std::move(frame->data),
           .transaction_id = frame->transaction_id,
+          .frame_size = frame->size,
         });
         if (pending.size() >= ingress_batch_size
             or not reader.has_complete_frame()) {
@@ -1129,6 +1140,9 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     auto bind_endpoint = Endpoint{};
     auto parsed = parsers::endpoint(args_.endpoint.inner, bind_endpoint)
                   and bind_endpoint.port;
@@ -1217,6 +1231,10 @@ public:
               .emit(ctx);
             continue;
           }
+          // Only syslog payloads become events, and only the frames that
+          // carry them count as transport, not the other commands.
+          ingress_bytes_.add(msg.payload.size());
+          transport_bytes_in_.add(msg.frame_size);
           auto event = builder_.record();
           event.field("data").data(std::string_view{msg.payload});
           auto peer = event.field("peer").record();
@@ -1235,7 +1253,7 @@ public:
             schedule_batch_flush(ctx);
           }
           if (builder_.length() >= event_batch_size) {
-            co_await flush_builder(push);
+            co_await flush_builder(push, ctx);
           }
         }
       },
@@ -1243,11 +1261,11 @@ public:
         if (builder_.length() == 0 or flush.generation != batch_generation_) {
           co_return;
         }
-        co_await flush_builder(push);
+        co_await flush_builder(push, ctx);
       },
       [&](AcceptLoopFinished) -> Task<void> {
         cancel_batch_flush();
-        co_await flush_builder(push);
+        co_await flush_builder(push, ctx);
         lifecycle_ = Lifecycle::done;
       });
   }
@@ -1532,6 +1550,7 @@ private:
         pending.push_back(SyslogMessage{
           .payload = std::move(frame->data),
           .transaction_id = frame->transaction_id,
+          .frame_size = frame->size,
         });
         if (pending.size() >= ingress_batch_size
             or not reader.has_complete_frame()) {
@@ -1610,7 +1629,7 @@ private:
     }
   }
 
-  auto flush_builder(Push<nova::Events>& push) -> Task<void> {
+  auto flush_builder(Push<nova::Events>& push, OpCtx&) -> Task<void> {
     if (builder_.length() == 0) {
       co_return;
     }
@@ -1621,8 +1640,10 @@ private:
     auto events = nova::Events{
       std::move(data), nova::storage::BitMap{rows, true},
       nova::Events::Meta::make_empty(rows, "tenzir.accept_relp")};
-    events_read_counter_.add(events.active_count());
+    auto const count = static_cast<uint64_t>(events.active_count());
     co_await push(std::move(events));
+    events_read_counter_.add(count);
+    ingress_events_.add(count);
   }
 
   static auto
@@ -1715,6 +1736,9 @@ private:
   std::shared_ptr<folly::SSLContext> tls_context_;
   metric_handler tcp_metrics_ = {};
   MetricsCounter events_read_counter_;
+  Meter ingress_bytes_;
+  Meter transport_bytes_in_;
+  Meter ingress_events_;
   uint64_t batch_generation_ = 0;
   Lifecycle lifecycle_ = Lifecycle::starting;
 };

@@ -12,6 +12,7 @@
 #include "cloudwatch/request_plan.hpp"
 
 #include <tenzir/as_bytes.hpp>
+#include <tenzir/async.hpp>
 #include <tenzir/async/task.hpp>
 #include <tenzir/aws_iam.hpp>
 #include <tenzir/detail/eval_as.hpp>
@@ -925,6 +926,8 @@ auto CloudWatchReader::snapshot(Serde& serde) -> void {
 }
 
 auto CloudWatchReader::start(OpCtx& ctx) -> Task<void> {
+  ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+  transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
   mode_ = from_mode(args_);
   request_
     = pushdown::replan(cloudwatch_planner(args_), args_.optimization.stages());
@@ -1159,6 +1162,16 @@ auto CloudWatchReader::count_events(uint64_t count) -> void {
   events_read_counter_.add(count);
 }
 
+auto CloudWatchReader::count_bytes(std::span<CloudWatchEvent const> events)
+  -> void {
+  auto bytes = uint64_t{0};
+  for (auto const& event : events) {
+    bytes += event.message.size();
+  }
+  ingress_bytes_.add(bytes);
+  transport_bytes_in_.add(bytes);
+}
+
 auto CloudWatchReader::state() -> OperatorState {
   return done_ ? OperatorState::done : OperatorState::normal;
 }
@@ -1180,6 +1193,9 @@ CloudWatchWriter::CloudWatchWriter(ToCloudWatchArgs const& args)
 }
 
 auto CloudWatchWriter::start(OpCtx& ctx) -> Task<void> {
+  egress_events_ = ctx.make_meter(MeterKind::egress_events);
+  egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+  transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
   if (args_.method.inner == "hlc") {
     method_ = ToMethod::hlc;
   } else if (args_.method.inner == "ndjson") {
@@ -1364,6 +1380,9 @@ auto CloudWatchWriter::handle_send_report(ToCloudWatchSendReport report,
   }
   bytes_write_counter_.add(report.bytes);
   events_write_counter_.add(report.events);
+  egress_events_.add(static_cast<uint64_t>(report.events));
+  egress_bytes_.add(static_cast<uint64_t>(report.bytes));
+  transport_bytes_out_.add(static_cast<uint64_t>(report.bytes));
   TENZIR_ASSERT(pending_reports_ > 0);
   --pending_reports_;
   done_ = done_ or report.failed;
@@ -1467,6 +1486,7 @@ auto FromCloudWatchEvents::snapshot(Serde& serde) -> void {
 }
 
 auto FromCloudWatchEvents::start(OpCtx& ctx) -> Task<void> {
+  ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
   co_await reader_.start(ctx);
 }
 
@@ -1488,6 +1508,8 @@ auto FromCloudWatchEvents::process_task(Any result, Push<nova::Events>& push,
     nova::Events{std::move(data), nova::storage::BitMap{rows, true},
                  nova::Events::Meta::make_empty(rows, "tenzir.cloudwatch")});
   reader_.count_events(detail::narrow<uint64_t>(rows));
+  reader_.count_bytes(events);
+  ingress_events_.add(detail::narrow<uint64_t>(rows));
 }
 
 auto FromCloudWatchEvents::state() -> OperatorState {

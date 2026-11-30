@@ -38,6 +38,7 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
     if (not co_await impl_.prepare(ctx)) {
       finish();
       co_return;
@@ -211,6 +212,7 @@ private:
         co_await folly::coro::co_withExecutor(transport_evb,
                                               transport_->write(data));
         bytes_write_counter_.add(chunk->size());
+        transport_bytes_out_.add(chunk->size());
         co_return;
       } catch (folly::AsyncSocketException const& ex) {
         impl_.emit_write_warning(ex, ctx.dh());
@@ -239,6 +241,7 @@ private:
   Option<folly::coro::Transport> transport_;
   MetricsCounter bytes_write_counter_;
   MetricsCounter events_write_counter_;
+  Meter transport_bytes_out_;
   Lifecycle lifecycle_ = Lifecycle::running;
 };
 

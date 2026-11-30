@@ -168,6 +168,11 @@ public:
                             std::string_view connector) -> MetricsCounter
     = 0;
 
+  /// Returns the meters of the run, if what operators emit is collected.
+  virtual auto meters() const -> Option<Arc<PipelineMeters>> {
+    return None{};
+  }
+
   /// Returns whether the pipeline is hidden.
   virtual auto is_hidden() const -> bool = 0;
 
@@ -256,7 +261,8 @@ public:
 /// and then call this primitive.
 ///
 /// Channel kinds are determined during planning and executed unchanged.
-/// An existing registration must refer to the same shared plan.
+/// An existing registration must refer to the same shared plan. `boundary`
+/// tells what the plan's input and output mean for metering.
 template <class Input, class Output>
 auto drive_plan(Arc<ir::Plan const> plan,
                 Box<Pull<OperatorMsg<Input>>> pull_upstream,
@@ -264,8 +270,8 @@ auto drive_plan(Arc<ir::Plan const> plan,
                 Receiver<FromControl> from_control,
                 Sender<ToControl> to_control, PipeId id, ExecCtx& exec_ctx,
                 caf::actor_system& sys, DiagHandler& dh,
-                Option<Ref<PlanRegistration>> registration = None{})
-  -> Task<void>;
+                Option<Ref<PlanRegistration>> registration = None{},
+                MeterBoundary boundary = {}) -> Task<void>;
 
 enum class PlanCompletion { completed, stopped };
 

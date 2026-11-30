@@ -56,6 +56,7 @@
 #include "tenzir/ir.hpp"
 #include "tenzir/nova/events.hpp"
 #include "tenzir/pipeline_identity.hpp"
+#include "tenzir/pipeline_meters.hpp"
 #include "tenzir/pipeline_metrics.hpp"
 #include "tenzir/ref.hpp"
 #include "tenzir/result.hpp"
@@ -195,10 +196,13 @@ public:
   /// When the pipeline completes, `finish_sub` is called.
   ///
   /// Channel kinds are determined by the plan and are not changed at runtime.
+  ///
+  /// The `meter_labels` apply to every meter of the subpipeline's operators,
+  /// unless a meter replaces one of them when it adds.
   virtual auto
   spawn_sub(SubKey key, ir::Plan plan,
-            DiagnosticBehavior diag_behavior = DiagnosticBehavior::Unchanged)
-    -> Task<AnySubHandle&>
+            DiagnosticBehavior diag_behavior = DiagnosticBehavior::Unchanged,
+            std::vector<MetricsLabel> meter_labels = {}) -> Task<AnySubHandle&>
     = 0;
 
   /// Instantiate `pipe` for element type `Input` and spawn it as a
@@ -208,14 +212,15 @@ public:
   template <class Input>
   auto plan_and_spawn_sub(SubKey key, ir::pipeline pipe,
                           DiagnosticBehavior diag_behavior
-                          = DiagnosticBehavior::Unchanged)
+                          = DiagnosticBehavior::Unchanged,
+                          std::vector<MetricsLabel> meter_labels = {})
     -> Task<Option<AnySubHandle&>> {
     auto plan = ir::make_plan(std::move(pipe), tag_v<Input>, *this);
     if (not plan) {
       co_return None{};
     }
     co_return co_await spawn_sub(std::move(key), std::move(*plan),
-                                 diag_behavior);
+                                 diag_behavior, std::move(meter_labels));
   }
 
   virtual auto get_sub(SubKeyView key) -> Option<AnySubHandle&> = 0;
@@ -255,6 +260,17 @@ public:
                           MetricsVisibility visibility, MetricsUnit type)
     -> MetricsGauge
     = delete;
+
+  /// Returns a meter of the given kind, which counts under the operator's
+  /// name. The given labels replace those with the same key that the
+  /// subpipelines around the operator carry. Make the meters an operator needs
+  /// in `start` and keep them as members, rather than making one for every
+  /// measurement.
+  virtual auto make_meter(MeterKind kind, std::span<MetricsLabel const> labels
+                                          = {}) -> Meter {
+    TENZIR_UNUSED(kind, labels);
+    return Meter{};
+  }
 
   /// Returns the metrics receiver actor handle, if available.
   virtual auto metrics_receiver() const -> metrics_receiver_actor = 0;

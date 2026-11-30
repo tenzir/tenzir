@@ -17,9 +17,11 @@
 #include <tenzir/async/blocking_executor.hpp>
 #include <tenzir/async/bounded_queue.hpp>
 #include <tenzir/chunk.hpp>
+#include <tenzir/counting_file.hpp>
 #include <tenzir/defaults.hpp>
 #include <tenzir/detail/enum.hpp>
 #include <tenzir/detail/narrow.hpp>
+#include <tenzir/metered_push.hpp>
 #include <tenzir/nova/arrow_import.hpp>
 #include <tenzir/nova/arrow_metadata.hpp>
 #include <tenzir/operator_plugin.hpp>
@@ -324,6 +326,8 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     if (remaining_ == uint64_t{0}) {
       co_return;
     }
@@ -345,11 +349,13 @@ public:
     if (remaining_ == uint64_t{0} or not input or input->size() == 0) {
       co_return;
     }
+    ingress_bytes_.add(input->size());
     chunks_.push_back(std::move(input));
   }
 
-  auto finalize(Push<nova::Events>& push, OpCtx& ctx)
+  auto finalize(Push<nova::Events>& downstream, OpCtx& ctx)
     -> Task<FinalizeBehavior> override {
+    auto push = IngressPush{downstream, ingress_events_};
     if (remaining_ == uint64_t{0}) {
       co_return FinalizeBehavior::done;
     }
@@ -521,6 +527,8 @@ private:
   }
 
   std::vector<chunk_ptr> chunks_;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 /// Where a scan stands, for resuming it after a restart.
@@ -855,6 +863,12 @@ public:
   explicit ReadParquetFile(ReadParquetArgs args) : args_{std::move(args)} {
   }
 
+  auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
+    co_return;
+  }
+
   auto process(FileHandle input, Push<nova::Events>&, OpCtx& ctx)
     -> Task<void> override {
     TENZIR_ASSERT(not received_, "expected a single file");
@@ -873,7 +887,13 @@ public:
       co_return;
     }
     auto scan = Box<ParquetScan>{std::in_place, std::move(args_)};
-    auto opened = co_await scan->open(std::move(input.file), position_, ctx);
+    // The ingress of a file is what is read of it, which for a format with
+    // random access can be far less than all of it.
+    auto file = std::make_shared<CountingFile>(
+      std::move(input.file), [ingress_bytes = ingress_bytes_](uint64_t bytes) {
+        ingress_bytes.add(bytes);
+      });
+    auto opened = co_await scan->open(std::move(file), position_, ctx);
     if (not opened) {
       done_ = true;
       co_return;
@@ -887,8 +907,9 @@ public:
     co_return Step{std::move(scan), std::move(batch)};
   }
 
-  auto process_task(Any result, Push<nova::Events>& push, OpCtx&)
+  auto process_task(Any result, Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     auto step = std::move(result).as<Step>();
     if (not step.batch) {
       done_ = true;
@@ -935,6 +956,8 @@ private:
   bool done_ = false;
   bool received_ = false;
   mutable Box<BoundedQueue<Box<ParquetScan>>> pending_{std::in_place, 1};
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 // Preserve the pre-Nova reader independently so it can be deleted as a unit.

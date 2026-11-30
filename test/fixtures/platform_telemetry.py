@@ -55,16 +55,26 @@ def _check(requests: list[tuple[str, dict[str, Any]]], errors: list[str]) -> Non
     assert len(unique) < len(requests), "503 did not trigger a retry"
     batches = [batch for _, batch in requests]
     short = [batch for _, batch in unique.values()]
-    sources = [
-        flow
+    meters = [
+        entry
         for batch in short
         for sample in batch["pipelines"]
         if sample["pipelineId"] == "short"
-        for flow in sample["sources"]
+        for entry in sample["meters"]
     ]
-    assert sum(flow["events"] for flow in sources) == 2, sources
-    assert sum(flow["bytes"] for flow in sources) == 6, sources
-    assert all(flow["connector"] == "from_stdin" for flow in sources), sources
+    # The source reports what it took in, and the reader what it parsed.
+    read_from = {
+        entry["connector"]
+        for entry in meters
+        if entry["transportBytesIn"] or entry["ingressEvents"]
+    }
+    assert read_from == {"from_stdin", "read_json"}, meters
+    taken = [entry for entry in meters if entry["connector"] == "from_stdin"]
+    read = [entry for entry in meters if entry["connector"] == "read_json"]
+    assert sum(entry["transportBytesIn"] for entry in taken) == 6, meters
+    assert sum(entry["ingressEvents"] for entry in taken) == 0, meters
+    assert sum(entry["ingressEvents"] for entry in read) == 2, meters
+    assert sum(entry["ingressBytes"] for entry in read) == 6, meters
     diagnostics = [d for batch in batches for d in batch["diagnostics"]]
     compile_errors = [d for d in diagnostics if d["pipelineId"] == "compile-failure"]
     assert compile_errors and compile_errors[0]["severity"] == "error"

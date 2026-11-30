@@ -839,21 +839,84 @@ auto parse_pipeline_id(simdjson::dom::element value)
   return PipelineId::make(std::move(raw));
 }
 
-auto parse_connector_flow(simdjson::dom::element value)
-  -> Result<ConnectorFlow, ParseError> {
-  TRY(auto object, api::object_of(value, "ConnectorFlow"));
+auto parse_label(simdjson::dom::element value) -> Result<Label, ParseError> {
+  TRY(auto object, api::object_of(value, "Label"));
 
-  TRY(auto connector_raw, api::field(object, "connector", "ConnectorFlow"));
-  TRY(auto connector, api::string_of(connector_raw, "ConnectorFlow.connector"));
+  TRY(auto key_raw, api::field(object, "key", "Label"));
+  TRY(auto key, api::string_of(key_raw, "Label.key"));
 
-  TRY(auto events_raw, api::field(object, "events", "ConnectorFlow"));
-  TRY(auto events, parse_telemetry_count(events_raw));
+  TRY(auto value_field_raw, api::field(object, "value", "Label"));
+  TRY(auto value_field, api::string_of(value_field_raw, "Label.value"));
 
-  TRY(auto bytes_raw, api::field(object, "bytes", "ConnectorFlow"));
-  TRY(auto bytes, parse_telemetry_count(bytes_raw));
+  return Label{std::move(key), std::move(value_field)};
+}
 
-  return ConnectorFlow{std::move(connector), std::move(events),
-                       std::move(bytes)};
+auto parse_connector_meters(simdjson::dom::element value)
+  -> Result<ConnectorMeters, ParseError> {
+  TRY(auto object, api::object_of(value, "ConnectorMeters"));
+
+  TRY(auto connector_raw, api::field(object, "connector", "ConnectorMeters"));
+  TRY(auto connector,
+      api::string_of(connector_raw, "ConnectorMeters.connector"));
+
+  TRY(auto labels_raw, api::field(object, "labels", "ConnectorMeters"));
+  auto labels = std::vector<Label>{};
+  auto labels_array = simdjson::dom::array{};
+  if (labels_raw.get_array().get(labels_array) != simdjson::SUCCESS) {
+    return Err{ParseError{"ConnectorMeters.labels", "expected an array"}};
+  }
+  for (auto labels_item : labels_array) {
+    TRY(auto labels_decoded, parse_label(labels_item));
+    labels.push_back(std::move(labels_decoded));
+  }
+
+  TRY(auto transport_bytes_in_raw,
+      api::field(object, "transportBytesIn", "ConnectorMeters"));
+  TRY(auto transport_bytes_in, parse_telemetry_count(transport_bytes_in_raw));
+
+  TRY(auto transport_bytes_out_raw,
+      api::field(object, "transportBytesOut", "ConnectorMeters"));
+  TRY(auto transport_bytes_out, parse_telemetry_count(transport_bytes_out_raw));
+
+  TRY(auto ingress_bytes_raw,
+      api::field(object, "ingressBytes", "ConnectorMeters"));
+  TRY(auto ingress_bytes, parse_telemetry_count(ingress_bytes_raw));
+
+  TRY(auto ingress_events_raw,
+      api::field(object, "ingressEvents", "ConnectorMeters"));
+  TRY(auto ingress_events, parse_telemetry_count(ingress_events_raw));
+
+  TRY(auto egress_bytes_raw,
+      api::field(object, "egressBytes", "ConnectorMeters"));
+  TRY(auto egress_bytes, parse_telemetry_count(egress_bytes_raw));
+
+  TRY(auto egress_events_raw,
+      api::field(object, "egressEvents", "ConnectorMeters"));
+  TRY(auto egress_events, parse_telemetry_count(egress_events_raw));
+
+  TRY(auto internal_bytes_in_raw,
+      api::field(object, "internalBytesIn", "ConnectorMeters"));
+  TRY(auto internal_bytes_in, parse_telemetry_count(internal_bytes_in_raw));
+
+  TRY(auto internal_events_in_raw,
+      api::field(object, "internalEventsIn", "ConnectorMeters"));
+  TRY(auto internal_events_in, parse_telemetry_count(internal_events_in_raw));
+
+  TRY(auto internal_bytes_out_raw,
+      api::field(object, "internalBytesOut", "ConnectorMeters"));
+  TRY(auto internal_bytes_out, parse_telemetry_count(internal_bytes_out_raw));
+
+  TRY(auto internal_events_out_raw,
+      api::field(object, "internalEventsOut", "ConnectorMeters"));
+  TRY(auto internal_events_out, parse_telemetry_count(internal_events_out_raw));
+
+  return ConnectorMeters{
+    std::move(connector),          std::move(labels),
+    std::move(transport_bytes_in), std::move(transport_bytes_out),
+    std::move(ingress_bytes),      std::move(ingress_events),
+    std::move(egress_bytes),       std::move(egress_events),
+    std::move(internal_bytes_in),  std::move(internal_events_in),
+    std::move(internal_bytes_out), std::move(internal_events_out)};
 }
 
 auto TelemetrySeconds::make(double value)
@@ -880,26 +943,20 @@ auto parse_pipeline_sample(simdjson::dom::element value)
   TRY(auto window_raw, api::field(object, "window", "PipelineSample"));
   TRY(auto window, api::time_of(window_raw, "PipelineSample.window"));
 
-  TRY(auto sources_raw, api::field(object, "sources", "PipelineSample"));
-  auto sources = std::vector<ConnectorFlow>{};
-  auto sources_array = simdjson::dom::array{};
-  if (sources_raw.get_array().get(sources_array) != simdjson::SUCCESS) {
-    return Err{ParseError{"PipelineSample.sources", "expected an array"}};
-  }
-  for (auto sources_item : sources_array) {
-    TRY(auto sources_decoded, parse_connector_flow(sources_item));
-    sources.push_back(std::move(sources_decoded));
-  }
-
-  TRY(auto sinks_raw, api::field(object, "sinks", "PipelineSample"));
-  auto sinks = std::vector<ConnectorFlow>{};
-  auto sinks_array = simdjson::dom::array{};
-  if (sinks_raw.get_array().get(sinks_array) != simdjson::SUCCESS) {
-    return Err{ParseError{"PipelineSample.sinks", "expected an array"}};
-  }
-  for (auto sinks_item : sinks_array) {
-    TRY(auto sinks_decoded, parse_connector_flow(sinks_item));
-    sinks.push_back(std::move(sinks_decoded));
+  auto meters = Option<std::vector<ConnectorMeters>>{None{}};
+  if (auto meters_raw = api::optional_field(object, "meters")) {
+    auto meters_present = std::vector<ConnectorMeters>{};
+    auto meters_present_array = simdjson::dom::array{};
+    if ((*meters_raw).get_array().get(meters_present_array)
+        != simdjson::SUCCESS) {
+      return Err{ParseError{"PipelineSample.meters", "expected an array"}};
+    }
+    for (auto meters_present_item : meters_present_array) {
+      TRY(auto meters_present_decoded,
+          parse_connector_meters(meters_present_item));
+      meters_present.push_back(std::move(meters_present_decoded));
+    }
+    meters = std::move(meters_present);
   }
 
   auto cpu_seconds = Option<TelemetrySeconds>{None{}};
@@ -931,8 +988,7 @@ auto parse_pipeline_sample(simdjson::dom::element value)
   return PipelineSample{std::move(pipeline_id),
                         std::move(run),
                         window,
-                        std::move(sources),
-                        std::move(sinks),
+                        std::move(meters),
                         std::move(cpu_seconds),
                         std::move(interval_seconds),
                         std::move(queued_bytes),
@@ -2596,14 +2652,50 @@ auto write_json(PipelineId const& value, std::string& out) -> void {
   api::write_string(value.to_string(), out);
 }
 
-auto write_json(ConnectorFlow const& value, std::string& out) -> void {
+auto write_json(Label const& value, std::string& out) -> void {
+  out += '{';
+  out += "\"key\":";
+  api::write_string(value.key, out);
+  out += ",\"value\":";
+  api::write_string(value.value, out);
+  out += '}';
+}
+
+auto write_json(ConnectorMeters const& value, std::string& out) -> void {
   out += '{';
   out += "\"connector\":";
   api::write_string(value.connector, out);
-  out += ",\"events\":";
-  write_json(value.events, out);
-  out += ",\"bytes\":";
-  write_json(value.bytes, out);
+  out += ",\"labels\":";
+  {
+    out += '[';
+    auto separator0 = "";
+    for (auto const& element0 : value.labels) {
+      out += separator0;
+      separator0 = ",";
+      write_json(element0, out);
+    }
+    out += ']';
+  }
+  out += ",\"transportBytesIn\":";
+  write_json(value.transport_bytes_in, out);
+  out += ",\"transportBytesOut\":";
+  write_json(value.transport_bytes_out, out);
+  out += ",\"ingressBytes\":";
+  write_json(value.ingress_bytes, out);
+  out += ",\"ingressEvents\":";
+  write_json(value.ingress_events, out);
+  out += ",\"egressBytes\":";
+  write_json(value.egress_bytes, out);
+  out += ",\"egressEvents\":";
+  write_json(value.egress_events, out);
+  out += ",\"internalBytesIn\":";
+  write_json(value.internal_bytes_in, out);
+  out += ",\"internalEventsIn\":";
+  write_json(value.internal_events_in, out);
+  out += ",\"internalBytesOut\":";
+  write_json(value.internal_bytes_out, out);
+  out += ",\"internalEventsOut\":";
+  write_json(value.internal_events_out, out);
   out += '}';
 }
 
@@ -2626,31 +2718,24 @@ auto write_json(PipelineSample const& value, std::string& out) -> void {
   field_separator = ",";
   out += "\"window\":";
   api::write_time(value.window, out);
-  out += field_separator;
-  field_separator = ",";
-  out += "\"sources\":";
-  {
-    out += '[';
-    auto separator0 = "";
-    for (auto const& element0 : value.sources) {
-      out += separator0;
-      separator0 = ",";
-      write_json(element0, out);
+  if (value.meters) {
+    out += field_separator;
+    field_separator = ",";
+    out += "\"meters\":";
+    if (value.meters) {
+      {
+        out += '[';
+        auto separator0 = "";
+        for (auto const& element0 : *value.meters) {
+          out += separator0;
+          separator0 = ",";
+          write_json(element0, out);
+        }
+        out += ']';
+      }
+    } else {
+      out += "null";
     }
-    out += ']';
-  }
-  out += field_separator;
-  field_separator = ",";
-  out += "\"sinks\":";
-  {
-    out += '[';
-    auto separator0 = "";
-    for (auto const& element0 : value.sinks) {
-      out += separator0;
-      separator0 = ",";
-      write_json(element0, out);
-    }
-    out += ']';
   }
   if (value.cpu_seconds) {
     out += field_separator;

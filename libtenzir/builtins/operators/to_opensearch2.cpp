@@ -35,6 +35,10 @@
 #include <folly/coro/BoundedQueue.h>
 #include <proxygen/lib/utils/URL.h>
 
+#include <span>
+#include <utility>
+#include <vector>
+
 namespace tenzir::plugins::opensearch2 {
 namespace {
 
@@ -158,6 +162,7 @@ public:
         element_text_.clear();
       }
       event_count_ += 1;
+      item_sizes_.push_back(last_element_size_);
       return state::ok;
     }
     return state::full;
@@ -178,6 +183,12 @@ public:
   /// The size of the last yielded body before compression.
   auto payload_size() const -> uint64_t {
     return payload_size_;
+  }
+
+  /// The size of each item of the last yielded body before compression, in
+  /// the order of the body.
+  auto take_item_sizes() -> std::vector<uint64_t> {
+    return std::exchange(yielded_item_sizes_, {});
   }
 
   auto yield(diagnostic_handler& dh) -> std::string_view {
@@ -202,6 +213,10 @@ public:
       TENZIR_ASSERT(*res < max_size);
       result_.resize(*res);
     }
+    yielded_item_sizes_ = std::exchange(item_sizes_, {});
+    if (pending_event) {
+      item_sizes_.push_back(element_text_.size());
+    }
     std::swap(body_, element_text_);
     element_text_.clear();
     event_count_ = pending_event ? 1 : 0;
@@ -219,6 +234,9 @@ private:
   uint64_t last_element_size_{};
   uint64_t event_count_{};
   uint64_t payload_size_{};
+  /// The size of each item in `body_`.
+  std::vector<uint64_t> item_sizes_;
+  std::vector<uint64_t> yielded_item_sizes_;
 };
 
 auto to_option_string_view(auto value) -> Option<Option<std::string_view>> {
@@ -252,6 +270,9 @@ public:
 
   auto start(OpCtx& ctx) -> Task<void> override {
     if constexpr (std::same_as<Input, nova::Events>) {
+      egress_events_ = ctx.make_meter(MeterKind::egress_events);
+      egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+      transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
       auto prepare
         = [&](ast::expression const& expression,
               Option<nova::Evaluator>& target) -> Task<failure_or<void>> {
@@ -565,7 +586,11 @@ private:
   struct Completion {
     Result<http::Response, std::string> result;
     uint64_t bytes;
+    /// The size of the request body, which may be compressed.
+    uint64_t sent;
     uint64_t events;
+    /// The size of each item of the request before compression, in order.
+    std::vector<uint64_t> item_sizes;
   };
 
   /// Spawns a task that sleeps until the current buffer deadline and then
@@ -603,6 +628,9 @@ private:
     }
     // The bytes written are the payload before compression.
     auto const bytes = builder_.payload_size();
+    auto item_sizes = builder_.take_item_sizes();
+    // The bytes sent are the body as it goes out.
+    auto const sent = static_cast<uint64_t>(body.size());
     auto headers = headers_;
     http::set(headers, "Content-Length", fmt::to_string(body.size()));
     co_await window_.acquire([&](Completion completion) {
@@ -611,12 +639,15 @@ private:
     window_.spawn(
       ctx,
       [pool = &**pool_, body = std::move(body), headers = std::move(headers),
-       bytes, events]() mutable -> Task<Completion> {
+       bytes, sent, events,
+       item_sizes = std::move(item_sizes)]() mutable -> Task<Completion> {
         auto result = co_await pool->post(std::move(body), std::move(headers));
         co_return Completion{
           .result = std::move(result),
           .bytes = bytes,
+          .sent = sent,
           .events = events,
+          .item_sizes = std::move(item_sizes),
         };
       },
       [queue = wakeup_queue_]() mutable {
@@ -647,23 +678,58 @@ private:
     bytes_write_counter_.add(completion.bytes);
     events_write_counter_.add(completion.events);
     auto json = from_json(response.body);
-    if (not json.has_value()) {
-      return;
+    auto const* r = json ? try_as<record>(&*json) : nullptr;
+    auto const errors = [&] {
+      if (not r) {
+        return false;
+      }
+      auto it = r->find("errors");
+      return it != r->end() and as<bool>(it->second);
+    }();
+    if constexpr (std::same_as<Input, nova::Events>) {
+      transport_bytes_out_.add(completion.sent);
+      if (errors) {
+        meter_accepted_items(*r, completion.item_sizes);
+      } else {
+        egress_events_.add(completion.events);
+        egress_bytes_.add(completion.bytes);
+      }
     }
-    auto const* r = try_as<record>(&json.value());
-    if (not r) {
-      return;
-    }
-    auto it = r->find("errors");
-    if (it == r->end()) {
-      return;
-    }
-    if (as<bool>(it->second)) {
+    if (errors) {
       diagnostic::error("issue sending data")
         .note("response body: {}", response.body)
         .primary(args_.operator_location)
         .emit(ctx);
     }
+  }
+
+  /// Meters as egress the items of a bulk request that its reply does not
+  /// mark as failed. The reply lists one result per item, in request order.
+  auto meter_accepted_items(record const& reply,
+                            std::span<uint64_t const> item_sizes) -> void {
+    auto it = reply.find("items");
+    auto const* items = it != reply.end() ? try_as<list>(&it->second) : nullptr;
+    if (not items or items->size() != item_sizes.size()) {
+      // Without a result per item, it is unknown which ones were accepted.
+      return;
+    }
+    auto events = uint64_t{0};
+    auto bytes = uint64_t{0};
+    for (auto i = size_t{0}; i < items->size(); ++i) {
+      // Each result is an object with the action as its only key.
+      auto const* item = try_as<record>(&(*items)[i]);
+      if (not item or item->size() != 1) {
+        continue;
+      }
+      auto const* result = try_as<record>(&item->begin()->second);
+      if (not result or result->contains("error")) {
+        continue;
+      }
+      events += 1;
+      bytes += item_sizes[i];
+    }
+    egress_events_.add(events);
+    egress_bytes_.add(bytes);
   }
 
   ToOpenSearchArgs args_;
@@ -679,6 +745,9 @@ private:
   std::vector<http::Header> headers_;
   MetricsCounter bytes_write_counter_;
   MetricsCounter events_write_counter_;
+  Meter egress_events_;
+  Meter egress_bytes_;
+  Meter transport_bytes_out_;
   Option<std::chrono::steady_clock::time_point> next_timeout_;
   /// Whether a flush-timer task is outstanding. Bounds the number of live
   /// timer tasks to one; a timer that fires for an already-flushed buffer

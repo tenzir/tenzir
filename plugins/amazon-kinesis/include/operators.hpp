@@ -110,6 +110,10 @@ public:
   /// Accounts for `count` emitted events.
   auto count_events(uint64_t count) -> void;
 
+  /// Accounts for the bytes of `records` once they are emitted, so that the
+  /// records that a restore reads again count once.
+  auto count_bytes(std::span<ReadRecord const> records) -> void;
+
   auto state() -> OperatorState;
   auto snapshot(Serde& serde) -> void;
 
@@ -169,6 +173,8 @@ private:
   mutable Box<folly::coro::BoundedQueue<Any>> results_{std::in_place, 16};
   MetricsCounter bytes_read_counter_;
   MetricsCounter events_read_counter_;
+  Meter ingress_bytes_;
+  Meter transport_bytes_in_;
 };
 
 /// Batches and writes records to a stream for `to_amazon_kinesis`,
@@ -253,6 +259,9 @@ private:
   bool failed_ = false;
   MetricsCounter bytes_write_counter_;
   MetricsCounter events_write_counter_;
+  Meter egress_events_;
+  Meter egress_bytes_;
+  Meter transport_bytes_out_;
 };
 
 class FromAmazonKinesis final : public Operator<void, table_slice> {
@@ -283,6 +292,7 @@ public:
 
 private:
   KinesisReader reader_;
+  Meter ingress_events_;
 };
 
 class ToAmazonKinesis final : public Operator<table_slice, void> {

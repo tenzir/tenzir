@@ -571,6 +571,7 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
     if (tls_) {
       auto resolved = tls_->resolve(ctx.actor_system().config(), ctx);
       if (not resolved) {
@@ -809,6 +810,7 @@ private:
         // Count bytes per successful client write so the egress metric reflects
         // the actual fan-out: each connected client is counted separately.
         bytes_counter_.add(data.size());
+        transport_bytes_out_.add(data.size());
         ++i;
         continue;
       }
@@ -920,6 +922,7 @@ private:
   metric_handler tcp_metrics_ = {};
   MetricsCounter bytes_counter_;
   MetricsCounter events_counter_;
+  Meter transport_bytes_out_;
   bool accept_loop_started_ = false;
   Lifecycle lifecycle_ = Lifecycle::running;
 };

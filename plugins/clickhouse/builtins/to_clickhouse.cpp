@@ -682,6 +682,9 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    egress_events_ = ctx.make_meter(MeterKind::egress_events);
+    egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+    transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
     auto& dh = ctx.dh();
     auto options = TableOptions{};
     auto mode = from_string<enum clickhouse::mode>(args_.mode.inner);
@@ -897,11 +900,19 @@ private:
     std::chrono::steady_clock::time_point deadline;
   };
 
+  /// What the server acknowledged of a buffer, even if a later insert failed.
+  struct Acknowledged {
+    uint64_t rows = 0;
+    /// The size of the acknowledged rows as estimated for metering.
+    uint64_t estimate = 0;
+  };
+
   /// The outcome of one request on a connection.
   struct Completion {
     size_t connection = 0;
     uint64_t rows = 0;
     uint64_t bytes = 0;
+    Acknowledged acknowledged = {};
     std::vector<diagnostic> diagnostics;
     bool ok = false;
     /// When the request last talked to the server, if it did.
@@ -1145,6 +1156,12 @@ private:
       next_refresh_ = *completion.next_refresh;
     }
     emit(std::move(completion.diagnostics), ctx);
+    // Rows that the server acknowledged left, even if a later insert of the
+    // same buffer failed. The client library does not tell what it encodes and
+    // sends, so the bytes are an estimate of the acknowledged rows.
+    egress_events_.add(completion.acknowledged.rows);
+    egress_bytes_.add(completion.acknowledged.estimate);
+    transport_bytes_out_.add(completion.acknowledged.estimate);
     if (not completion.ok) {
       done_ = true;
       return;
@@ -1164,8 +1181,10 @@ private:
     -> Task<Completion> {
     auto dh = collecting_diagnostic_handler{};
     auto rows = failure_or<uint64_t>{failure::promise()};
+    auto acknowledged = Acknowledged{};
     try {
-      rows = co_await send_inserts(*connection, *registry, table, events, dh);
+      rows = co_await send_inserts(*connection, *registry, table, events,
+                                   acknowledged, dh);
     } catch (panic_exception const&) {
       throw;
     } catch (folly::OperationCancelled const&) {
@@ -1181,6 +1200,7 @@ private:
       .connection = index,
       .rows = rows ? *rows : 0,
       .bytes = bytes,
+      .acknowledged = acknowledged,
       .diagnostics = std::move(dh).collect(),
       .ok = rows.is_success(),
       // A failed insert resets the connection, which also talks to the server.
@@ -1190,11 +1210,12 @@ private:
 
   /// Sends one insert per group of rows and returns the number of inserted
   /// rows. Catch-all tables retry the remaining groups once with a fresh
-  /// schema if the server rejects the current one.
-  static auto
-  send_inserts(Connection& connection, TableRegistry& registry,
-               std::string const& table,
-               std::vector<nova::Events> const& events, diagnostic_handler& dh)
+  /// schema if the server rejects the current one. Adds every insert that the
+  /// server acknowledged to `acknowledged`, also when a later one fails.
+  static auto send_inserts(Connection& connection, TableRegistry& registry,
+                           std::string const& table,
+                           std::vector<nova::Events> const& events,
+                           Acknowledged& acknowledged, diagnostic_handler& dh)
     -> Task<failure_or<uint64_t>> {
     CO_TRY(auto schema, co_await registry.get(table, connection, events, dh));
     auto inserts = build_inserts(schema->root, events, table, dh);
@@ -1214,6 +1235,8 @@ private:
         });
         // Acknowledged rows are never part of a retry.
         inserted += inserts[next].rows;
+        acknowledged.rows += inserts[next].rows;
+        acknowledged.estimate += inserts[next].estimate;
         ++next;
         continue;
       } catch (::clickhouse::ServerException const& error) {
@@ -1325,6 +1348,9 @@ private:
   uint64_t buffered_rows_ = 0;
   MetricsCounter bytes_write_counter_;
   MetricsCounter events_write_counter_;
+  Meter egress_events_;
+  Meter egress_bytes_;
+  Meter transport_bytes_out_;
   /// Whether a flush-timer task is outstanding.
   bool timer_armed_ = false;
   /// When the current maintenance timer fires, if one is armed.

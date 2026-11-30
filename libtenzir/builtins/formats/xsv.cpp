@@ -15,6 +15,7 @@
 #include "tenzir/detail/string.hpp"
 #include "tenzir/detail/string_literal.hpp"
 #include "tenzir/detail/to_xsv_sep.hpp"
+#include "tenzir/metered_push.hpp"
 #include "tenzir/modules.hpp"
 #include "tenzir/multi_series_builder.hpp"
 #include "tenzir/multi_series_builder_argument_parser.hpp"
@@ -973,6 +974,12 @@ public:
   explicit WriteXsvEvents(WriteXsvArgs args) : args_{std::move(args)} {
   }
 
+  auto start(OpCtx& ctx) -> Task<void> override {
+    egress_events_ = ctx.make_meter(MeterKind::egress_events);
+    egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+    co_return;
+  }
+
   auto snapshot(Serde& serde) -> void override {
     serde("header", header_);
     serde("record_paths", record_paths_);
@@ -980,8 +987,9 @@ public:
     serde("warned_records_in_lists", warned_records_in_lists_);
   }
 
-  auto process(nova::Events input, Push<chunk_ptr>& push, OpCtx& ctx)
+  auto process(nova::Events input, Push<chunk_ptr>& downstream, OpCtx& ctx)
     -> Task<void> override {
+    auto push = EgressPush{downstream, egress_bytes_};
     if (failed_) {
       co_return;
     }
@@ -1045,6 +1053,8 @@ public:
     if (not buffer.empty()) {
       co_await push(chunk::make(std::move(buffer), std::move(metadata)));
     }
+    // A batch leaves only as a whole, so its rows count once it has.
+    egress_events_.add(static_cast<uint64_t>(input.active_count()));
   }
 
 private:
@@ -1077,6 +1087,8 @@ private:
   Option<std::vector<std::string>> record_paths_;
   bool failed_ = false;
   bool warned_records_in_lists_ = false;
+  Meter egress_events_;
+  Meter egress_bytes_;
 };
 
 class WriteXsv final : public Operator<table_slice, chunk_ptr> {
@@ -1159,6 +1171,8 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     quoting_ = detail::quoting_escaping_policy{
       .quotes = args_.quotes.inner,
       .backslashes_escape = true,
@@ -1328,19 +1342,22 @@ public:
     co_return {};
   }
 
-  auto process_task(Any, Push<Output>& push, OpCtx&) -> Task<void> override {
+  auto process_task(Any, Push<Output>& downstream, OpCtx&)
+    -> Task<void> override {
+    MeteredPush<Output> push = metered(downstream, ingress_events_);
     if (not msb_) {
       co_return;
     }
     co_await push_ready(push);
   }
 
-  auto process(chunk_ptr input, Push<Output>& push, OpCtx& ctx)
+  auto process(chunk_ptr input, Push<Output>& downstream, OpCtx&)
     -> Task<void> override {
-    TENZIR_UNUSED(ctx);
     if (not msb_) {
       co_return;
     }
+    ingress_bytes_.add(input->size());
+    MeteredPush<Output> push = metered(downstream, ingress_events_);
     auto& dh = *dh_;
     const auto* begin = reinterpret_cast<const char*>(input->data());
     const auto* const end = begin + input->size();
@@ -1374,7 +1391,9 @@ public:
     co_await push_ready(push, now);
   }
 
-  auto finalize(Push<Output>& push, OpCtx&) -> Task<FinalizeBehavior> override {
+  auto finalize(Push<Output>& downstream, OpCtx&)
+    -> Task<FinalizeBehavior> override {
+    MeteredPush<Output> push = metered(downstream, ingress_events_);
     if (not msb_) {
       co_return FinalizeBehavior::done;
     }
@@ -1386,7 +1405,9 @@ public:
     co_return FinalizeBehavior::done;
   }
 
-  auto prepare_snapshot(Push<Output>& push, OpCtx&) -> Task<void> override {
+  auto prepare_snapshot(Push<Output>& downstream, OpCtx&)
+    -> Task<void> override {
+    MeteredPush<Output> push = metered(downstream, ingress_events_);
     if (not msb_) {
       co_return;
     }
@@ -1465,6 +1486,8 @@ private:
   std::conditional_t<std::same_as<Output, nova::Events>, BatchTimeout,
                      SeriesPusher>
     pusher_;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 class read_xsv : public virtual OperatorPlugin {

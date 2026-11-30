@@ -13,6 +13,7 @@
 #include <tenzir/concepts.hpp>
 #include <tenzir/detail/overload.hpp>
 #include <tenzir/diagnostics.hpp>
+#include <tenzir/metered_push.hpp>
 #include <tenzir/multi_series_builder.hpp>
 #include <tenzir/nova/event_builder.hpp>
 #include <tenzir/nova/events.hpp>
@@ -559,6 +560,8 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     co_await Operator<chunk_ptr, nova::Events>::start(ctx);
     auto builder
       = nova::EventBuilder::make(nova::event_builder_settings(opts_), ctx.dh());
@@ -575,18 +578,21 @@ public:
     co_return {};
   }
 
-  auto process_task(Any, Push<nova::Events>& push, OpCtx&)
+  auto process_task(Any, Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     if (timeout_.poll(rows())) {
       co_await flush(push);
     }
   }
 
-  auto process(chunk_ptr input, Push<nova::Events>& push, OpCtx& ctx)
+  auto process(chunk_ptr input, Push<nova::Events>& downstream, OpCtx& ctx)
     -> Task<void> override {
     if (done_) {
       co_return;
     }
+    ingress_bytes_.add(input->size());
+    auto push = IngressPush{downstream, ingress_events_};
     buffer_.append(reinterpret_cast<char const*>(input->data()), input->size());
     if (buffer_.size() - buffer_offset_ > max_record_size) {
       diagnostic::error("input buffer exceeds maximum size of 64 MiB").emit(ctx);
@@ -602,8 +608,9 @@ public:
     }
   }
 
-  auto finalize(Push<nova::Events>& push, OpCtx& ctx)
+  auto finalize(Push<nova::Events>& downstream, OpCtx& ctx)
     -> Task<FinalizeBehavior> override {
+    auto push = IngressPush{downstream, ingress_events_};
     if (not builder_) {
       co_return FinalizeBehavior::done;
     }
@@ -612,8 +619,9 @@ public:
     co_return FinalizeBehavior::done;
   }
 
-  auto prepare_snapshot(Push<nova::Events>& push, OpCtx&)
+  auto prepare_snapshot(Push<nova::Events>& downstream, OpCtx&)
     -> Task<void> override {
+    auto push = IngressPush{downstream, ingress_events_};
     co_await flush(push);
   }
 
@@ -717,6 +725,8 @@ private:
   /// Absent if the settings are invalid.
   Option<nova::EventBuilder> builder_;
   bool done_ = false;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 class read_tql_plugin final : public virtual OperatorPlugin {

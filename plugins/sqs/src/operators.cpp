@@ -10,6 +10,7 @@
 
 #include <tenzir/amazon.hpp>
 #include <tenzir/as_bytes.hpp>
+#include <tenzir/async.hpp>
 #include <tenzir/aws_iam.hpp>
 #include <tenzir/detail/narrow.hpp>
 #include <tenzir/multi_series_builder.hpp>
@@ -339,6 +340,9 @@ FromSqsEvents::FromSqsEvents(FromSqsArgs args) : args_{std::move(args)} {
 }
 
 auto FromSqsEvents::start(OpCtx& ctx) -> Task<void> {
+  ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+  transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
+  ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
   co_await receiver_.start(args_, ctx);
 }
 
@@ -354,8 +358,10 @@ auto FromSqsEvents::process_task(Any result, Push<nova::Events>& push,
     co_return;
   }
   receiver_.count_bytes(messages);
+  auto bytes = uint64_t{0};
   auto builder = nova::ArrayBuilder<nova::Record>{};
   for (const auto& message : messages) {
+    bytes += message.GetBody().size();
     build_event(builder.record(), message);
   }
   auto data = builder.finish();
@@ -364,6 +370,10 @@ auto FromSqsEvents::process_task(Any result, Push<nova::Events>& push,
     nova::Events{std::move(data), nova::storage::BitMap{rows, true},
                  nova::Events::Meta::make_empty(rows, "tenzir.sqs")});
   receiver_.count_events(detail::narrow<uint64_t>(rows));
+  // Messages that a failed push leaves unacknowledged count on redelivery.
+  ingress_bytes_.add(bytes);
+  transport_bytes_in_.add(bytes);
+  ingress_events_.add(detail::narrow<uint64_t>(rows));
   co_await receiver_.acknowledge(messages, ctx);
 }
 
@@ -420,6 +430,9 @@ ToSqsEvents::ToSqsEvents(ToSqsArgs args) : args_{std::move(args)} {
 }
 
 auto ToSqsEvents::start(OpCtx& ctx) -> Task<void> {
+  egress_events_ = ctx.make_meter(MeterKind::egress_events);
+  egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+  transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
   co_await sender_.start(args_, ctx);
   auto message = co_await nova::Evaluator::make(args_.message, ctx);
   if (not message) {
@@ -439,14 +452,21 @@ auto ToSqsEvents::process(nova::Events input, OpCtx& ctx) -> Task<void> {
   auto messages = message_->eval(input, nova::EvalCtx{dh});
   auto warn_null = nova::WarnOnce{};
   auto warn_type = nova::WarnOnce{};
+  // A message counts once it is sent, like for the counters.
+  auto const send = [&](std::span<std::byte const> payload) -> Task<void> {
+    co_await sender_.send(payload);
+    egress_events_.add(uint64_t{1});
+    egress_bytes_.add(static_cast<uint64_t>(payload.size()));
+    transport_bytes_out_.add(static_cast<uint64_t>(payload.size()));
+  };
   for (auto row : nova::storage::true_bits(input.mask)) {
     auto value = messages.get(row);
     if (auto text = try_as<nova::RowView<nova::String>>(value)) {
-      co_await sender_.send(as_bytes(**text));
+      co_await send(as_bytes(**text));
       continue;
     }
     if (auto bytes = try_as<nova::RowView<nova::Blob>>(value)) {
-      co_await sender_.send(**bytes);
+      co_await send(**bytes);
       continue;
     }
     if (is<nova::RowView<nova::Null>>(value)) {

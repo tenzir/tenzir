@@ -8,6 +8,7 @@
 
 #include "tenzir/detail/byteswap.hpp"
 #include "tenzir/diagnostics.hpp"
+#include "tenzir/metered_push.hpp"
 #include "tenzir/nova/events.hpp"
 #include "tenzir/nova/fundamental_array.hpp"
 #include "tenzir/nova/storage.hpp"
@@ -429,7 +430,13 @@ public:
   explicit ReadBitzEvents(ReadBitzArgs args) : args_{args} {
   }
 
-  auto process(chunk_ptr input, Push<nova::Events>& push, OpCtx& ctx)
+  auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
+    co_return;
+  }
+
+  auto process(chunk_ptr input, Push<nova::Events>& downstream, OpCtx& ctx)
     -> Task<void> override {
     try {
       append(input);
@@ -443,6 +450,8 @@ public:
       state_ = State::invalid_magic;
       co_return;
     }
+    ingress_bytes_.add(input->size());
+    auto push = IngressPush{downstream, ingress_events_};
     while (true) {
       if (state_ == State::magic) {
         if (available() < BITZ_V2_MAGIC.size()) {
@@ -681,6 +690,8 @@ private:
   State state_ = State::magic;
   Version version_ = Version::v2;
   message_length_type message_length_ = 0;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 class WriteBitzEvents final : public Operator<nova::Events, chunk_ptr> {
@@ -688,8 +699,16 @@ public:
   explicit WriteBitzEvents(WriteBitzArgs args) : args_{args} {
   }
 
-  auto process(nova::Events input, Push<chunk_ptr>& push, OpCtx& ctx)
+  auto start(OpCtx& ctx) -> Task<void> override {
+    egress_events_ = ctx.make_meter(MeterKind::egress_events);
+    egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+    co_return;
+  }
+
+  auto process(nova::Events input, Push<chunk_ptr>& downstream, OpCtx& ctx)
     -> Task<void> override {
+    auto const rows = static_cast<uint64_t>(input.active_count());
+    auto push = EgressPush{downstream, egress_bytes_};
     for (auto&& result : nova::bitz::encode_batches(
            nova::bitz::Batch{nova::Array<nova::Data>{std::move(input.data)},
                              std::move(input.mask), std::move(input.meta)})) {
@@ -706,6 +725,9 @@ public:
       co_await push(chunk::copy(&message_length, sizeof(message_length)));
       co_await push(chunk::copy(payload.data(), payload.size()));
     }
+    // The payloads do not tell which rows they hold, so the rows count once
+    // all of them are written. A batch that fails part of the way counts none.
+    egress_events_.add(rows);
   }
 
 private:
@@ -718,6 +740,8 @@ private:
   }
 
   WriteBitzArgs args_;
+  Meter egress_events_;
+  Meter egress_bytes_;
 };
 
 // Yields exactly `remaining` bytes pulled from `byte_reader` in bounded pieces,
