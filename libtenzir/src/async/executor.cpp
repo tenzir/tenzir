@@ -13,9 +13,11 @@
 #include "tenzir/async/join_set.hpp"
 #include "tenzir/async/log.hpp"
 #include "tenzir/async/mail.hpp"
+#include "tenzir/async/mutex.hpp"
 #include "tenzir/async/routing.hpp"
 #include "tenzir/async/select_set.hpp"
 #include "tenzir/async_secret_resolution.hpp"
+#include "tenzir/atomic.hpp"
 #include "tenzir/base_ctx.hpp"
 #include "tenzir/co_match.hpp"
 #include "tenzir/detail/assert.hpp"
@@ -71,16 +73,22 @@ using AnyOpPush
 ///
 /// Only event ports — `table_slice` and `nova::Events` — ever hold more than
 /// one lane. Signals are broadcast to every lane by the runner.
+///
+/// Operators with concurrent output, such as `accept_http`, push from parallel
+/// subpipeline drivers that share one port, so its routing state must tolerate
+/// concurrent pushes.
 struct OutputPort {
   Option<ast::expression> key;
   /// The prepared form of `key` for `nova::Events` lanes, which evaluate
   /// through an evaluator that is instantiated once per port rather than per
-  /// push. Set only for keyed multi-lane event-batch ports.
-  Option<nova::Evaluator> key_evaluator;
+  /// push. Set only for keyed multi-lane event-batch ports, before the
+  /// operator runs. The evaluator must be evaluated sequentially, hence the
+  /// mutex.
+  Option<Box<Mutex<nova::Evaluator>>> key_evaluator;
   std::vector<AnyOpPush> lanes;
   /// Persistent adaptive-scatter state (one counter per lane), sized to
   /// `lanes.size()`. Only used for the keyless multi-lane case.
-  std::vector<uint64_t> rows_assigned;
+  std::vector<Atomic<uint64_t>> rows_assigned;
 };
 
 /// Presents an `OutputPort` to an operator as a `Push<T>`. Drops empty output,
@@ -124,8 +132,7 @@ public:
       if (not port_.key) {
         // Scatter: split rows across lanes, keeping load balanced.
         auto total = static_cast<uint64_t>(output.rows());
-        auto assignments
-          = routing::distribute_adaptive(total, port_.rows_assigned);
+        auto assignments = distribute(total);
         auto offset = size_t{0};
         for (auto [l, count] : assignments) {
           auto slice = subslice(output, offset, offset + count);
@@ -155,15 +162,15 @@ public:
         // Scatter: split the active rows across lanes, keeping load balanced.
         // Inactive rows are no work, so they do not count towards the load.
         auto total = static_cast<uint64_t>(output.active_count());
-        auto assignments
-          = routing::distribute_adaptive(total, port_.rows_assigned);
+        auto assignments = distribute(total);
         for (auto& [l, part] : routing::split_active(output, assignments)) {
           co_await lane(l)(OperatorMsg<nova::Events>{std::move(part)});
         }
       } else {
         // Shuffle: hash-partition the active rows by the key expression.
-        auto values
-          = port_.key_evaluator->eval(output, nova::EvalCtx{ctx_.dh()});
+        auto evaluator = co_await (*port_.key_evaluator)->lock();
+        auto values = evaluator->eval(output, nova::EvalCtx{ctx_.dh()});
+        evaluator.unlock();
         TENZIR_ASSERT(values.length() == output.length());
         auto jobs = static_cast<uint64_t>(port_.lanes.size());
         for (auto& [bucket, part] :
@@ -177,6 +184,25 @@ public:
   }
 
 private:
+  /// Assigns `total` rows to the scatter lanes and records them in the port's
+  /// shared scatter state.
+  ///
+  /// The assignment works on a snapshot of the counters, so concurrent pushes
+  /// cannot change them while it sorts the lanes. A concurrent push may still
+  /// balance against slightly stale counts, which later pushes even out.
+  auto distribute(uint64_t total) -> std::vector<std::pair<size_t, uint64_t>> {
+    auto snapshot = std::vector<uint64_t>{};
+    snapshot.reserve(port_.rows_assigned.size());
+    for (auto const& rows : port_.rows_assigned) {
+      snapshot.push_back(rows.load(std::memory_order::relaxed));
+    }
+    auto assignments = routing::distribute_adaptive(total, snapshot);
+    for (auto [lane, rows] : assignments) {
+      port_.rows_assigned[lane].fetch_add(rows, std::memory_order::relaxed);
+    }
+    return assignments;
+  }
+
   OutputPort& port_;
   base_ctx ctx_;
 };
@@ -1434,7 +1460,7 @@ private:
       if (not evaluator) {
         continue;
       }
-      port.key_evaluator.emplace(std::move(*evaluator));
+      port.key_evaluator.emplace(std::in_place, std::move(*evaluator));
     }
   }
 
@@ -2127,7 +2153,7 @@ private:
       TENZIR_ASSERT(not out_ports[index].empty());
       for (auto& port : out_ports[index]) {
         TENZIR_ASSERT(not port.lanes.empty());
-        port.rows_assigned.assign(port.lanes.size(), 0);
+        port.rows_assigned.assign(port.lanes.size(), uint64_t{0});
       }
     }
     for (auto index = size_t{0}; index < operators_.size(); ++index) {
