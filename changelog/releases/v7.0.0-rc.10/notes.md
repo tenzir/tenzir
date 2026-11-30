@@ -179,6 +179,24 @@ Tenzir now supports OCSF `1.10.0`, the latest stable release, in addition to all
 
 *By @tenzir-bot.*
 
+### Query and stream logs from Grafana Loki with `from_loki`
+
+The new `from_loki` source operator queries and streams logs and metrics from a live Grafana Loki 4 or Grafana Cloud Logs server over HTTP (`GET /loki/api/v1/query_range` for range queries and `/loki/api/v1/query` when `time=` is specified).
+
+`from_loki` defaults to forward timestamp order and a 1-hour lookback window when `start` and `end` are omitted. It transpiles downstream `where` predicates on `timestamp`, `labels.<name>`, `line`, and `tenant`, along with trailing `head` limits, directly into LogQL stream selectors, line filters, time bounds, and `X-Scope-OrgID` headers. Plain stream-selector `query=` arguments compose with downstream filters, log pipelines push time bounds and limits, metric queries run verbatim, and setting `pushdown=false` with `query=` keeps all downstream stages local in Tenzir.
+
+`from_loki` requests Loki's categorized JSON response format to preserve stream labels, parsed labels, and `structured_metadata` distinctly, paginates automatically across Loki's per-query entry cap (`page_size`) in both `forward` and `backward` directions with boundary-timestamp tie deduplication, supports single-tenant and federated multi-tenant queries (`tenant=["team-a", "team-b"]`), and streams new entries continuously with `live=true`, `poll_interval`, and bounded arrival lateness (`delay`, default `5s`).
+
+```tql
+from_loki "https://loki.example.com",
+  headers={Authorization: "Bearer " + secret("loki-token")}
+where tenant == "team-a" and labels.app == "nginx" and "error" in line
+where timestamp >= 2026-11-01T00:00:00Z and timestamp < 2026-11-02T00:00:00Z
+head 100
+```
+
+*By @mavam.*
+
 ### Read and write Axiom datasets with APL pushdown
 
 The new `from_axiom` and `to_axiom` operators query and ingest events through Axiom's regional edge APIs.
@@ -210,6 +228,23 @@ This runs directly in Axiom as:
 ```
 
 Pushed stages run with APL's native semantics; pass `pushdown=false` to evaluate them in Tenzir instead.
+
+*By @mavam.*
+
+### Read Grafana Loki 4 archives directly from object storage with `from_loki_storage`
+
+The new `from_loki_storage` operator reads Grafana Loki 4 archives directly from object storage (`s3://`, `gs://`, `az://`, `abfs://`, Azure Blob/ADLS `https://`, and `file://` or local paths) without running a Loki server.
+
+`from_loki_storage` decodes TSDB v2–v4 indexes (including gzip-compressed `.tsdb.gz` files and optional local caching via `index_cache`), reads MemChunk v1–v4 objects across all Loki codecs (`none`, `gzip`, `lz4`, `snappy`, `flate`, `zstd`) with v4 structured metadata and CRC32C verification (`verify_checksums`), deduplicates replicated chunks (`deduplicate`), and falls back cleanly to direct chunk scanning when no `index/` directory is present.
+
+It also reads Loki 4 delete-request stores in both SQLite (`delete_requests.sqlite.gz`) and BoltDB (`delete_requests.gz`) formats to filter deleted lines out by default (`deletes="apply"`), annotate matching lines with `deleted_by` (`deletes="annotate"`), or ignore them (`deletes="ignore"`), and provides `mode="delete_requests"` and `mode="inventory"` views. Downstream `where` predicates on `timestamp`, `tenant`, and `labels.<k>` push down into period, TSDB posting, page marker, and chunk pruning.
+
+```tql
+from_loki_storage "s3://loki-archive",
+  query=r#"{env="prod"}"#,
+  start=2026-11-01T00:00:00Z
+where labels.app == "nginx"
+```
 
 *By @mavam.*
 
@@ -258,6 +293,26 @@ from main where sourcetype == "linux_secure"
 ```
 
 Filters that compare `_time` with a time, and the operators after them, stay in the pipeline, since an SPL2 search may redefine `_time`. The `options` argument does not apply to `spl2`. Use `pushdown=false` to keep every operator in the pipeline with TQL semantics.
+
+*By @mavam.*
+
+### Send logs to Grafana Loki with to_loki
+
+The new `to_loki` sink operator sends events to Grafana Loki's HTTP Push API (`POST /loki/api/v1/push`), supporting both Snappy-compressed protobuf (`encoding="protobuf"`, the default) and JSON (`encoding="json"`, gzip-compressed by default).
+
+The operator defaults to `labels`, `line`, `timestamp`, and `structured_metadata` fields and also accepts custom expressions, including `line=this` to serialize structured events as compact JSON and `tenant=` to fan out multi-tenant streams via `X-Scope-OrgID`:
+
+```tql
+to_loki "https://loki.example.com",
+  labels={app: service, env: environment},
+  line=this,
+  timestamp=ts,
+  structured_metadata={trace_id: trace_id},
+  tenant=org_id,
+  headers={Authorization: "Bearer " + secret("loki-token")}
+```
+
+`to_loki` groups entries by tenant and canonical stream labels, sorts entries per stream by ascending timestamp, splits oversized batches cleanly while respecting `max_batch_size`, `max_batch_bytes`, and `flush_interval`, and automatically retries transient network errors, HTTP 429, and 5xx responses with exponential backoff and `Retry-After` handling.
 
 *By @mavam.*
 
@@ -313,6 +368,12 @@ join ip, kind="left", before=1h, on=ts, pick="latest", into=lease {
 *By @mavam.*
 
 ## 🔧 Changes
+
+### Apache 2.0 license for the Tenzir engine
+
+The open-source Tenzir engine is now licensed under the Apache License, Version 2.0, replacing the BSD 3-Clause License. This adds an explicit patent grant and aligns the engine with the rest of Tenzir's open-source ecosystem, including the library, agent skills, and testing and release tooling.
+
+*By @mavam.*
 
 ### Automatic Google Cloud authentication for Iceberg operators
 
@@ -672,6 +733,19 @@ For example, `to_splunk`, `to_hydrolix`, `to_opensearch`, `to_prometheus`, `to_g
 
 *By @mavam.*
 
+### Source lines in stack traces from release builds
+
+Stack traces and profiles from Tenzir release builds can now resolve to source files and line numbers, including calls the compiler inlined. The packages, Python wheels, and container images stay the same size: the line tables live in a public bucket, keyed by the build ID of each binary, and debuginfod-aware tools such as `gdb`, `perf`, and `eu-addr2line` fetch them on demand:
+
+```sh
+export DEBUGINFOD_URLS="https://storage.googleapis.com/tenzir-dist-public/debuginfo/release https://storage.googleapis.com/tenzir-dist-public/debuginfo/nightly"
+perf report -i perf.data
+```
+
+The line tables of releases remain available for a year, and those of nightly builds for four weeks. They carry no source code, types, or variables. The binaries keep their symbol tables, so backtraces show function names without any setup, as before.
+
+*By @tobim.*
+
 ### SQL sources compute the values that a summary reads
 
 SQL sources now take over a `summarize` that reads computed values, including values that a `set` before it assigns. `from_duckdb`, `from_mysql`, `from_microsoft_sql`, `from_clickhouse`, and `from_hydrolix` then compute those values with the semantics of the database:
@@ -827,6 +901,74 @@ On Linux, the `processes` operator reported `utime` and `stime` in whole seconds
 
 *By @mavam.*
 
+### Batch-independent results for XSV parsing and printing functions
+
+The `parse_csv`, `parse_tsv`, `parse_ssv`, and `parse_xsv` functions with `auto_expand=true`, and the `print_csv`, `print_tsv`, `print_ssv`, and `print_xsv` functions, now compute the result for each event only from the event itself. Previously, the result could depend on the other events in the same batch, so the same event could produce different values depending on batching or on where the optimizer placed a filter.
+
+With `auto_expand=true`, an event only gets `unnamed` fields for its own excess values. Previously, a shorter event after a longer one in the same batch also received the longer event's extra fields with `null` values:
+
+```tql
+from {x: "1,2"}, {x: "3"}
+batch
+select y = x.parse_csv(header="a", auto_expand=true)
+```
+
+```tql
+{y: {a: 1, unnamed1: 2}}
+{y: {a: 3}}
+```
+
+A `null` nested record now prints as a single `null_value`, like any other `null` value. Previously, it printed as one `null_value` per field that the nested record had in other events of the batch:
+
+```tql
+from {x: {a: 1, b: {c: 2, d: 3}}}, {x: {a: 4, b: null}}
+batch
+select y = x.print_csv()
+```
+
+```tql
+{y: "1,2,3"}
+{y: "4,"}
+```
+
+Previously, the second event printed as `"4,,"` in this pipeline, but as `"4,"` when it ended up in a batch of its own.
+
+The `read_csv`, `read_tsv`, `read_ssv`, and `read_xsv` operators and the matching `write_*` operators keep their behavior, because they share one header across all lines of their input or output.
+
+*By @mavam.*
+
+### Busy accept_relp pipelines no longer slow down others
+
+An `accept_relp` pipeline that receives a lot of traffic no longer delays the network traffic of other pipelines on the same node. Previously, connections of other operators, such as `accept_tcp` or `from_http`, could respond noticeably slower under heavy RELP load.
+
+*By @jachris.*
+
+### Busy NATS connections no longer slow down other pipelines
+
+A busy `from_nats` or `to_nats` connection no longer delays the network traffic of pipelines on the same node that do not use NATS. This also fixes a race when opening or closing NATS connections that could crash the node in rare cases.
+
+*By @jachris.*
+
+### Capturing with from_nic no longer slows down other pipelines
+
+Capturing packets with `from_nic` on a busy interface no longer delays the network traffic of other pipelines on the same node. Previously, connections of operators such as `accept_tcp` or `from_http` could respond noticeably slower while a capture was running.
+
+*By @jachris.*
+
+### Coalescing else keeps null fallback under filter optimization
+
+Fixed a filter-optimization bug where rewriting or simplifying a null-coalescing `else` expression over an `if` assignment could turn it into a ternary conditional and drop matching events:
+
+```tql
+from {id: 1, raw: 1, b: null, c: true}
+set x = raw?, y = null else (b? if c)
+where (y else x) == 1
+```
+
+Previously, the optimizer simplified `y` to `b? if c` inside `y else x`, producing `(b? if c) else raw?` and returning `null` instead of falling back to `raw?`. Filter substitution and simplification now preserve null-coalescing semantics.
+
+*By @mavam.*
+
 ### Count shared import batches once against the buffer limit
 
 The `tenzir.max-buffered-bytes` limit now counts each batch of imported events once. Previously, a batch with events of several shapes counted once per shape, so the node flushed partitions long before the limit was actually reached and created many small partitions.
@@ -849,15 +991,53 @@ Time literals and parsed time strings could be off by a nanosecond, as their fra
 
 ### Faster from_mysql on large result sets
 
-The `from_mysql` operator now reads query results in larger blocks instead of making two network reads per row. This makes reading large result sets faster and reduces the load on network threads that other pipelines share.
+Reading large result sets with `from_mysql` is now faster. While such a query runs, other pipelines on the same node also see less delay in their network traffic.
 
 *By @jachris.*
 
 ### Faster from_splunk on large result sets
 
-The `from_splunk` operator now splits Splunk responses into results in time linear in the response size. Previously, a response chunk with many results took time quadratic in their number to process.
+Reading large search results with `from_splunk` is now much faster. Previously, processing slowed down drastically as the number of results that Splunk returned at once grew.
 
 *By @jachris.*
+
+### Filters preserve secret censoring for literal secret arguments
+
+Filtering on a field assigned from a `secret`-typed user-defined operator parameter with a literal string argument now sees the censored `"***"` value instead of substituting the secret into the filter.
+
+For example, in a user-defined operator taking a `secret`-typed parameter `$value`:
+
+```tql
+x = $value
+where x == "***"
+```
+
+Previously, passing a literal string for `$value` caused the optimizer to rewrite `where x == "***"` against the uncensored secret, emitting a type-mismatch warning (`(secret, string)`) and dropping matching events. The filter now runs after censoring and keeps matching events with `x: "***"`, matching `secret(...)` calls.
+
+*By @mavam.*
+
+### Fix default CA certificate discovery on macOS
+
+Tenzir now discovers the system CA certificate bundle at `/etc/ssl/cert.pem` on macOS and exports the resolved `tenzir.cacert` bundle via `SSL_CERT_FILE` when unset, fixing TLS verification failures on stock macOS without Nix.
+
+*By @mavam.*
+
+### Fix evaluation of non-repeatable filters after repeat and unroll
+
+Filters with non-repeatable expressions after `repeat` or `unroll` now stay behind the operator and evaluate once per output event instead of once per input event.
+
+Previously, predicates such as `where random() < 0.5` were pushed ahead of `repeat`, causing all copies produced from a single input event to be kept or dropped together:
+
+```tql
+from {x: 1}
+repeat 20000
+where random() < 0.5
+summarize n=count()
+```
+
+In addition, `unroll` now checks expression duplicability explicitly rather than relying only on infallibility (which missed expressions such as `move`), and predicates behind `repeat 0` and infinite `repeat` stay behind `repeat` so dropped or infinitely replayed inputs keep their expected behavior.
+
+*By @mavam.*
 
 ### Kafka consumers stay in their group under backpressure
 
@@ -885,7 +1065,7 @@ The `subscribe` operator uses less CPU. Its `schema_id` metrics values now match
 
 ### Lower CPU usage of from_nic on busy interfaces
 
-The `from_nic` operator no longer copies all packets it has buffered so far whenever it captures another packet. On busy interfaces, this made packet capture far more CPU-intensive than necessary and could delay other network I/O in the same process.
+Capturing packets with `from_nic` on a busy interface now uses far less CPU. Previously, the cost of each captured packet grew with the number of packets waiting for the next batch, which could make the capture fall behind and slow down other pipelines on the same node.
 
 *By @jachris.*
 
@@ -894,6 +1074,12 @@ The `from_nic` operator no longer copies all packets it has buffered so far when
 The `from_nats` and `to_nats` operators now handle their connections on a dedicated thread. Previously, a busy NATS connection kept a network thread that other pipelines share occupied, and adding or removing events of a connection from another thread was not properly synchronized.
 
 *By @jachris.*
+
+### No crash with concurrent HTTP requests into parallel pipelines
+
+Pipelines that start with `accept_http` no longer crash with a segmentation fault under sustained load from several concurrent clients when the operators after it run in parallel. The same applies to the other operators that emit events from several connections at once, such as `accept_tcp`.
+
+*By @tobim.*
 
 ### Non-ASCII varchar text from SQL Server
 
@@ -926,6 +1112,42 @@ Nodes no longer lose their connection to the Tenzir Platform every few minutes w
 Nodes also keep the connection while they answer many requests at once, for example when a dashboard loads. Previously, this could corrupt the encrypted connection. The node then logged `unexpected error: unspecified system error` or `stream truncated` and briefly appeared as disconnected in the app.
 
 *By @tobim.*
+
+### Preserve inputs of unused fallible assignments during projection pushdown
+
+Projection pushdown now keeps input fields referenced by unused assignments whose right-hand side may fail at runtime.
+
+Previously, selecting away an assigned field could drop columns that the assignment still read, causing conditional expressions to take a different branch or fail differently than without projection pushdown:
+
+```tql
+from_file "events.parquet" { read_parquet }
+set unused = "s".slice(stride=-1) if hidden? == null
+select id
+```
+
+Because the assignment still executes, `hidden` is now retained in the projection pushed to the source.
+
+*By @mavam.*
+
+### Publishers no longer stall after a subscriber exits
+
+A pipeline that used `publish` could stop delivering events permanently when a `subscribe` pipeline in another process exited, for example after `subscribe "topic" | head 10` reached its limit. The publisher waited forever for that subscriber to acknowledge a batch, and other subscribers of the topic stopped receiving events. Publishers now continue as soon as the node notices that the subscriber is gone.
+
+*By @aljazerzen.*
+
+### Reliable to_stdout and save_stdout output
+
+The `to_stdout` and `save_stdout` operators no longer race with themselves when writing to a pipe or terminal. Previously, consecutive writes could run concurrently with the handling of earlier ones, which could crash the process in rare cases.
+
+When you redirect stdout to a file, waiting for a slow disk no longer delays the network traffic of other pipelines on the same node.
+
+*By @jachris.*
+
+### Slow credential sources no longer stall other pipelines
+
+Other pipelines on the same node now keep running while an operator waits for a slow credential source. Previously, refreshing AWS credentials for `from_amazon_sqs`, `to_amazon_sqs`, `to_amazon_cloudwatch`, or `to_amazon_kinesis` from an instance metadata service or a credential process, or fetching an Azure access token for `from_microsoft_defender` or `from_azure_log_analytics`, could slow down unrelated pipelines for as long as the refresh took.
+
+*By @jachris.*
 
 ### Stalled connections no longer block other connections in accept_tcp
 
@@ -983,6 +1205,12 @@ The `to_iceberg` operator now creates tables in an Amazon S3 Tables catalog. Pre
 
 *By @zedoraps.*
 
+### to_udp no longer delays other pipelines on large batches
+
+Sending a large batch of events with `to_udp` no longer holds up the network traffic of other pipelines on the same node. Previously, connections of other operators, such as `accept_tcp` or `from_http`, had to wait until every datagram of the batch was sent.
+
+*By @jachris.*
+
 ### to_udp shares its I/O thread fairly
 
 The `to_udp` operator now pauses every 256 datagrams to let other network I/O on the same thread proceed. Previously, a large batch of events delayed network traffic of other pipelines until all of its datagrams were sent.
@@ -996,6 +1224,12 @@ Ingestion no longer stalls for minutes while a rebuild runs on a node that store
 Previously, while a rebuild was in progress, the node spent over a second choosing its next batch after every newly written partition. On a node with hundreds of schema variants and around 100,000 partitions, this kept the partition bookkeeping fully busy, so incoming events piled up and sources stopped receiving data until the rebuild finished.
 
 *By @tobim.*
+
+### Waiting from_kafka pipelines no longer slow down others
+
+A `from_kafka` pipeline that waits for new messages, for example on a quiet topic, no longer delays the network traffic of other pipelines on the same node. Previously, such a pipeline could hold up connections of other operators, such as `accept_tcp` or `from_http`, for up to 100 milliseconds at a time, over and over.
+
+*By @jachris.*
 
 ### Zeek TSV round trip with write_zeek_tsv and read_zeek_tsv
 
