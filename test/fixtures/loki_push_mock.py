@@ -405,43 +405,53 @@ def _make_handler(state: MockState):
                                 "concurrent_same_tenant": active,
                             }
                         )
-                        self.send_error(
-                            HTTPStatus.CONFLICT,
-                            "concurrent same-tenant request observed",
-                        )
-                        return
-                    attempt = state.bump_retry("hold-same-tenant")
-                    if attempt == 1:
-                        time.sleep(0.05)
-                        msg = b"slow rate limit"
-                        state.record(
-                            {
-                                "path": self.path,
-                                "status": 429,
-                                "attempt": 1,
-                            }
-                        )
-                        self.send_response(HTTPStatus.TOO_MANY_REQUESTS)
-                        self.send_header("Retry-After", "0")
-                        self.send_header("Content-Type", "text/plain")
-                        self.send_header("Content-Length", str(len(msg)))
-                        self.end_headers()
-                        self.wfile.write(msg)
-                        return
-                    if attempt == 2:
-                        time.sleep(0.05)
-                    record = self._decode_push(
-                        body, content_type, content_encoding, tenant, extra_headers
-                    )
-                    if record is None:
-                        return
-                    state.record(record)
-                    self.send_response(HTTPStatus.NO_CONTENT)
-                    self.send_header("Content-Length", "0")
-                    self.end_headers()
-                    return
+                        status = HTTPStatus.CONFLICT
+                    else:
+                        attempt = state.bump_retry("hold-same-tenant")
+                        if attempt == 1:
+                            time.sleep(0.05)
+                            state.record(
+                                {
+                                    "path": self.path,
+                                    "status": 429,
+                                    "attempt": 1,
+                                }
+                            )
+                            status = HTTPStatus.TOO_MANY_REQUESTS
+                        else:
+                            if attempt == 2:
+                                time.sleep(0.05)
+                            record = self._decode_push(
+                                body,
+                                content_type,
+                                content_encoding,
+                                tenant,
+                                extra_headers,
+                            )
+                            if record is None:
+                                return
+                            state.record(record)
+                            status = HTTPStatus.NO_CONTENT
                 finally:
                     state.leave_tenant(tenant)
+                # A client may submit its next request as soon as the response
+                # completes, before this handler returns. Finish accounting
+                # first so a sequential retry cannot look concurrent.
+                if status == HTTPStatus.CONFLICT:
+                    self.send_error(status, "concurrent same-tenant request observed")
+                    return
+                self.send_response(status)
+                if status == HTTPStatus.TOO_MANY_REQUESTS:
+                    msg = b"slow rate limit"
+                    self.send_header("Retry-After", "0")
+                    self.send_header("Content-Type", "text/plain")
+                    self.send_header("Content-Length", str(len(msg)))
+                    self.end_headers()
+                    self.wfile.write(msg)
+                    return
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
 
             record = self._decode_push(
                 body, content_type, content_encoding, tenant, extra_headers
