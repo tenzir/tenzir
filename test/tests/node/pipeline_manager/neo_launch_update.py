@@ -146,27 +146,37 @@ def _resolve_client_binary() -> list[str]:
 def _running_web_server() -> Iterator[str]:
     binary = _resolve_client_binary()
     endpoint = os.environ["TENZIR_NODE_CLIENT_ENDPOINT"]
-    port = _free_port()
-    base_url = f"http://127.0.0.1:{port}"
-    command = [
-        *binary,
-        "--bare-mode",
-        "--console-verbosity=warning",
-        f"--endpoint={endpoint}",
-        "web",
-        "server",
-        "--mode=dev",
-        "--bind=127.0.0.1",
-        f"--port={port}",
-    ]
-    process = subprocess.Popen(
-        command,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+    # The port is free when picked, but another process can take it before
+    # the server binds it. A server that exits early gets a fresh port.
+    for attempt in range(3):
+        port = _free_port()
+        base_url = f"http://127.0.0.1:{port}"
+        command = [
+            *binary,
+            "--bare-mode",
+            "--console-verbosity=warning",
+            f"--endpoint={endpoint}",
+            "web",
+            "server",
+            "--mode=dev",
+            "--bind=127.0.0.1",
+            f"--port={port}",
+        ]
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            _wait_for_server(base_url, process)
+            break
+        except RuntimeError:
+            exited = process.poll() is not None
+            _terminate(process)
+            if not exited or attempt == 2:
+                raise
     try:
-        _wait_for_server(base_url, process)
         yield base_url
     finally:
         _terminate(process)
