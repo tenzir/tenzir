@@ -8,6 +8,7 @@ from __future__ import annotations
 import http.client
 import shutil
 import ssl
+import subprocess
 import tempfile
 import threading
 from pathlib import Path
@@ -58,25 +59,46 @@ def forward(pki, port: int, index: int, errors: list[str]) -> None:
         client.close()
 
 
+def start_listening_collector(pki, state: Path) -> tuple[subprocess.Popen[str], int]:
+    """Starts the collector and waits until it listens.
+
+    The port is free when picked, but another process can take it before the
+    collector binds it. A collector that exits early gets a fresh port.
+    """
+    total = CLIENTS * BATCHES * EVENTS
+    for attempt in range(3):
+        port = free_port()
+        pipeline = collector_pipeline(
+            port,
+            pki,
+            rest=(
+                f"head {total}\n"
+                "summarize events=count(), clients=count_distinct(wef.client), "
+                "records=count_distinct(data.parse_winlog().System.EventRecordID)"
+            ),
+        )
+        process = start_collector(pipeline, state)
+        probe = WefClient("127.0.0.1", port, pki, "client-00.example.org")
+        try:
+            probe.wait_until_listening(process=process)
+            return process, port
+        except AssertionError as error:
+            if not str(error).startswith("collector exited") or attempt == 2:
+                raise
+        finally:
+            probe.close()
+    raise AssertionError("unreachable")
+
+
 def main() -> None:
     pki = temporary_pki()
     state = Path(tempfile.mkdtemp(prefix="wef-state-"))
-    port = free_port()
     for index in range(CLIENTS):
         pki.client(f"client-{index:02}.example.org")
-    total = CLIENTS * BATCHES * EVENTS
-    pipeline = collector_pipeline(
-        port,
-        pki,
-        rest=(
-            f"head {total}\n"
-            "summarize events=count(), clients=count_distinct(wef.client), "
-            "records=count_distinct(data.parse_winlog().System.EventRecordID)"
-        ),
-    )
-    process = start_collector(pipeline, state)
+    process = None
     errors: list[str] = []
     try:
+        process, port = start_listening_collector(pki, state)
         threads = [
             threading.Thread(target=forward, args=(pki, port, index, errors))
             for index in range(CLIENTS)
@@ -90,7 +112,7 @@ def main() -> None:
         assert process.returncode == 0, stderr
         print(stdout.strip())
     finally:
-        if process.poll() is None:
+        if process is not None and process.poll() is None:
             process.kill()
             process.wait()
         remove_pki(pki)
