@@ -265,7 +265,13 @@ def _sqs_send_message(sqs: Any, queue_url: str, body: str) -> None:
 
 
 def _kinesis_create_stream(kinesis: Any, name: str) -> None:
-    kinesis.create_stream(StreamName=name, ShardCount=1)
+    try:
+        kinesis.create_stream(StreamName=name, ShardCount=1)
+    except kinesis.exceptions.ResourceInUseException:
+        # The name is unique to this fixture, so the stream is ours: boto3
+        # retried a request whose first attempt created it but whose response
+        # did not arrive in time.
+        pass
     waiter = kinesis.get_waiter("stream_exists")
     waiter.wait(StreamName=name, WaiterConfig={"Delay": 1, "MaxAttempts": 30})
 
