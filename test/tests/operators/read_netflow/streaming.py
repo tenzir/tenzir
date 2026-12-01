@@ -1,4 +1,5 @@
 # runner: python
+# timeout: 180
 
 import json
 import os
