@@ -1,9 +1,11 @@
-every 10ms {
+// Keep publishing for about ten seconds, like the other parallel pub/sub
+// suites, so that the subscriber gets its events however late it attaches.
+every 100ms {
   from {}
   repeat 1024
   enumerate index
   @name = "schema" + index.string()
   batch 1024
 }
-head 10240
+head 102400
 publish "many-schemas"
