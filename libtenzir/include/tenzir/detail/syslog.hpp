@@ -14,6 +14,7 @@
 
 #include "tenzir/detail/assert.hpp"
 #include "tenzir/detail/narrow.hpp"
+#include "tenzir/detail/string.hpp"
 #include "tenzir/option.hpp"
 
 #include <tenzir/concept/parseable/core.hpp>
@@ -28,6 +29,7 @@
 #include <tenzir/nova/event_builder.hpp>
 #include <tenzir/tql2/ast.hpp>
 
+#include <algorithm>
 #include <string_view>
 
 namespace tenzir::plugins::syslog {
@@ -469,7 +471,6 @@ struct legacy_message_parser : parser_base<legacy_message_parser> {
   template <typename Iterator, typename Attribute>
   auto parse(Iterator& f, const Iterator& l, Attribute& x) const -> bool {
     using namespace parser_literals;
-    const auto word = +(parsers::printable - (parsers::space | ':'));
     const auto ws = +parsers::space;
     const auto wsignore = ignore(ws);
     const auto is_prival = [](uint16_t in) {
@@ -488,20 +489,28 @@ struct legacy_message_parser : parser_base<legacy_message_parser> {
                                   | (parsers::time->*([](tenzir::time t) {
                                       return tenzir::to_string(t);
                                     }));
-    const auto host_parser = word;
+    // A hostname never contains `[`, so `app[42]` after the timestamp is a tag
+    // with a process ID, not a hostname.
+    const auto host_parser
+      = +(parsers::printable - (parsers::space | ':' | '['));
     const auto p = ~(priority_parser >> ignore(*parsers::space))
                    >> timestamp_parser >> wsignore
                    >> -(host_parser >> wsignore);
     std::string_view message;
+    auto header_spans_lines = false;
     if constexpr (std::is_same_v<Attribute, unused_type>) {
       if (not p(f, l, unused)) {
         return false;
       }
     } else {
+      auto const header_begin = f;
       if (not p(f, l, x.timestamp, x.host)) {
         return false;
       }
       message = std::string_view{f, l};
+      header_spans_lines
+        = std::string_view{header_begin, f}.find_first_of("\r\n")
+          != std::string_view::npos;
     }
     if constexpr (not std::is_same_v<Attribute, unused_type>) {
       const auto tag_id_parser = +(parsers::alnum | parsers::ch<'-'>
@@ -509,11 +518,32 @@ struct legacy_message_parser : parser_base<legacy_message_parser> {
       const auto process_id_parser = '[' >> +(parsers::printable - ']') >> ']';
       const auto tag_parser = -tag_id_parser >> -process_id_parser >> ':'
                               >> (wsignore | parsers::eoi);
+      // Many senders omit the colon after the tag, as in `app[42] text`.
+      // Without the colon, we only accept a tag on the header line that
+      // contains a letter and precedes blanks and further content on the same
+      // line. This keeps numbers, numeric dates, IP addresses, `-`, bracketed
+      // prefixes, single-word lines, and continuation lines out of the tag.
+      const auto has_alpha = [](std::string const& tag) {
+        return std::ranges::any_of(tag, [](char c) {
+          return tenzir::detail::ascii_isalpha(static_cast<unsigned char>(c));
+        });
+      };
+      const auto blanks = ignore(+(parsers::ch<' '> | parsers::ch<'\t'>));
+      const auto colonless_tag_parser = tag_id_parser.with(has_alpha)
+                                        >> -process_id_parser >> blanks
+                                        >> &(parsers::any - parsers::space);
       const auto* begin = message.begin();
       const auto* end = message.end();
+      // A failed attempt restores the iterator but may leave partially
+      // assigned attributes behind, so we reset them after each failure.
       if (not tag_parser(begin, end, x.tag, x.process_id)) {
         x.tag = None{};
         x.process_id = None{};
+        if (header_spans_lines
+            or not colonless_tag_parser(begin, end, x.tag, x.process_id)) {
+          x.tag = None{};
+          x.process_id = None{};
+        }
       }
       const auto structured_data_prefix
         = &'['_p

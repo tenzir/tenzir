@@ -1,0 +1,89 @@
+{
+  hostname: "host",
+  app_name: null,
+  process_id: null,
+  structured_data: {
+    "Originator@6876": {
+      sub: "a",
+    },
+  },
+  content: "msg",
+}
+{
+  hostname: "host",
+  app_name: null,
+  process_id: null,
+  content: "[ERROR] msg",
+}
+{
+  hostname: "host",
+  app_name: null,
+  process_id: null,
+  content: "{\"a\":1}",
+}
+{
+  hostname: "host",
+  app_name: null,
+  process_id: null,
+  content: "k=v rest",
+}
+{
+  hostname: "host",
+  app_name: null,
+  process_id: null,
+  content: "app:value rest",
+}
+{
+  hostname: "host",
+  app_name: null,
+  process_id: null,
+  content: "app[123]msg",
+}
+{
+  hostname: "host",
+  app_name: null,
+  process_id: null,
+  content: "12345 rest",
+}
+{
+  hostname: "host",
+  app_name: null,
+  process_id: null,
+  content: "2026-11-30 rest",
+}
+{
+  hostname: "host",
+  app_name: null,
+  process_id: null,
+  content: "192.0.2.1 rest",
+}
+{
+  hostname: "host",
+  app_name: null,
+  process_id: null,
+  content: "- rest",
+}
+{
+  hostname: "host",
+  app_name: null,
+  process_id: null,
+  content: "hello",
+}
+{
+  hostname: "host",
+  app_name: null,
+  process_id: null,
+  content: "échec rest",
+}
+{
+  hostname: "hello",
+  app_name: null,
+  process_id: null,
+  content: "world",
+}
+{
+  hostname: null,
+  app_name: null,
+  process_id: null,
+  content: "[ERROR] msg",
+}

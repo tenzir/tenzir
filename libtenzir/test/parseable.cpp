@@ -203,6 +203,17 @@ TEST("char class") {
   CHECK(attr == "deadbeef");
 }
 
+TEST("char class rejects non-ASCII bytes") {
+  for (auto c : {'\xC3', '\xFF'}) {
+    auto const str = std::string(1, c);
+    CHECK(not alnum_parser{}(str));
+    CHECK(not space_parser{}(str));
+    CHECK(not print_parser{}(str));
+    // Unlike `print`, `printable` accepts UTF-8 bytes.
+    CHECK(parsers::printable(str));
+  }
+}
+
 TEST("literal") {
   std::string_view attr;
   CHECK(parsers::lit{"foo"}("foo", attr));

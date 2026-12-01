@@ -1,0 +1,8 @@
+<181>Nov 30 16:56:30 ise-psn01 CISE_RADIUS_Accounting 0032763176 1 0 2026-11-30 16:56:30.724 +01:00 0515935612 3000 NOTICE Radius-Accounting: RADIUS Accounting start request
+<181>Nov 30 16:56:30 ise-psn01 CISE_Administrative_and_Operational_Audit 0000012345 1 0 2026-11-30 16:56:30.724 +01:00 0515935613 51001 NOTICE Administrator-Login: Administrator authentication succeeded
+<34>Oct 11 22:14:15 host app[123] msg
+<34>Oct 11 22:14:15 host app [Originator@6876 sub=a] msg
+<34>Oct 11 22:14:15 host [Originator@6876 sub=a] msg
+<34>Oct 11 22:14:15 host hello
+<34>Oct 11 22:14:15 sshd[42] Accepted password for sam
+<34>Oct 11 22:14:15 sshd[42]: Accepted password for sam

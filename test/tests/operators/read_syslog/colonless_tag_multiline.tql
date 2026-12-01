@@ -1,0 +1,9 @@
+// A tag without a colon must lie on the first line of a multiline message.
+// Compare with the octet-counted variant of this test.
+from {x: "<34>Oct 11 22:14:15 host Notice\n  second line"},
+  {x: "<34>Oct 11 22:14:15 host Notice \n  second line"},
+  {x: "<34>Oct 11 22:14:15 host\nstack trace"},
+  {x: "<34>Oct 11 22:14:15 host \r\nstack trace"}
+write_lines
+read_syslog
+drop facility, severity, timestamp

@@ -1,0 +1,24 @@
+{
+  hostname: "host",
+  app_name: null,
+  process_id: null,
+  content: "Notice\n  second line",
+}
+{
+  hostname: "host",
+  app_name: null,
+  process_id: null,
+  content: "Notice \n  second line",
+}
+{
+  hostname: "host",
+  app_name: null,
+  process_id: null,
+  content: "stack trace",
+}
+{
+  hostname: "host",
+  app_name: null,
+  process_id: null,
+  content: "stack trace",
+}

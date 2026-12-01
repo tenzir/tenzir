@@ -1,0 +1,11 @@
+// A tag without a colon must lie on the first line of a multiline message.
+// Compare with the newline-framed variant of this test.
+from {x: "<34>Oct 11 22:14:15 host Notice\n  second line"},
+  {x: "<34>Oct 11 22:14:15 host Notice \n  second line"},
+  {x: "<34>Oct 11 22:14:15 host\nstack trace"},
+  {x: "<34>Oct 11 22:14:15 host \r\nstack trace"}
+// Include the LF appended by write_lines in each frame length.
+select l = x.length_bytes() + 1, line = x
+write_lines
+read_syslog
+drop facility, severity, timestamp

@@ -1,0 +1,59 @@
+{
+  hostname: "ise-psn01",
+  app_name: "CISE_RADIUS_Accounting",
+  process_id: null,
+  content: "0032763176 1 0 2026-11-30 16:56:30.724 +01:00 0515935612 3000 NOTICE Radius-Accounting: RADIUS Accounting start request",
+}
+{
+  hostname: "ise-psn01",
+  app_name: "CISE_Administrative_and_Operational_Audit",
+  process_id: null,
+  content: "0000012345 1 0 2026-11-30 16:56:30.724 +01:00 0515935613 51001 NOTICE Administrator-Login: Administrator authentication succeeded",
+}
+{
+  hostname: "host",
+  app_name: "app",
+  process_id: "123",
+  content: "msg",
+}
+{
+  hostname: "host",
+  app_name: "app",
+  process_id: null,
+  structured_data: {
+    "Originator@6876": {
+      sub: "a",
+    },
+  },
+  content: "msg",
+}
+{
+  hostname: "192.0.2.1",
+  app_name: "sshd",
+  process_id: "42",
+  content: "Accepted password for sam",
+}
+{
+  hostname: null,
+  app_name: "sshd",
+  process_id: "42",
+  content: "Accepted password for sam",
+}
+{
+  hostname: null,
+  app_name: "sshd",
+  process_id: "42",
+  content: "Accepted password for sam",
+}
+{
+  hostname: "host",
+  app_name: "app",
+  process_id: null,
+  content: "échec",
+}
+{
+  hostname: "host",
+  app_name: "some",
+  process_id: null,
+  content: "free text",
+}

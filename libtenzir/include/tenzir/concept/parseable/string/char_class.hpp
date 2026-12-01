@@ -47,9 +47,11 @@ public:
   }
 
 private:
+  // The `<cctype>` functions require a value representable as `unsigned char`,
+  // so we must not pass a negative plain `char` such as a UTF-8 byte.
 #define TENZIR_DEFINE_CHAR_TEST(klass, fun)                                    \
-  static bool test_char(int c, klass##_class) {                                \
-    return std::fun(c);                                                        \
+  static bool test_char(char c, klass##_class) {                               \
+    return std::fun(static_cast<unsigned char>(c));                            \
   }
 
   TENZIR_DEFINE_CHAR_TEST(alnum, isalnum)

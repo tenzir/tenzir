@@ -24,6 +24,49 @@ TEST("RFC 5424 message parser accepts an empty message") {
   CHECK(msg.msg->empty());
 }
 
+TEST("RFC 3164 message parser accepts a tag without a colon") {
+  auto parse = [](std::string_view line) {
+    auto msg = plugins::syslog::legacy_message{};
+    auto const* f = line.begin();
+    auto const* const l = line.end();
+    REQUIRE(plugins::syslog::legacy_message_parser{}.parse(f, l, msg));
+    CHECK(f == l);
+    return msg;
+  };
+  auto const header = std::string{"<34>Oct 11 22:14:15 host "};
+  auto msg = parse(header + "app[42] text");
+  REQUIRE(msg.tag.is_some());
+  CHECK_EQUAL(*msg.tag, std::string{"app"});
+  REQUIRE(msg.process_id.is_some());
+  CHECK_EQUAL(*msg.process_id, std::string{"42"});
+  CHECK_EQUAL(msg.content, std::string{"text"});
+  msg = parse(header + "app échec");
+  REQUIRE(msg.tag.is_some());
+  CHECK_EQUAL(*msg.tag, std::string{"app"});
+  CHECK_EQUAL(msg.content, std::string{"échec"});
+  // A hostname never contains `[`.
+  msg = parse("<34>Oct 11 22:14:15 app[42] text");
+  CHECK(msg.host.is_none());
+  REQUIRE(msg.tag.is_some());
+  CHECK_EQUAL(*msg.tag, std::string{"app"});
+  REQUIRE(msg.process_id.is_some());
+  CHECK_EQUAL(*msg.process_id, std::string{"42"});
+  CHECK_EQUAL(msg.content, std::string{"text"});
+  // A failed attempt must not leave a partial tag or process ID behind, and
+  // the tag must end on the first line.
+  for (auto content : {"app[42]text", "[42] text", "42 text", "text",
+                       "échec text", "app\n text", "app \n text"}) {
+    msg = parse(header + content);
+    CHECK(msg.tag.is_none());
+    CHECK(msg.process_id.is_none());
+    CHECK_EQUAL(msg.content, std::string{content});
+  }
+  // The tag must also start on the first line.
+  msg = parse("<34>Oct 11 22:14:15 host\nstack trace");
+  CHECK(msg.tag.is_none());
+  CHECK_EQUAL(msg.content, std::string{"stack trace"});
+}
+
 TEST("syslog builder keeps pending multiline state when flushing committed "
      "rows") {
   auto dh = null_diagnostic_handler{};

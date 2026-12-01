@@ -1,0 +1,17 @@
+// Without a colon, these first words of the message are not tags.
+from {x: "<34>Oct 11 22:14:15 host [Originator@6876 sub=a] msg"},
+  {x: "<34>Oct 11 22:14:15 host [ERROR] msg"},
+  {x: r#"<34>Oct 11 22:14:15 host {"a":1}"#},
+  {x: "<34>Oct 11 22:14:15 host k=v rest"},
+  {x: "<34>Oct 11 22:14:15 host app:value rest"},
+  {x: "<34>Oct 11 22:14:15 host app[123]msg"},
+  {x: "<34>Oct 11 22:14:15 host 12345 rest"},
+  {x: "<34>Oct 11 22:14:15 host 2026-11-30 rest"},
+  {x: "<34>Oct 11 22:14:15 host 192.0.2.1 rest"},
+  {x: "<34>Oct 11 22:14:15 host - rest"},
+  {x: "<34>Oct 11 22:14:15 host hello"},
+  {x: "<34>Oct 11 22:14:15 host échec rest"},
+  {x: "<34>Oct 11 22:14:15 hello world"},
+  {x: "<34>Oct 11 22:14:15 [ERROR] msg"}
+this = x.parse_syslog()
+drop facility, severity, timestamp

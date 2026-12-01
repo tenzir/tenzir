@@ -1,0 +1,13 @@
+// RFC 3164 senders often omit the colon after the tag. A hostname never
+// contains `[`, so `sshd[42]` right after the timestamp is a tag.
+from {x: "<181>Nov 30 16:56:30 ise-psn01 CISE_RADIUS_Accounting 0032763176 1 0 2026-11-30 16:56:30.724 +01:00 0515935612 3000 NOTICE Radius-Accounting: RADIUS Accounting start request"},
+  {x: "<181>Nov 30 16:56:30 ise-psn01 CISE_Administrative_and_Operational_Audit 0000012345 1 0 2026-11-30 16:56:30.724 +01:00 0515935613 51001 NOTICE Administrator-Login: Administrator authentication succeeded"},
+  {x: "<34>Oct 11 22:14:15 host app[123] msg"},
+  {x: "<34>Oct 11 22:14:15 host app [Originator@6876 sub=a] msg"},
+  {x: "<34>Oct 11 22:14:15 192.0.2.1 sshd[42] Accepted password for sam"},
+  {x: "<34>Oct 11 22:14:15 sshd[42] Accepted password for sam"},
+  {x: "<34>Oct 11 22:14:15 sshd[42]: Accepted password for sam"},
+  {x: "<34>Oct 11 22:14:15 host app échec"},
+  {x: "<34>Oct 11 22:14:15 host some free text"}
+this = x.parse_syslog()
+drop facility, severity, timestamp
