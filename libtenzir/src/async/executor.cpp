@@ -2358,6 +2358,12 @@ private:
         });
     }
     LOGW("left main loop of {}", id_);
+    // An operator that absorbs the cancellation of a failing pipeline ends
+    // without declaring shutdown readiness. Propagate the cancellation instead
+    // of checking an invariant that only holds for an orderly shutdown.
+    if (ready_for_shutdown != operators_.size()) {
+      co_await folly::coro::co_safe_point;
+    }
     TENZIR_ASSERT(ready_for_shutdown == operators_.size());
   }
 
