@@ -346,7 +346,10 @@ try:
     # --- Phase 5: source every stops respawning during shutdown ----------
     # The first subpipeline takes longer than the interval. During graceful
     # shutdown, `every` must drain the in-flight subpipeline, but must not
-    # start another one after stop was requested.
+    # start another one after stop was requested. The subpipeline runs for 10
+    # seconds, so that the SIGTERM reliably arrives while it runs even when a
+    # loaded runner resumes this script late: once it finished, `every`
+    # legitimately starts a second one, which shutdown then drains.
 
     web_proc, api = start_web_server(node.env)
     tenzir = Executor.from_env(node.env)
@@ -354,7 +357,7 @@ try:
     create_pipeline(
         api,
         "every 200ms {\n"
-        "  from {x: 1, _ts: 1970-01-01T00:00:02}\n"
+        "  from {x: 1, _ts: 1970-01-01T00:00:10}\n"
         "  delay _ts, start=1970-01-01T00:00:00, speed=1.0\n"
         "  drop _ts\n"
         '  @name = "shutdown-phase5"\n'
