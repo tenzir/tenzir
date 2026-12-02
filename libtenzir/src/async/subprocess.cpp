@@ -231,6 +231,11 @@ auto Subprocess::spawn(SubprocessSpec spec) -> Task<Subprocess> {
   auto pipe_output_fds = spec.pipe_output_fds;
   auto result = co_await spawn_blocking([spec = std::move(spec)]() mutable {
     auto options = folly::Subprocess::Options{};
+    // The child gets only the descriptors configured below. Anything else the
+    // process holds without close-on-exec, such as a listening socket of
+    // another pipeline, would otherwise stay open in the child and outlive its
+    // owner.
+    options.closeOtherFds();
     configure_pipe_mode(options, STDIN_FILENO, spec.stdin_mode);
     configure_pipe_mode(options, STDOUT_FILENO, spec.stdout_mode);
     configure_pipe_mode(options, STDERR_FILENO, spec.stderr_mode);

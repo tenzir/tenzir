@@ -118,6 +118,31 @@ TEST("subprocess spawns cat with pipe wrappers") {
   }());
 }
 
+TEST("subprocess does not inherit unrelated file descriptors") {
+  // A pipe without close-on-exec stands in for a listening socket that some
+  // library opened without it.
+  auto fds = std::array<int, 2>{};
+  check_eq(pipe(fds.data()), 0);
+  auto read_end = folly::File{fds[0], true};
+  auto write_end = folly::File{fds[1], true};
+  folly::coro::blockingWait([&]() -> Task<void> {
+    auto spec = SubprocessSpec{};
+    // Checking fd 0 as well guards against a system without `/dev/fd`, where
+    // the second check would pass for the wrong reason.
+    spec.argv = {
+      "sh",
+      "-c",
+      fmt::format("test -e /dev/fd/0 && ! test -e /dev/fd/{}", write_end.fd()),
+    };
+    spec.stdin_mode = PipeMode::pipe;
+    spec.use_path = true;
+    spec.kill_child_on_destruction = true;
+    auto subprocess = co_await Subprocess::spawn(std::move(spec));
+    auto return_code = co_await subprocess.wait();
+    check(return_code.succeeded());
+  }());
+}
+
 TEST("subprocess terminate_or_kill stops a running child") {
   folly::coro::blockingWait([&]() -> Task<void> {
     auto spec = SubprocessSpec{};
