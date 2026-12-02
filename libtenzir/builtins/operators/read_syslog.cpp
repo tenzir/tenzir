@@ -393,18 +393,22 @@ private:
       }
     }
 
-    // Multiline continuation: try to append to the most recent message.
-    if (last_ == syslog::builder_tag::syslog_builder
-        and new_builder_->add_line_to_latest(line)) {
-      co_return;
-    }
-    if (last_ == syslog::builder_tag::legacy_syslog_builder
-        and legacy_builder_->add_line_to_latest(line)) {
-      co_return;
-    }
-    if (last_ == syslog::builder_tag::legacy_structured_syslog_builder
-        and legacy_structured_builder_->add_line_to_latest(line)) {
-      co_return;
+    // Multiline continuation: try to append to the most recent message. Only
+    // newline framing splits a message into lines. An octet-counted frame is
+    // always a message of its own.
+    if (not octet_counting_.value_or(false)) {
+      if (last_ == syslog::builder_tag::syslog_builder
+          and new_builder_->add_line_to_latest(line)) {
+        co_return;
+      }
+      if (last_ == syslog::builder_tag::legacy_syslog_builder
+          and legacy_builder_->add_line_to_latest(line)) {
+        co_return;
+      }
+      if (last_ == syslog::builder_tag::legacy_structured_syslog_builder
+          and legacy_structured_builder_->add_line_to_latest(line)) {
+        co_return;
+      }
     }
 
     // Unknown format.
@@ -855,7 +859,9 @@ private:
       }
       co_return;
     }
-    if (append_continuation(line)) {
+    // Only newline framing splits a message into lines. An octet-counted frame
+    // is always a message of its own.
+    if (not octet_counting_.value_or(false) and append_continuation(line)) {
       co_return;
     }
     co_await change_schema(syslog::builder_tag::unknown_syslog_builder, push);

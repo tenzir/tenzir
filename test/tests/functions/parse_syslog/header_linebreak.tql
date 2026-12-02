@@ -1,0 +1,25 @@
+// The RFC 3164 header must sit on the first line. A line break ends it, and
+// everything after the line break belongs to the content. Compare with the
+// read_syslog header_linebreak tests.
+from {x: "<34>Oct 11 22:14:15 host\nsu: msg"},
+  {x: "<34>Oct 11 22:14:15\nhost su: msg"},
+  {x: "<34>Oct 11 22:14:15 host \r\nsu[42]: msg"},
+  {x: "<34>Oct 11 22:14:15 host su[42]:\r\nnext line"},
+  {x: "<34>Oct 11 22:14:15 host su:\n[sd@1 a=\"1\"] msg"},
+  {x: "<189>: 2026 Apr 14 08:45:52 UTC:\n%FOO-5-BAR: message"},
+  // Single-line messages with a trailing line ending keep their header and
+  // the line ending.
+  {x: "<34>Oct 11 22:14:15 host su: msg\r"},
+  {x: "<34>Oct 11 22:14:15 host su: msg\r\n"},
+  {x: "<34>Oct 11 22:14:15 host su:\r\n"},
+  {x: "<34>Oct 11 22:14:15 host\r\n"},
+  // The first line must hold a complete timestamp by itself.
+  {x: "<34>2026-04-14\n08:45:52Z host su: msg"},
+  // The PRI and the timestamp must sit on the first line as well.
+  {x: "<34>Oct\n11 22:14:15 host su: msg"},
+  {x: "<34>\nOct 11 22:14:15 host su: msg"},
+  // Cisco headers that need a message identifier need it on the first line.
+  {x: "<166>Sep 01 2026 16:46:57:\n%ASA-6-302014: Teardown TCP connection"}
+strict = x.parse_syslog()
+pri_only = x.parse_syslog(accept_pri_only=true)
+drop x

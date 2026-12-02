@@ -61,10 +61,55 @@ TEST("RFC 3164 message parser accepts a tag without a colon") {
     CHECK(msg.process_id.is_none());
     CHECK_EQUAL(msg.content, std::string{content});
   }
-  // The tag must also start on the first line.
-  msg = parse("<34>Oct 11 22:14:15 host\nstack trace");
-  CHECK(msg.tag.is_none());
-  CHECK_EQUAL(msg.content, std::string{"stack trace"});
+}
+
+TEST("RFC 3164 message parser keeps the header on the first line") {
+  struct expected {
+    std::string_view input;
+    Option<std::string> host;
+    Option<std::string> tag;
+    Option<std::string> process_id;
+    std::string_view content;
+  };
+  auto const cases = std::vector<expected>{
+    // Fields after a line break belong to the content.
+    {"<34>Oct 11 22:14:15 host\nsu: msg", None{}, None{}, None{},
+     "host\nsu: msg"},
+    {"<34>Oct 11 22:14:15\nhost su: msg", None{}, None{}, None{},
+     "\nhost su: msg"},
+    {"<34>Oct 11 22:14:15 host \r\nsu[42]: msg", "host", None{}, None{},
+     "\r\nsu[42]: msg"},
+    // A tag on the first line keeps the line break in the content.
+    {"<34>Oct 11 22:14:15 host su[42]:\r\nnext", "host", "su", "42",
+     "\r\nnext"},
+    // Trailing line endings stay in the content.
+    {"<34>Oct 11 22:14:15 host su: msg\r", "host", "su", None{}, "msg\r"},
+    {"<34>Oct 11 22:14:15 host su:\r\n", "host", "su", None{}, "\r\n"},
+    {"<34>Oct 11 22:14:15 host\r\n", None{}, None{}, None{}, "host\r\n"},
+    {"<34>Oct 11 22:14:15 host su:\tmsg", "host", "su", None{}, "msg"},
+  };
+  for (auto const& c : cases) {
+    auto msg = plugins::syslog::legacy_message{};
+    auto const* f = c.input.begin();
+    auto const* const l = c.input.end();
+    REQUIRE(plugins::syslog::legacy_message_parser{}.parse(f, l, msg));
+    CHECK(f == l);
+    CHECK_EQUAL(msg.timestamp, std::string{"Oct 11 22:14:15"});
+    CHECK_EQUAL(msg.host, c.host);
+    CHECK_EQUAL(msg.tag, c.tag);
+    CHECK_EQUAL(msg.process_id, c.process_id);
+    CHECK_EQUAL(msg.content, std::string{c.content});
+  }
+  // The PRI and the timestamp must sit on the first line as well.
+  for (auto input : {"<34>\nOct 11 22:14:15 host su: msg",
+                     "<34>Oct\n11 22:14:15 host su: msg",
+                     "<34>Oct 11\n22:14:15 host su: msg"}) {
+    auto line = std::string_view{input};
+    auto msg = plugins::syslog::legacy_message{};
+    auto const* f = line.begin();
+    CHECK(
+      not plugins::syslog::legacy_message_parser{}.parse(f, line.end(), msg));
+  }
 }
 
 TEST("syslog builder keeps pending multiline state when flushing committed "

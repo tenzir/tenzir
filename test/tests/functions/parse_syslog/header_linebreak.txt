@@ -1,0 +1,262 @@
+warning: `input` is not valid syslog
+  --> tests/functions/parse_syslog/header_linebreak.tql:23:10
+   |
+23 | strict = x.parse_syslog()
+   |          ~
+   |
+{
+  strict: {
+    facility: 4,
+    severity: 2,
+    timestamp: "Oct 11 22:14:15",
+    hostname: null,
+    app_name: null,
+    process_id: null,
+    content: "host\nsu: msg",
+  },
+  pri_only: {
+    facility: 4,
+    severity: 2,
+    timestamp: "Oct 11 22:14:15",
+    hostname: null,
+    app_name: null,
+    process_id: null,
+    content: "host\nsu: msg",
+  },
+}
+{
+  strict: {
+    facility: 4,
+    severity: 2,
+    timestamp: "Oct 11 22:14:15",
+    hostname: null,
+    app_name: null,
+    process_id: null,
+    content: "\nhost su: msg",
+  },
+  pri_only: {
+    facility: 4,
+    severity: 2,
+    timestamp: "Oct 11 22:14:15",
+    hostname: null,
+    app_name: null,
+    process_id: null,
+    content: "\nhost su: msg",
+  },
+}
+{
+  strict: {
+    facility: 4,
+    severity: 2,
+    timestamp: "Oct 11 22:14:15",
+    hostname: "host",
+    app_name: null,
+    process_id: null,
+    content: "\r\nsu[42]: msg",
+  },
+  pri_only: {
+    facility: 4,
+    severity: 2,
+    timestamp: "Oct 11 22:14:15",
+    hostname: "host",
+    app_name: null,
+    process_id: null,
+    content: "\r\nsu[42]: msg",
+  },
+}
+{
+  strict: {
+    facility: 4,
+    severity: 2,
+    timestamp: "Oct 11 22:14:15",
+    hostname: "host",
+    app_name: "su",
+    process_id: "42",
+    content: "\r\nnext line",
+  },
+  pri_only: {
+    facility: 4,
+    severity: 2,
+    timestamp: "Oct 11 22:14:15",
+    hostname: "host",
+    app_name: "su",
+    process_id: "42",
+    content: "\r\nnext line",
+  },
+}
+{
+  strict: {
+    facility: 4,
+    severity: 2,
+    timestamp: "Oct 11 22:14:15",
+    hostname: "host",
+    app_name: "su",
+    process_id: null,
+    content: "\n[sd@1 a=\"1\"] msg",
+  },
+  pri_only: {
+    facility: 4,
+    severity: 2,
+    timestamp: "Oct 11 22:14:15",
+    hostname: "host",
+    app_name: "su",
+    process_id: null,
+    content: "\n[sd@1 a=\"1\"] msg",
+  },
+}
+{
+  strict: {
+    facility: 23,
+    severity: 5,
+    timestamp: "2026 Apr 14 08:45:52 UTC",
+    hostname: null,
+    app_name: null,
+    process_id: null,
+    content: "\n%FOO-5-BAR: message",
+  },
+  pri_only: {
+    facility: 23,
+    severity: 5,
+    timestamp: "2026 Apr 14 08:45:52 UTC",
+    hostname: null,
+    app_name: null,
+    process_id: null,
+    content: "\n%FOO-5-BAR: message",
+  },
+}
+{
+  strict: {
+    facility: 4,
+    severity: 2,
+    timestamp: "Oct 11 22:14:15",
+    hostname: "host",
+    app_name: "su",
+    process_id: null,
+    content: "msg\r",
+  },
+  pri_only: {
+    facility: 4,
+    severity: 2,
+    timestamp: "Oct 11 22:14:15",
+    hostname: "host",
+    app_name: "su",
+    process_id: null,
+    content: "msg\r",
+  },
+}
+{
+  strict: {
+    facility: 4,
+    severity: 2,
+    timestamp: "Oct 11 22:14:15",
+    hostname: "host",
+    app_name: "su",
+    process_id: null,
+    content: "msg\r\n",
+  },
+  pri_only: {
+    facility: 4,
+    severity: 2,
+    timestamp: "Oct 11 22:14:15",
+    hostname: "host",
+    app_name: "su",
+    process_id: null,
+    content: "msg\r\n",
+  },
+}
+{
+  strict: {
+    facility: 4,
+    severity: 2,
+    timestamp: "Oct 11 22:14:15",
+    hostname: "host",
+    app_name: "su",
+    process_id: null,
+    content: "\r\n",
+  },
+  pri_only: {
+    facility: 4,
+    severity: 2,
+    timestamp: "Oct 11 22:14:15",
+    hostname: "host",
+    app_name: "su",
+    process_id: null,
+    content: "\r\n",
+  },
+}
+{
+  strict: {
+    facility: 4,
+    severity: 2,
+    timestamp: "Oct 11 22:14:15",
+    hostname: null,
+    app_name: null,
+    process_id: null,
+    content: "host\r\n",
+  },
+  pri_only: {
+    facility: 4,
+    severity: 2,
+    timestamp: "Oct 11 22:14:15",
+    hostname: null,
+    app_name: null,
+    process_id: null,
+    content: "host\r\n",
+  },
+}
+{
+  strict: {
+    facility: 4,
+    severity: 2,
+    timestamp: "2026-04-14T00:00:00Z",
+    hostname: null,
+    app_name: null,
+    process_id: null,
+    content: "\n08:45:52Z host su: msg",
+  },
+  pri_only: {
+    facility: 4,
+    severity: 2,
+    timestamp: "2026-04-14T00:00:00Z",
+    hostname: null,
+    app_name: null,
+    process_id: null,
+    content: "\n08:45:52Z host su: msg",
+  },
+}
+{
+  strict: null,
+  pri_only: {
+    facility: 4,
+    severity: 2,
+    timestamp: null,
+    hostname: null,
+    app_name: null,
+    process_id: null,
+    content: "Oct\n11 22:14:15 host su: msg",
+  },
+}
+{
+  strict: null,
+  pri_only: {
+    facility: 4,
+    severity: 2,
+    timestamp: null,
+    hostname: null,
+    app_name: null,
+    process_id: null,
+    content: "\nOct 11 22:14:15 host su: msg",
+  },
+}
+{
+  strict: null,
+  pri_only: {
+    facility: 20,
+    severity: 6,
+    timestamp: null,
+    hostname: null,
+    app_name: null,
+    process_id: null,
+    content: "Sep 01 2026 16:46:57:\n%ASA-6-302014: Teardown TCP connection",
+  },
+}

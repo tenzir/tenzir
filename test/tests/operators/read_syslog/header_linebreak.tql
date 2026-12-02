@@ -1,0 +1,19 @@
+// The RFC 3164 header must sit on the first line. The newline-framed reader
+// takes later lines as continuation lines. Compare with the octet-counted
+// variant of this test and with the parse_syslog header_linebreak test.
+from {x: "<34>Oct 11 22:14:15 host\nsu: msg"},
+  {x: "<34>Oct 11 22:14:15 host \r\nsu[42]: msg"},
+  {x: "<34>Oct 11 22:14:15 host su[42]:\r\nnext line"},
+  {x: "<34>Oct 11 22:14:15 host su:\n[sd@1 a=\"1\"] msg"},
+  {x: "<189>: 2026 Apr 14 08:45:52 UTC:\n%FOO-5-BAR: message"},
+  {x: "<34>Oct 11 22:14:15 host su: msg\r"},
+  {x: "<34>Oct 11 22:14:15 host su:\r\n"},
+  {x: "<34>Oct 11 22:14:15 host\r\n"},
+  // A line with only a PRI and a timestamp doesn't parse as a syslog message,
+  // so the reader appends it and the next line to the previous message. The
+  // octet-counted variant parses it.
+  {x: "<34>Oct 11 22:14:15 host su: before"},
+  {x: "<34>Oct 11 22:14:15\nhost su: msg"}
+write_lines
+read_syslog
+drop facility, severity

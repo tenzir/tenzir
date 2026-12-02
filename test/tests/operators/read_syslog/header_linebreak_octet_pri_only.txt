@@ -1,0 +1,21 @@
+{
+  facility: 4,
+  severity: 2,
+  timestamp: "Oct 11 22:14:15",
+  hostname: "host",
+  app_name: "su",
+  process_id: null,
+  content: "first\n",
+}
+{
+  facility: 4,
+  severity: 2,
+  timestamp: null,
+  hostname: null,
+  app_name: null,
+  process_id: null,
+  content: "Oct\n11 22:14:15 host su: other\n",
+}
+{
+  syslog_message: "hello\n",
+}

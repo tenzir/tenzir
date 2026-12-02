@@ -1,0 +1,63 @@
+{
+  timestamp: "Oct 11 22:14:15",
+  hostname: null,
+  app_name: null,
+  process_id: null,
+  content: "host\nsu: msg",
+}
+{
+  timestamp: "Oct 11 22:14:15",
+  hostname: "host",
+  app_name: null,
+  process_id: null,
+  content: "\nsu[42]: msg",
+}
+{
+  timestamp: "Oct 11 22:14:15",
+  hostname: "host",
+  app_name: "su",
+  process_id: "42",
+  content: "\nnext line",
+}
+{
+  timestamp: "Oct 11 22:14:15",
+  hostname: "host",
+  app_name: "su",
+  process_id: null,
+  content: "\n[sd@1 a=\"1\"] msg",
+}
+{
+  timestamp: "2026 Apr 14 08:45:52 UTC",
+  hostname: null,
+  app_name: null,
+  process_id: null,
+  content: "\n%FOO-5-BAR: message",
+}
+{
+  timestamp: "Oct 11 22:14:15",
+  hostname: "host",
+  app_name: "su",
+  process_id: null,
+  content: "msg",
+}
+{
+  timestamp: "Oct 11 22:14:15",
+  hostname: "host",
+  app_name: "su",
+  process_id: null,
+  content: "",
+}
+{
+  timestamp: "Oct 11 22:14:15",
+  hostname: null,
+  app_name: null,
+  process_id: null,
+  content: "host",
+}
+{
+  timestamp: "Oct 11 22:14:15",
+  hostname: "host",
+  app_name: "su",
+  process_id: null,
+  content: "before\n<34>Oct 11 22:14:15\nhost su: msg",
+}

@@ -463,6 +463,15 @@ struct legacy_message_timestamp_parser
   }
 };
 
+/// Returns the end of the first line in `[f, l)`, i.e., the position of the
+/// first CR or LF, or `l` if there is none.
+template <class Iterator>
+auto find_eol(Iterator f, Iterator const& l) -> Iterator {
+  return std::find_if(f, l, [](char c) {
+    return c == '\r' or c == '\n';
+  });
+}
+
 /// Parser for legacy (RFC 3164) Syslog messages.
 /// @relates legacy_message
 struct legacy_message_parser : parser_base<legacy_message_parser> {
@@ -493,36 +502,39 @@ struct legacy_message_parser : parser_base<legacy_message_parser> {
     // with a process ID, not a hostname.
     const auto host_parser
       = +(parsers::printable - (parsers::space | ':' | '['));
-    const auto p = ~(priority_parser >> ignore(*parsers::space))
-                   >> timestamp_parser >> wsignore
-                   >> -(host_parser >> wsignore);
-    std::string_view message;
-    auto header_spans_lines = false;
+    const auto pri_and_timestamp
+      = ~(priority_parser >> ignore(*parsers::space)) >> timestamp_parser;
+    // The header must sit on the first line. We parse it within that line, so
+    // that no header field extends across a line break and everything after
+    // the line break belongs to the content.
+    auto const eol = find_eol(f, l);
+    auto it = f;
     if constexpr (std::is_same_v<Attribute, unused_type>) {
-      if (not p(f, l, unused)) {
+      if (not pri_and_timestamp(it, eol, unused)) {
         return false;
       }
     } else {
-      auto const header_begin = f;
-      if (not p(f, l, x.timestamp, x.host)) {
+      if (not pri_and_timestamp(it, eol, x.timestamp)) {
         return false;
       }
-      message = std::string_view{f, l};
-      header_spans_lines
-        = std::string_view{header_begin, f}.find_first_of("\r\n")
-          != std::string_view::npos;
+    }
+    // Blanks or a line break must follow the timestamp. A timestamp at the end
+    // of the input is not a message.
+    if (not wsignore(it, eol, unused) and not(it == eol and eol != l)) {
+      return false;
     }
     if constexpr (not std::is_same_v<Attribute, unused_type>) {
+      std::ignore = (-(host_parser >> wsignore))(it, eol, x.host);
       const auto tag_id_parser = +(parsers::alnum | parsers::ch<'-'>
                                    | parsers::ch<'_'> | parsers::ch<'.'>);
       const auto process_id_parser = '[' >> +(parsers::printable - ']') >> ']';
       const auto tag_parser = -tag_id_parser >> -process_id_parser >> ':'
                               >> (wsignore | parsers::eoi);
       // Many senders omit the colon after the tag, as in `app[42] text`.
-      // Without the colon, we only accept a tag on the header line that
-      // contains a letter and precedes blanks and further content on the same
-      // line. This keeps numbers, numeric dates, IP addresses, `-`, bracketed
-      // prefixes, single-word lines, and continuation lines out of the tag.
+      // Without the colon, we only accept a tag that contains a letter and
+      // precedes blanks and further content on the same line. This keeps
+      // numbers, numeric dates, IP addresses, `-`, bracketed prefixes, and
+      // single-word lines out of the tag.
       const auto has_alpha = [](std::string const& tag) {
         return std::ranges::any_of(tag, [](char c) {
           return tenzir::detail::ascii_isalpha(static_cast<unsigned char>(c));
@@ -532,15 +544,12 @@ struct legacy_message_parser : parser_base<legacy_message_parser> {
       const auto colonless_tag_parser = tag_id_parser.with(has_alpha)
                                         >> -process_id_parser >> blanks
                                         >> &(parsers::any - parsers::space);
-      const auto* begin = message.begin();
-      const auto* end = message.end();
       // A failed attempt restores the iterator but may leave partially
       // assigned attributes behind, so we reset them after each failure.
-      if (not tag_parser(begin, end, x.tag, x.process_id)) {
+      if (not tag_parser(it, eol, x.tag, x.process_id)) {
         x.tag = None{};
         x.process_id = None{};
-        if (header_spans_lines
-            or not colonless_tag_parser(begin, end, x.tag, x.process_id)) {
+        if (not colonless_tag_parser(it, eol, x.tag, x.process_id)) {
           x.tag = None{};
           x.process_id = None{};
         }
@@ -552,11 +561,11 @@ struct legacy_message_parser : parser_base<legacy_message_parser> {
           >> parsers::eoi;
       auto data = std::vector<structured_data_element>{};
       auto msg = Option<message_content>{};
-      if (structured_data_prefix(begin, end, data, msg)) {
+      if (structured_data_prefix(it, l, data, msg)) {
         x.data = std::move(data);
         x.content = std::move(msg).value_or("");
       } else {
-        x.content.assign(begin, end);
+        x.content.assign(it, l);
       }
     }
     // The message body extends to the end of the input, so the parser always
@@ -978,28 +987,30 @@ struct cisco_legacy_message_parser : parser_base<cisco_legacy_message_parser> {
       = '<' >> integral_parser<uint16_t, 3>{}.with(is_prival) >> '>';
     auto parsed_pri = Option<uint16_t>{};
     auto require_cisco_prefix = false;
+    // As in RFC 3164, the header must sit on the first line.
+    auto const eol = find_eol(f, l);
     auto it = f;
     {
       auto pri = uint16_t{};
-      if (pri_parser(it, l, pri)) {
-        if (it != l and *it == ':') {
+      if (pri_parser(it, eol, pri)) {
+        if (it != eol and *it == ':') {
           ++it;
         } else {
           require_cisco_prefix = true;
         }
-        std::ignore = ignore(*parsers::space)(it, l, unused);
+        std::ignore = ignore(*parsers::space)(it, eol, unused);
         parsed_pri = pri;
       }
     }
     auto parse_timestamp = [&](auto& cursor, std::string& out) -> bool {
       auto it2 = cursor;
-      if (it2 != l and *it2 == '*') {
+      if (it2 != eol and *it2 == '*') {
         ++it2;
       }
       {
         auto ts = cisco_datetime{};
         auto save = it2;
-        if (cisco_datetime_parser{}(it2, l, ts)) {
+        if (cisco_datetime_parser{}(it2, eol, ts)) {
           out = fmt::format("{} {} {} {:02}:{:02}:{:02} {}", ts.year, ts.month,
                             ts.day, ts.hour, ts.minute, ts.second, ts.timezone);
           cursor = it2;
@@ -1010,7 +1021,7 @@ struct cisco_legacy_message_parser : parser_base<cisco_legacy_message_parser> {
       {
         auto ts = cisco_short_datetime{};
         auto save = it2;
-        if (cisco_short_datetime_parser{}(it2, l, ts)) {
+        if (cisco_short_datetime_parser{}(it2, eol, ts)) {
           if (ts.year) {
             require_cisco_prefix = true;
           }
@@ -1034,7 +1045,7 @@ struct cisco_legacy_message_parser : parser_base<cisco_legacy_message_parser> {
       {
         auto ts = cisco_mmdd_datetime{};
         auto save = it2;
-        if (cisco_mmdd_datetime_parser{}(it2, l, ts)) {
+        if (cisco_mmdd_datetime_parser{}(it2, eol, ts)) {
           out = fmt::format("{}/{} {:02}:{:02}:{:02}", ts.month, ts.day,
                             ts.hour, ts.minute, ts.second);
           cursor = it2;
@@ -1045,7 +1056,7 @@ struct cisco_legacy_message_parser : parser_base<cisco_legacy_message_parser> {
       {
         auto ts = cisco_uptime_short_datetime{};
         auto save = it2;
-        if (cisco_uptime_short_datetime_parser{}(it2, l, ts)) {
+        if (cisco_uptime_short_datetime_parser{}(it2, eol, ts)) {
           out = fmt::format("{:02}:{:02}:{:02}", ts.hour, ts.minute, ts.second);
           cursor = it2;
           return true;
@@ -1055,7 +1066,7 @@ struct cisco_legacy_message_parser : parser_base<cisco_legacy_message_parser> {
       {
         auto ts = cisco_uptime_long_datetime{};
         auto save = it2;
-        if (cisco_uptime_long_datetime_parser{}(it2, l, ts)) {
+        if (cisco_uptime_long_datetime_parser{}(it2, eol, ts)) {
           out = fmt::format("{} {}", ts.day, ts.hour);
           cursor = it2;
           return true;
@@ -1072,7 +1083,7 @@ struct cisco_legacy_message_parser : parser_base<cisco_legacy_message_parser> {
       const auto prefix_parser = +(parsers::alnum | parsers::ch<'-'>
                                    | parsers::ch<'_'> | parsers::ch<'.'>)
                                  >> ':' >> ignore(*parsers::space);
-      if (not prefix_parser(with_prefix, l, prefix)) {
+      if (not prefix_parser(with_prefix, eol, prefix)) {
         return false;
       }
       // A numeric prefix is the Cisco sequence number, not a hostname.
@@ -1090,11 +1101,10 @@ struct cisco_legacy_message_parser : parser_base<cisco_legacy_message_parser> {
       }
       it = with_prefix;
     }
-    if (not ':'_p(it, l, unused)) {
+    if (not ':'_p(it, eol, unused)) {
       return false;
     }
-    std::ignore = ignore(*parsers::space)(it, l, unused);
-    auto message = std::string_view{it, l};
+    std::ignore = ignore(*parsers::space)(it, eol, unused);
     // The additional ASA and hostname forms need a Cisco message identifier
     // so timestamp-like text does not acquire invented header fields.
     if (require_cisco_prefix) {
@@ -1111,19 +1121,18 @@ struct cisco_legacy_message_parser : parser_base<cisco_legacy_message_parser> {
             return s <= 7;
           });
       const auto prefix = '%' >> word >> '-' >> severity >> '-' >> word >> ':';
-      if (not prefix(body, l, unused)) {
+      if (not prefix(body, eol, unused)) {
         return false;
       }
     }
     auto cisco_tag = Option<std::string>{};
-    if (not message.empty() and message.front() == '%') {
-      auto tf = message.begin();
+    if (it != eol and *it == '%') {
       auto tag = std::string{};
       const auto token = '%' >> +(parsers::printable - ':' - ' ') >> ':'
                          >> ignore(*parsers::space);
-      if (token(tf, message.end(), tag)) {
+      // The token leaves the iterator in place when it fails.
+      if (token(it, eol, tag)) {
         cisco_tag = std::move(tag);
-        message.remove_prefix(static_cast<size_t>(tf - message.begin()));
       }
     }
     if constexpr (std::is_same_v<Attribute, unused_type>) {
@@ -1138,7 +1147,7 @@ struct cisco_legacy_message_parser : parser_base<cisco_legacy_message_parser> {
     x.timestamp = std::move(timestamp);
     x.host = std::move(host);
     x.tag = std::move(cisco_tag);
-    x.content = std::string{message};
+    x.content.assign(it, l);
     f = l;
     return true;
   }

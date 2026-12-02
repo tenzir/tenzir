@@ -1,0 +1,9 @@
+// With `accept_pri_only=true`, an octet-counted frame whose header doesn't
+// parse becomes a PRI-only event of its own.
+from {x: "<34>Oct 11 22:14:15 host su: first"},
+  {x: "<34>Oct\n11 22:14:15 host su: other"},
+  {x: "hello"}
+// Include the LF appended by write_lines in each frame length.
+select l = x.length_bytes() + 1, line = x
+write_lines
+read_syslog accept_pri_only=true

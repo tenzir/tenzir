@@ -1,0 +1,23 @@
+// The RFC 3164 header must sit on the first line. The octet-counted reader
+// keeps line breaks within a frame in the content, and every frame is an event
+// of its own. Compare with the newline-framed variant of this test.
+from {x: "<34>Oct 11 22:14:15 host\nsu: msg"},
+  {x: "<34>Oct 11 22:14:15 host \r\nsu[42]: msg"},
+  {x: "<34>Oct 11 22:14:15 host su[42]:\r\nnext line"},
+  {x: "<34>Oct 11 22:14:15 host su:\n[sd@1 a=\"1\"] msg"},
+  {x: "<189>: 2026 Apr 14 08:45:52 UTC:\n%FOO-5-BAR: message"},
+  {x: "<34>Oct 11 22:14:15 host su: msg\r"},
+  {x: "<34>Oct 11 22:14:15 host su:\r\n"},
+  {x: "<34>Oct 11 22:14:15 host\r\n"},
+  {x: "<34>Oct 11 22:14:15 host su: before"},
+  {x: "<34>Oct 11 22:14:15\nhost su: msg"},
+  {x: "<34>2026-04-14\n08:45:52Z host su: msg"},
+  // A frame that doesn't parse never continues the previous message.
+  {x: "<34>Oct 11 22:14:15 host su: first"},
+  {x: "<34>Oct\n11 22:14:15 host su: other"},
+  {x: "<166>Sep 01 2026 16:46:57:\n%ASA-6-302014: Teardown TCP connection"},
+  {x: "hello"}
+// Include the LF appended by write_lines in each frame length.
+select l = x.length_bytes() + 1, line = x
+write_lines
+read_syslog

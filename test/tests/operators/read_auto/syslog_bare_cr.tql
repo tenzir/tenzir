@@ -1,0 +1,5 @@
+// A syslog header must sit on the first line, and a bare CR ends the line, so
+// this is no Cisco header with a message identifier.
+from_stdin {
+  read_auto fallback="lines"
+}

@@ -11,14 +11,14 @@
   content: "Notice \n  second line",
 }
 {
-  hostname: "host",
+  hostname: null,
   app_name: null,
   process_id: null,
-  content: "stack trace",
+  content: "host\nstack trace",
 }
 {
   hostname: "host",
   app_name: null,
   process_id: null,
-  content: "stack trace",
+  content: "\r\nstack trace",
 }
