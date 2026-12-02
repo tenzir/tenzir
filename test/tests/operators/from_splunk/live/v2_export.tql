@@ -1,4 +1,5 @@
 from_splunk env("SPLUNK_MGMT_URL"),
+  infer_types=true,
   search=r#"search index=main source="tenzir-docs-auth" action="login" | fields _time host source sourcetype user action src_ip outcome | sort 0 user"#,
   earliest="1735689599",
   latest="1735689780",

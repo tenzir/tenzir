@@ -34,7 +34,7 @@ def run(
     pipeline = f"""
 from_sentinelone_data_lake env("S1_FIXTURE_URL"),
   token="test-token-s1-12345",
-  query={json.dumps(query)}, start={start}, end={end}, raw={str(raw).lower()}
+  query={json.dumps(query)}, start={start}, end={end}, infer_types={str(not raw).lower()}
 {tail}
 select id
 write_ndjson

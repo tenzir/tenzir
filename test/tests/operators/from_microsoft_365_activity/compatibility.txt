@@ -3,9 +3,9 @@
   a: 2,
   boolean: "true",
   number: "42",
-  ip: 192.0.2.1,
-  time: 2026-01-01T00:00:00Z,
-  duration: 1h,
+  ip: "192.0.2.1",
+  time: "2026-01-01T00:00:00Z",
+  duration: "1h",
   nested: {
     "a.b": "false",
   },

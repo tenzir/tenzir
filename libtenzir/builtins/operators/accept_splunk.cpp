@@ -1067,8 +1067,11 @@ auto normalize_time(nova::RowView<nova::Data> const& value) -> Option<time> {
     return **x;
   }
   if (auto const* x = try_as<nova::RowView<nova::String>>(value)) {
+    // The envelope accepts the timestamps that type inference recognizes,
+    // also when the event data keeps its strings.
     auto parsed = time{};
-    if (parsers::unix_ts(**x, parsed) and parsed >= time{}) {
+    if ((parsers::unix_ts(**x, parsed) or parsers::time(**x, parsed))
+        and parsed >= time{}) {
       return parsed;
     }
     return None{};
@@ -1299,12 +1302,11 @@ auto make_raw_event_events(std::span<std::byte const> body,
     if (not value) {
       return Err{hec_response(400, 6, "Invalid data format")};
     }
-    auto parsed = normalize_time(
-      nova::RowView<nova::Data>{nova::RowView<nova::String>{*value}});
-    if (not parsed) {
+    auto parsed = time{};
+    if (not parsers::unix_ts(*value, parsed) or parsed < time{}) {
       return Err{hec_response(400, 6, "Invalid data format")};
     }
-    row.field("time").data(*parsed);
+    row.field("time").data(parsed);
   }
   nova::append_data(row.field("receiver"),
                     nova::Data{make_receiver_events(metadata)});

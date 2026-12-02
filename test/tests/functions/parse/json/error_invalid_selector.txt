@@ -4,5 +4,5 @@ error: invalid selector `a:b:c`: must contain at most one `:` and field name mus
 5 | y = x.parse_json(selector="a:b:c")
   |                           ^^^^^^^
   |
-  = usage: parse_json(x:string, [schema=string, selector=string, schema_only=bool, raw=bool, unflatten_separator=string])
+  = usage: parse_json(x:string, [schema=string, selector=string, schema_only=bool, infer_types=bool, unflatten_separator=string])
   = docs: https://tenzir.com/docs/reference/functions/parse_json

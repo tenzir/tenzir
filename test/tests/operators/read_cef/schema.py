@@ -33,7 +33,7 @@ for option in ('schema="cef.first"', 'selector="extension.kind:cef"'):
                     *binary,
                     f"--schema-dirs={schemas}",
                     f"load_stdin | read_cef {option}, "
-                    f"schema_only={str(schema_only).lower()}, raw={str(raw).lower()} "
+                    f"schema_only={str(schema_only).lower()}, infer_types={str(not raw).lower()} "
                     f"| select {projection} | write_ndjson",
                 ],
                 input=header + b"kind=first value=42 text=001 extra=123 flag=true\n",
@@ -67,7 +67,7 @@ for option in ('schema="missing"', 'selector="extension.kind:missing"'):
         result = subprocess.run(
             [
                 *binary,
-                f"load_stdin | read_cef {option}, raw={str(raw).lower()} "
+                f"load_stdin | read_cef {option}, infer_types={str(not raw).lower()} "
                 f"| select extension, {metadata_projection} | write_ndjson",
             ],
             input=header + b"kind=first value=42 text=001 flag=true\n",

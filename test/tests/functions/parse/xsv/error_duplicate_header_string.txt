@@ -4,5 +4,5 @@ error: duplicate field name `a` in header
 5 | y = x.parse_csv(header="a,b,a")
   |                        ^^^^^^^
   |
-  = usage: parse_csv(input:string, header=list<string>|string, [list_separator=string, null_value=string, quotes=string, comments=bool, auto_expand=bool, auto_fill=bool, schema=string, selector=string, schema_only=bool, raw=bool, unflatten_separator=string])
+  = usage: parse_csv(input:string, header=list<string>|string, [list_separator=string, null_value=string, quotes=string, comments=bool, auto_expand=bool, auto_fill=bool, schema=string, selector=string, schema_only=bool, infer_types=bool, unflatten_separator=string])
   = docs: https://tenzir.com/docs/reference/functions/parse_csv

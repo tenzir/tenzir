@@ -11,7 +11,7 @@
   structured_data: {
     checkpoint_2620: {
       action: "Accept",
-      src: 192.0.2.1,
+      src: "192.0.2.1",
     },
   },
   message: null,

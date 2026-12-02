@@ -16,9 +16,9 @@ warning: `octet_counting` is deprecated
   message_id: "ID47",
   structured_data: {
     "exampleSDID@32473": {
-      iut: 3,
+      iut: "3",
       eventSource: "App]lication",
-      eventID: 1011,
+      eventID: "1011",
     },
   },
   message: "BOM'su root' failed for lonvick on /dev/pts/8\nnewline\n",
@@ -58,9 +58,9 @@ warning: `octet_counting` is deprecated
   message_id: "ID47",
   structured_data: {
     "exampleSDID@32473": {
-      iut: 4,
+      iut: "4",
       eventSource: "Applic\"ation",
-      eventID: 1011,
+      eventID: "1011",
     },
   },
   message: "BOMAn application event log entry...\n",
@@ -76,9 +76,9 @@ warning: `octet_counting` is deprecated
   message_id: "ID47",
   structured_data: {
     "exampleSDID@32473": {
-      iut: 5,
+      iut: "5",
       eventSource: "Applic\\ation",
-      eventID: 1011,
+      eventID: "1011",
     },
     "examplePriority@32473": {
       class: "high",

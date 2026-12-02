@@ -1,4 +1,4 @@
-// With `raw=true`, Splunk still compares the values with its own rules, and
+// With `infer_types=false`, Splunk still compares the values with its own rules, and
 // only the decoding of the results changes.
 from_splunk env("SPLUNK_MGMT_URL"),
   search=r#"| makeresults count=6 | streamstats count as i | eval s=case(i==1, "5", i==2, "005", i==3, "true", i==4, "True", i==5, "5.0"), k=if(i%2==0, "even", "odd")"#,
@@ -8,7 +8,7 @@ from_splunk env("SPLUNK_MGMT_URL"),
     Authorization: env("SPLUNK_AUTHORIZATION"),
   },
   tls={skip_peer_verification: true},
-  raw=true
+  infer_types=false
 where s in ["5", "true"] or s == null
 summarize k, events=count()
 sort k

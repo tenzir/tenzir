@@ -12,5 +12,5 @@ fixtures:
 // last row counts the groups and proves that the search ran.
 from_splunk env("HTTP_FIXTURE_URL") + "/splunk/aggregate-ok",
   search="search index=main", earliest="-15m", latest="-5m",
-  headers={Authorization: "Splunk test-token"}, tls=false
+  headers={Authorization: "Splunk test-token"}, tls=false, infer_types=true
 summarize user, events=count(), actions=count(action), lo=min(n), hi=max(n)

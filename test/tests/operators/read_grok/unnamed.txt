@@ -1,5 +1,5 @@
 {
   WORD: "foo",
-  value: 42,
-  BASE10NUM: 42,
+  value: "42",
+  BASE10NUM: "42",
 }

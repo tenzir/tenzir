@@ -80,6 +80,17 @@ extern bool has_undefined_behavior_sanitizer;
 
 } // namespace tenzir::version
 
+namespace tenzir {
+
+/// Whether parsers infer types from unparsed strings unless told otherwise.
+/// Tenzir v7 stopped doing so; earlier versions infer by default, and their
+/// parsers offer `raw` to opt out instead of `infer_types` to opt in.
+/// `TENZIR_TEST_INFER_TYPES_BY_DEFAULT=true|false` overrides both the default
+/// and the option spelling for tests. Read once per process.
+auto infers_types_by_default() -> bool;
+
+} // namespace tenzir
+
 #include <caf/config.hpp>
 
 #define TENZIR_LOG_LEVEL_QUIET CAF_LOG_LEVEL_QUIET

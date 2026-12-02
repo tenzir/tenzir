@@ -8,9 +8,9 @@ from {id: 1, csv: "1,2,3", tsv: "1\t2\t3", ssv: "1 2 3", xsv: "1;2;3"},
 batch 100
 optimize_barrier
 select id,
-  csv = csv.parse_csv(header="a", auto_expand=true),
-  tsv = tsv.parse_tsv(header="a", auto_expand=true),
-  ssv = ssv.parse_ssv(header="a", auto_expand=true),
+  csv = csv.parse_csv(header="a", auto_expand=true, infer_types=true),
+  tsv = tsv.parse_tsv(header="a", auto_expand=true, infer_types=true),
+  ssv = ssv.parse_ssv(header="a", auto_expand=true, infer_types=true),
   xsv = xsv.parse_xsv(header="a", field_separator=";", list_separator="",
-                      null_value="", auto_expand=true)
+                      null_value="", auto_expand=true, infer_types=true)
 where id != 1

@@ -87,6 +87,6 @@ warning: missing key before separator in attributes
   product_version: "1",
   event_class_id: "42",
   attributes: {
-    value: 42,
+    value: "42",
   },
 }

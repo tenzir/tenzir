@@ -1,6 +1,7 @@
 // The results show the values that `fieldformat` formats, which a `search`
 // stage does not see, so the filter stays in Tenzir.
 from_splunk env("SPLUNK_MGMT_URL"),
+  infer_types=true,
   search=r#"| makeresults | eval k=7 | fieldformat k=k*2"#,
   earliest="1735689599",
   latest="1735689780",

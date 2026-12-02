@@ -1,5 +1,5 @@
 from_stdin {
-  read_yaml raw=true
+  read_yaml infer_types=true
 }
 select flag=type_kind(flag), integer=type_kind(integer),
   unsigned=type_kind(unsigned), real=type_kind(real),

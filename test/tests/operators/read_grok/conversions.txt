@@ -2,11 +2,11 @@
   text: "42",
   integer: -3,
   real: 1.5,
-  auto: true,
+  auto: "true",
 }
 {
   text: "foo",
   integer: null,
   real: null,
-  auto: false,
+  auto: "false",
 }

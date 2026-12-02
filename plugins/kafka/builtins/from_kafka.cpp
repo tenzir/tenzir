@@ -2234,7 +2234,7 @@ private:
     auto builder_opts = multi_series_builder::options{};
     builder_opts.settings.ordered
       = optimization_mode_ == OptimizationMode::ordered;
-    builder_opts.settings.raw = args_._raw;
+    builder_opts.settings.raw = not args_._infer_types;
     auto parser = Option<json::ndjson_parser>{};
     if (args_._json) {
       parser.emplace("json", diag_handler, builder_opts);
@@ -4185,7 +4185,7 @@ private:
                                      ? args_.schema_name
                                    : args_._json ? "tenzir.unknown"
                                                  : "tenzir.kafka";
-    settings.raw = args_._raw;
+    settings.infer_types = args_._infer_types;
     settings.infer_unparsed_under = args_.infer_under;
     auto builder = nova::EventBuilder::make(std::move(settings), builder_dh);
     if (not builder) {
@@ -4619,7 +4619,17 @@ public:
     auto schema_tls_arg
       = d.named("schema_registry_tls", &FromKafkaArgs::schema_registry_tls);
     auto json_arg = d.named_optional("_json", &FromKafkaArgs::_json);
-    d.named_optional("_raw", &FromKafkaArgs::_raw);
+    if (infers_types_by_default()) {
+      d.named_flag_with_setter(
+        "_raw", _::operator_plugin::Setter<located<bool>>{
+                  [](Any& args, located<bool> value) {
+                    if (value.inner) {
+                      args.as<FromKafkaArgs>()._infer_types = false;
+                    }
+                  }});
+    } else {
+      d.named_optional("_infer_types", &FromKafkaArgs::_infer_types);
+    }
     d.validate([=](DescribeCtx& ctx) -> Empty {
       auto registry = ctx.get(schema_registry_arg);
       if (registry) {

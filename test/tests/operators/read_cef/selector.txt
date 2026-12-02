@@ -8,7 +8,7 @@ warning: selected schema not found
 {
   extension: {
     kind: "first",
-    value: 42,
+    value: "42",
   },
   schema: "custom.first",
 }

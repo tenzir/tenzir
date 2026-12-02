@@ -1,5 +1,6 @@
 // A drop removes fields with `fields -`.
 from_splunk env("SPLUNK_MGMT_URL"),
+  infer_types=true,
   index="main",
   earliest="1735689599",
   latest="1735689780",

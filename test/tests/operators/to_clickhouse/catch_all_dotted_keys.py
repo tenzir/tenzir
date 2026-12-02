@@ -89,8 +89,8 @@ to_clickhouse table="dotted_keys",
 from_clickhouse sql="SELECT * FROM dotted_keys ORDER BY id SETTINGS json_type_escape_dots_in_keys=1",
                 host=env("CLICKHOUSE_HOST"), port=int(env("CLICKHOUSE_PORT")),
                 password=env("CLICKHOUSE_PASSWORD"), tls=false
-payload = payload.parse_json(raw=true)
-extra = extra.parse_json(raw=true)
+payload = payload.parse_json()
+extra = extra.parse_json()
 write_ndjson
 """
     result = subprocess.run(

@@ -87,7 +87,7 @@ warning: invalid LEEF event
     product_version: "1",
     event_class_id: "42",
     attributes: {
-      ok: 2,
+      ok: "2",
     },
   },
 }

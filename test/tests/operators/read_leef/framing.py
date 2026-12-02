@@ -20,7 +20,7 @@ source = (
     + "value=last"
 ).encode()
 expected = [
-    {"src": "192.0.2.1", "value": 1},
+    {"src": "192.0.2.1", "value": "1"},
     {"value": "two"},
     {"value": "héllo^world"},
     {"value": "last"},
@@ -58,7 +58,7 @@ for delimiter, separator in (
         timeout=20,
     )
     assert result.returncode == 0 and not result.stderr, result.stderr
-    assert json.loads(result.stdout) == {"attributes": {"a": 42, "b": "two"}}
+    assert json.loads(result.stdout) == {"attributes": {"a": "42", "b": "two"}}
 
 for source in (b"", b"\r\n\n"):
     result = subprocess.run(

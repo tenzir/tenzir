@@ -32,7 +32,7 @@ def run(
     warnings: bool = False,
 ) -> list[dict]:
     if args is None:
-        args = f", start={START}, end={END}"
+        args = f", start={START}, end={END}, infer_types=true"
     native = "" if query is None else f", query={json.dumps(query)}"
     pipeline = f"""
 from_sentinelone_data_lake env("S1_FIXTURE_URL"),
@@ -261,7 +261,7 @@ def main() -> None:
     # A bare field searches the full text in SentinelOne, so it stays in
     # Tenzir, with or without type inference.
     for raw, ids in [(False, [1, 2]), (True, [1])]:
-        args = f", start={START}, end={END}, raw={str(raw).lower()}"
+        args = f", start={START}, end={END}, infer_types={str(not raw).lower()}"
         pushed = run(
             "where flag\nselect id",
             scope="pushdown_booleans",

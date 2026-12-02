@@ -329,6 +329,9 @@ public:
         result.connector = std::make_shared<IngestConnector>(std::move(args));
         result._json = true;
         result.schema_name = "tenzir.ingest";
+        // Only the endpoint's own `received_at` timestamp gets a type; the
+        // ingested data stays as it is.
+        result._infer_types = true;
         result.infer_under = "received_at";
         result.operator_name = "ingest";
         // The endpoint's cluster belongs to the platform, which meters what

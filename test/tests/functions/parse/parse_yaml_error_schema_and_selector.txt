@@ -7,5 +7,5 @@ error: `schema` and `selector` cannot be combined
 5 | x = parse_yaml("x: 1", schema="suricata.dns", selector="event_type")
   |                                                        ^^^^^^^^^^^^
   |
-  = usage: parse_yaml(x:string, [schema=string, selector=string, schema_only=bool, raw=bool, unflatten_separator=string])
+  = usage: parse_yaml(x:string, [schema=string, selector=string, schema_only=bool, infer_types=bool, unflatten_separator=string])
   = docs: https://tenzir.com/docs/reference/functions/parse_yaml

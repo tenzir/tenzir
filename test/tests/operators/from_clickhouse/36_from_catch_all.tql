@@ -1,6 +1,6 @@
 // Events come back as they were written, without the catch-all column. The
-// literal field `a.b` stays apart from the nested `a.b`, and the time in the
-// catch-all regains its type.
+// literal field `a.b` stays apart from the nested `a.b`. Without type
+// inference, the time in the catch-all comes back as a string.
 from_clickhouse table="fc_catch_all",
                 host=env("CLICKHOUSE_HOST"),
                 port=int(env("CLICKHOUSE_PORT")),

@@ -16,7 +16,7 @@ warning: `input` is not valid syslog
     message_id: null,
     structured_data: {
       "sd@1": {
-        a: 1,
+        a: "1",
       },
     },
     message: "valid message",
@@ -32,7 +32,7 @@ warning: `input` is not valid syslog
     message_id: null,
     structured_data: {
       "sd@1": {
-        a: 1,
+        a: "1",
       },
     },
     message: "valid message",
@@ -74,7 +74,7 @@ warning: `input` is not valid syslog
     message_id: null,
     structured_data: {
       "sd@1": {
-        a: 1,
+        a: "1",
       },
     },
     message: null,
@@ -90,7 +90,7 @@ warning: `input` is not valid syslog
     message_id: null,
     structured_data: {
       "sd@1": {
-        a: 1,
+        a: "1",
       },
     },
     message: null,
@@ -108,7 +108,7 @@ warning: `input` is not valid syslog
     message_id: null,
     structured_data: {
       "sd@1": {
-        a: 1,
+        a: "1",
       },
     },
     message: null,
@@ -124,7 +124,7 @@ warning: `input` is not valid syslog
     message_id: null,
     structured_data: {
       "sd@1": {
-        a: 1,
+        a: "1",
       },
     },
     message: null,

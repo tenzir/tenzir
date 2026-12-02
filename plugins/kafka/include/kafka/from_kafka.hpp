@@ -10,6 +10,7 @@
 
 #include <tenzir/async.hpp>
 #include <tenzir/box.hpp>
+#include <tenzir/config.hpp>
 #include <tenzir/data.hpp>
 #include <tenzir/location.hpp>
 #include <tenzir/option.hpp>
@@ -90,8 +91,9 @@ struct FromKafkaArgs {
   /// Whether the operator should treat the input as json and produce events
   /// directly
   bool _json = false;
-  /// Whether to enable _raw mode for _json.
-  bool _raw = false;
+  /// Whether `_json` infers the types of strings. Off by default from Tenzir
+  /// v7 on.
+  bool _infer_types = infers_types_by_default();
   // Set by operators built on this one rather than by users.
   /// Supplies `topic` and the connection options at start.
   std::shared_ptr<KafkaConnector> connector;

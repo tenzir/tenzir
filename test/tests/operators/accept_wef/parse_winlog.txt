@@ -35,6 +35,6 @@
   EventData: {
     SubjectUserSid: "S-1-5-18",
     TargetUserName: "SYSTEM",
-    LogonType: 5,
+    LogonType: "5",
   },
 }

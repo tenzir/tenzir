@@ -1,5 +1,5 @@
 {
-  flag: true,
+  flag: "true",
   n: 4,
 }
 {

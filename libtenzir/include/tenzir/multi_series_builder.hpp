@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "tenzir/config.hpp"
 #include "tenzir/data_builder.hpp"
 #include "tenzir/defaults.hpp"
 #include "tenzir/detail/assert.hpp"
@@ -348,8 +349,8 @@ public:
     // Whether to not parse fields that are not present in a known schema.
     // In other words, enabling this will not attempt to parse any fields
     // created by `data_unparsed` calls, unless those fields are present in
-    // the used schema.
-    bool raw = false;
+    // the used schema. On by default from Tenzir v7 on.
+    bool raw = not infers_types_by_default();
     // How to handle duplicate keys in non-merging mode.
     detail::data_builder::duplicate_keys duplicate_keys
       = detail::data_builder::duplicate_keys::merge_structural;

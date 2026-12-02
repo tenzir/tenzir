@@ -31,6 +31,6 @@ warning: extension field did not contain a key-value separator
   name: "msg",
   severity: "5",
   extension: {
-    value: 42,
+    value: "42",
   },
 }

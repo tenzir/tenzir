@@ -1,3 +1,0 @@
-from {data: "001,10.0.0.1,true;2.5\n"}
-write_all data
-read_csv header=["number", "address", "items"], raw=true

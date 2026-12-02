@@ -2,6 +2,6 @@
   user: "alice",
   events: 2,
   actions: 1,
-  lo: 5,
-  hi: 7,
+  lo: "5",
+  hi: "7",
 }

@@ -4,5 +4,5 @@
   dns: {
     rrname: "123",
   },
-  extra: 42,
+  extra: "42",
 }

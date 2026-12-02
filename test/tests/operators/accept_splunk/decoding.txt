@@ -3,10 +3,10 @@
   data: {
     event: {
       _raw: "{\"n\":1}",
-      ip: 192.0.2.1,
-      net: 192.0.2.0/24,
-      duration: 2s,
-      time: 2026-07-14T14:54:45Z,
+      ip: "192.0.2.1",
+      net: "192.0.2.0/24",
+      duration: "2s",
+      time: "2026-07-14T14:54:45Z",
       boolean: "true",
       number: "42",
       key: 1,

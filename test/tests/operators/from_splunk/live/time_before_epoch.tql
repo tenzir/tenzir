@@ -1,5 +1,6 @@
 // Times before the epoch are negative epoch seconds with their fraction.
 from_splunk env("SPLUNK_MGMT_URL"),
+  infer_types=true,
   search="| makeresults | eval _time=-0.5, value=1",
   earliest="0",
   latest="now",

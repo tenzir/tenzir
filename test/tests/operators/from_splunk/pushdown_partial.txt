@@ -6,23 +6,23 @@ warning: event does not have field
    |
    = hint: append `?` to suppress this warning
 {
-  _time: 2025-01-01T00:00:00Z,
+  _time: "2025-01-01T00:00:00.000+00:00",
   user: "alice",
   action: "login",
-  n: 5,
-  flag: true,
-  src_ip: 192.0.2.10,
+  n: "5",
+  flag: "true",
+  src_ip: "192.0.2.10",
   tags: [
     "a",
     "b",
   ],
 }
 {
-  _time: 2025-01-01T00:01:00Z,
+  _time: "2025-01-01T00:01:00.000+00:00",
   user: "Alice",
   action: "LOGIN",
-  n: 50,
-  flag: false,
-  src_ip: 2001:db8::1,
+  n: "50",
+  flag: "false",
+  src_ip: "2001:db8::1",
   tags: "c",
 }

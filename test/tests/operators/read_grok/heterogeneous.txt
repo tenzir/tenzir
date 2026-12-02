@@ -1,6 +1,6 @@
 {
   kind: "first",
-  value: 42,
+  value: "42",
 }
 {
   kind: "second",
@@ -8,9 +8,9 @@
 }
 {
   kind: "third",
-  value: true,
+  value: "true",
 }
 {
   kind: "fourth",
-  value: 192.0.2.1,
+  value: "192.0.2.1",
 }

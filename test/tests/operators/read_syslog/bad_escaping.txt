@@ -9,7 +9,7 @@
   message_id: "ID47",
   structured_data: {
     "example@12345": {
-      a: 3,
+      a: "3",
       b: "{\"c\": \"d\"}",
       d: "[\"C:\\test\"]",
     },

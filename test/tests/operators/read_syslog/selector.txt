@@ -7,7 +7,7 @@
   message: "123",
   structured_data: {
     example: {
-      value: 42,
+      value: "42",
     },
   },
 }
@@ -20,7 +20,7 @@
   message: "true",
   structured_data: {
     example: {
-      value: false,
+      value: "false",
     },
   },
 }

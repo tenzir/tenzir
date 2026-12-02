@@ -9,10 +9,10 @@ warning: grok parser: pattern could not be matched
 {
   input: "55.3.244.1 GET /index.html 15824 0.043",
   output: {
-    client: 55.3.244.1,
+    client: "55.3.244.1",
     req: "/index.html",
-    bytes: 15824,
-    dur: 0.043,
+    bytes: "15824",
+    dur: "0.043",
   },
 }
 {

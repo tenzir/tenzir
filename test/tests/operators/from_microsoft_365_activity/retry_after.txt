@@ -6,7 +6,7 @@ warning: HTTP error 429, attempt 1/6, retrying after 0s
   |
 {
   Id: "event-1",
-  CreationTime: 2026-09-02T09:55:00Z,
+  CreationTime: "2026-09-02T09:55:00Z",
   microsoft_365_activity: {
     tenant_id: "11111111-2222-3333-4444-555555555555",
     content_type: "Audit.General",

@@ -1,0 +1,32 @@
+{
+  user: "alice",
+  n: 5,
+  n_type: "int",
+  flag_type: "bool",
+  src_ip_type: "ip",
+  time_type: "time",
+}
+{
+  user: "Alice",
+  n: 50,
+  n_type: "int",
+  flag_type: "bool",
+  src_ip_type: "ip",
+  time_type: "time",
+}
+{
+  user: "bob",
+  n: -1.5,
+  n_type: "float",
+  flag_type: "null",
+  src_ip_type: "ip",
+  time_type: "time",
+}
+{
+  user: "carol",
+  n: 7,
+  n_type: "int",
+  flag_type: "null",
+  src_ip_type: "null",
+  time_type: "time",
+}

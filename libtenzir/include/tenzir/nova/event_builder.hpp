@@ -9,6 +9,7 @@
 #pragma once
 
 #include "tenzir/arc.hpp"
+#include "tenzir/config.hpp"
 #include "tenzir/diagnostics.hpp"
 #include "tenzir/multi_series_builder.hpp"
 #include "tenzir/multi_series_builder_argument_parser.hpp"
@@ -51,7 +52,7 @@ namespace tenzir::nova {
 /// other values keep their type.
 class EventBuilder {
 public:
-  /// Infers types and names all events `default_schema_name`.
+  /// Names all events `default_schema_name`.
   struct NoPolicy {};
 
   /// Applies the schema `name` to every event.
@@ -72,8 +73,9 @@ public:
     Policy policy = NoPolicy{};
     /// Drops fields that are not part of the applied schema.
     bool schema_only = false;
-    /// Keeps unparsed strings as strings unless a schema says otherwise.
-    bool raw = false;
+    /// Infers the types of unparsed strings that no schema types. Off by
+    /// default from Tenzir v7 on.
+    bool infer_types = infers_types_by_default();
     /// Infers numbers in unparsed strings for formats without numeric types.
     bool infer_numbers = false;
     /// Infers booleans in unparsed strings unless disabled by the format.
@@ -85,7 +87,7 @@ public:
     std::string default_schema_name = "tenzir.unknown";
     /// Restricts inference to this top-level field and enables number parsing.
     /// Other strings stay strings. Empty leaves inference unrestricted.
-    /// Schema declarations and `raw` take precedence.
+    /// Schema declarations and a disabled `infer_types` take precedence.
     std::string infer_unparsed_under = {};
     /// Retains repeated values even when a schema policy is active.
     bool merge_structural = false;
@@ -469,7 +471,24 @@ auto add_event_builder_to_describer(FunctionDescriber<Args, Impl>& d,
     d.template named_with_setter<bool>(
       options.merge == merge_option::yes ? "merge" : "_merge", ignore);
   }
-  d.template named_with_setter<bool>("raw", flag(&EventBuilder::Settings::raw));
+  if (infers_types_by_default()) {
+    d.template named_with_setter<bool>(
+      "raw", FlagSetter{[settings](Args& args, located<bool> value,
+                                   diagnostic_handler&) -> failure_or<void> {
+        if (value.inner) {
+          (args.*settings).infer_types = false;
+        }
+        return {};
+      }});
+  } else {
+    d.template named_with_setter<bool>(
+      "infer_types",
+      FlagSetter{[settings](Args& args, located<bool> value,
+                            diagnostic_handler&) -> failure_or<void> {
+        (args.*settings).infer_types = value.inner;
+        return {};
+      }});
+  }
   if (options.add_unflatten) {
     d.template named_with_setter<std::string>(
       "unflatten_separator", forward(&_::set_unflatten_separator));

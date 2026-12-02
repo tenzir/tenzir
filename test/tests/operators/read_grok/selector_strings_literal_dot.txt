@@ -1,12 +1,12 @@
 {
   "literal": "123",
   "a": {
-    "b": true
+    "b": "true"
   }
 }
 {
   "literal": "false",
   "a": {
-    "b": 456
+    "b": "456"
   }
 }

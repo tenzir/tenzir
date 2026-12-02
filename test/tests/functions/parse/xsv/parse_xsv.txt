@@ -9,9 +9,9 @@ warning: xsv parser found too few values in a line
 {
   input: "1,2,3",
   output: {
-    a: 1,
-    b: 2,
-    c: 3,
+    a: "1",
+    b: "2",
+    c: "3",
   },
 }
 {

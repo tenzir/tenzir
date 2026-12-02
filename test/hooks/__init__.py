@@ -17,6 +17,13 @@ _LOGGER = logging.getLogger("tenzir_test.cli")
 
 
 @hooks.startup
+def use_v7_parser_inference(ctx):
+    # Shared references and option spellings target v7, also in v6 releases.
+    # The compatibility shell test unsets this to check the shipped behavior.
+    ctx.env["TENZIR_TEST_INFER_TYPES_BY_DEFAULT"] = "false"
+
+
+@hooks.startup
 def use_scoped_tenzir_config(ctx):
     import tenzir_test.run as run_mod
 

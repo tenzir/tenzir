@@ -1056,7 +1056,7 @@ auto EventBuilder::make(Settings settings, diagnostic_handler& dh)
   -> failure_or<EventBuilder> {
   auto result = EventBuilder{std::move(settings), dh};
   auto const& s = result.settings_;
-  result.raw_ = s.raw;
+  result.raw_ = not s.infer_types;
   result.name_ = s.default_schema_name;
   if (s.projection) {
     if (auto const* selector = try_as<SelectorPolicy>(s.policy)) {
@@ -1132,7 +1132,7 @@ auto event_builder_settings(multi_series_builder::options const& options)
   return {
     .policy = std::move(policy),
     .schema_only = options.settings.schema_only,
-    .raw = options.settings.raw,
+    .infer_types = not options.settings.raw,
     .unflatten_separator = options.settings.unnest_separator,
     .default_schema_name = options.settings.default_schema_name,
   };
@@ -1210,7 +1210,7 @@ auto EventBuilder::finish_array(Option<Array<String>>& names) -> Array<Data> {
   }
   if (settings_.merge_structural and is<SchemaPolicy>(settings_.policy)) {
     auto retyper = Retyper{settings_.schema_only,
-                           not settings_.raw,
+                           settings_.infer_types,
                            *dh_,
                            settings_.infer_numbers,
                            Retyper::Mode::merge_structural,
@@ -1403,7 +1403,7 @@ auto EventBuilder::finish_selected(Array<Data> array, storage::BitMap rows)
                            retyper, common);
   }
   // Convert every group to its schema.
-  auto const infer = not settings_.raw;
+  auto const infer = settings_.infer_types;
   for (auto& group : groups) {
     auto const& name = group.name;
     auto const rows = std::move(*group.finished_rows);

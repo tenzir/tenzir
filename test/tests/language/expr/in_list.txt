@@ -16,9 +16,9 @@
 {
   x: "Different",
   y: [
-    1ms,
-    10d,
-    40541.9175d,
+    "1ms",
+    "10d",
+    "111y",
   ],
   exists: false,
   not_exists: true,

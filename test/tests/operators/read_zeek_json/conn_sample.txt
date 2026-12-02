@@ -9,9 +9,9 @@ warning: event did not contain selector field
   ts: 1056991898.930123,
   uid: "CbJK6937lHta5dSDjf",
   id: {
-    orig_h: 192.168.0.173,
+    orig_h: "192.168.0.173",
     orig_p: 1069,
-    resp_h: 192.168.0.2,
+    resp_h: "192.168.0.2",
     resp_p: 135,
   },
   proto: "tcp",

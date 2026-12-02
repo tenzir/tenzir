@@ -1,14 +1,14 @@
 {
   user: "alice",
-  src_ip: 192.0.2.10,
+  src_ip: "192.0.2.10",
 }
 {
   user: "Alice",
-  src_ip: 2001:db8::1,
+  src_ip: "2001:db8::1",
 }
 {
   user: "bob",
-  src_ip: 198.51.100.24,
+  src_ip: "198.51.100.24",
 }
 {
   user: "carol",

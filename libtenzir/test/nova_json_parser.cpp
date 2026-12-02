@@ -154,6 +154,7 @@ TEST("value documents reject malformed input without changing frame state") {
 TEST("value documents apply decoding and inference options recursively") {
   auto dh = collecting_diagnostic_handler{};
   auto settings = JsonParser::Settings{};
+  settings.builder.infer_types = true;
   settings.builder.infer_booleans = false;
   settings.decoding.first_duplicate_wins = true;
   settings.decoding.reject_oversized_integers = true;
@@ -303,6 +304,7 @@ TEST("decoding policies apply to nested records and lists") {
 TEST("selector inference honors the boolean setting") {
   auto dh = collecting_diagnostic_handler{};
   auto settings = JsonParser::Settings{};
+  settings.builder.infer_types = true;
   settings.builder.infer_booleans = false;
   settings.builder.policy = EventBuilder::SelectorPolicy{"schema", None{}};
   auto parser = make_parser(dh, settings);
@@ -348,6 +350,7 @@ TEST("string inference can preserve booleans without disabling extended "
      "types") {
   auto dh = collecting_diagnostic_handler{};
   auto settings = JsonParser::Settings{};
+  settings.builder.infer_types = true;
   settings.builder.infer_booleans = false;
   auto parser = make_parser(dh, settings);
   auto result = parser.parse_document(
@@ -387,7 +390,7 @@ TEST("strict documents reject duplicate keys and unsigned integers "
      "recursively") {
   auto dh = null_diagnostic_handler{};
   auto settings = JsonParser::Settings{};
-  settings.builder.raw = true;
+  settings.builder.infer_types = false;
   settings.decoding.reject_duplicate_keys = true;
   settings.decoding.reject_unsigned_integers = true;
   settings.decoding.reject_oversized_integers = true;

@@ -8,6 +8,7 @@
 
 #include "clickhouse/catch_all_reader.hpp"
 
+#include <tenzir/config.hpp>
 #include <tenzir/data.hpp>
 #include <tenzir/nova/data_array_builder.hpp>
 #include <tenzir/nova/materialize.hpp>
@@ -150,18 +151,20 @@ TEST("columns merge into the fields of the catch-all") {
                             dh);
   CHECK(std::move(dh).collect().empty());
   // Literal dotted keys stay apart from nested paths, and strings in the
-  // catch-all get their types inferred.
-  CHECK_EQUAL(rows(result), (std::vector<data>{record{
-                              {"src",
-                               record{
-                                 {"label", "https"},
-                                 {"port", uint64_t{443}},
-                               }},
-                              {"a.b", int64_t{1}},
-                              {"a", record{{"b", int64_t{2}}}},
-                              {"peer", ip::v4(0x0a000001)},
-                              {"id", int64_t{1}},
-                            }}));
+  // catch-all get their types inferred where parsers infer types by default.
+  CHECK_EQUAL(rows(result),
+              (std::vector<data>{record{
+                {"src",
+                 record{
+                   {"label", "https"},
+                   {"port", uint64_t{443}},
+                 }},
+                {"a.b", int64_t{1}},
+                {"a", record{{"b", int64_t{2}}}},
+                {"peer", infers_types_by_default() ? data{ip::v4(0x0a000001)}
+                                                   : data{"10.0.0.1"}},
+                {"id", int64_t{1}},
+              }}));
   CHECK_EQUAL(std::string_view{*result.meta.name.get(0)}, "test");
 }
 

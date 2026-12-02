@@ -31,9 +31,9 @@ warning: failed to parse XML: line 1:0: unclosed token
       },
     },
     EventData: {
-      number: 42,
+      number: "42",
       empty: null,
-      _0: 10.0.0.1,
+      _0: "10.0.0.1",
     },
   },
 }

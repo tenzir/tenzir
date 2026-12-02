@@ -11,6 +11,7 @@
 #include "tenzir/async.hpp"
 #include "tenzir/async/pusher.hpp"
 #include "tenzir/async/task.hpp"
+#include "tenzir/config.hpp"
 #include "tenzir/detail/base64.hpp"
 #include "tenzir/detail/string.hpp"
 #include "tenzir/detail/string_literal.hpp"
@@ -425,7 +426,7 @@ struct ReadXsvArgs {
   Option<located<std::string>> selector;
   // multi_series_builder settings (from docs).
   bool schema_only = false;
-  bool raw = false;
+  bool infer_types = infers_types_by_default();
   Option<located<std::string>> unflatten_separator;
   Option<located<bool>> merge;
   Option<duration> batch_timeout;
@@ -462,7 +463,17 @@ auto add_read_xsv_args(Describer<ReadXsvArgs, Impls...>& d)
   auto schema_arg = d.named("schema", &ReadXsvArgs::schema);
   auto selector_arg = d.named("selector", &ReadXsvArgs::selector);
   auto so_arg = d.named("schema_only", &ReadXsvArgs::schema_only);
-  d.named("raw", &ReadXsvArgs::raw);
+  if (infers_types_by_default()) {
+    d.named_flag_with_setter("raw", _::operator_plugin::Setter<located<bool>>{
+                                      [](Any& args, located<bool> value) {
+                                        if (value.inner) {
+                                          args.as<ReadXsvArgs>().infer_types
+                                            = false;
+                                        }
+                                      }});
+  } else {
+    d.named("infer_types", &ReadXsvArgs::infer_types);
+  }
   auto unflatten_arg
     = d.named("unflatten_separator", &ReadXsvArgs::unflatten_separator);
   d.named("merge", &ReadXsvArgs::merge);
@@ -1191,7 +1202,7 @@ public:
       = fmt::format("tenzir.{}", args_.name);
     msb_opts.settings.schema_only = args_.schema_only;
     msb_opts.settings.merge = args_.merge ? args_.merge->inner : true;
-    msb_opts.settings.raw = args_.raw;
+    msb_opts.settings.raw = not args_.infer_types;
     if (args_.unflatten_separator) {
       msb_opts.settings.unnest_separator = args_.unflatten_separator->inner;
     }

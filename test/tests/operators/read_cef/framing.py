@@ -22,7 +22,7 @@ source = (
     + "value=last"
 ).encode()
 expected = [
-    {"src": "192.0.2.1", "value": 1},
+    {"src": "192.0.2.1", "value": "1"},
     {"value": "two"},
     {"value": "héllo world"},
     {"value": "last"},

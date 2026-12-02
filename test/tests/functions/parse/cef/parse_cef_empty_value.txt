@@ -25,9 +25,9 @@
     name: "test",
     severity: "5",
     extension: {
-      a: 1,
+      a: "1",
       b: "",
-      c: 3,
+      c: "3",
     },
   },
 }

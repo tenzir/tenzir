@@ -10,9 +10,9 @@
     message_id: null,
     structured_data: {
       "sd@1": {
-        a: 1,
-        b: 2,
-        c: 3,
+        a: "1",
+        b: "2",
+        c: "3",
       },
     },
     message: "msg",

@@ -12,6 +12,6 @@ fixtures:
 // while the search still keeps only the fields that they need.
 from_splunk env("HTTP_FIXTURE_URL") + "/splunk/strings",
   search="search index=main | fieldformat n=n*2", earliest="-15m", latest="-5m",
-  headers={Authorization: "Splunk test-token"}, tls=false
+  headers={Authorization: "Splunk test-token"}, tls=false, infer_types=true
 where n > 6
 select user, n

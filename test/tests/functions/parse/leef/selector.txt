@@ -15,7 +15,7 @@ warning: selected schema not found
     event_class_id: "42",
     attributes: {
       kind: "first",
-      n: 1,
+      n: "1",
     },
   },
 }

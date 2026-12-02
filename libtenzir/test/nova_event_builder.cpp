@@ -23,7 +23,15 @@ using namespace tenzir::nova;
 
 namespace {
 
-auto make_builder(diagnostic_handler& dh, EventBuilder::Settings settings = {})
+/// Returns default settings with type inference, which the tests exercise.
+auto inferring_settings() -> EventBuilder::Settings {
+  auto settings = EventBuilder::Settings{};
+  settings.infer_types = true;
+  return settings;
+}
+
+auto make_builder(diagnostic_handler& dh, EventBuilder::Settings settings
+                                          = inferring_settings())
   -> EventBuilder {
   auto builder = EventBuilder::make(std::move(settings), dh);
   REQUIRE(builder);
@@ -88,7 +96,7 @@ TEST("event builder skips and discards rows") {
 
 TEST("event builder selects schemas only for records") {
   auto dh = collecting_diagnostic_handler{};
-  auto settings = EventBuilder::Settings{};
+  auto settings = inferring_settings();
   settings.policy = EventBuilder::SelectorPolicy{"schema", None{}};
   auto builder = make_builder(dh, std::move(settings));
   auto event = builder.value().record();
@@ -111,7 +119,7 @@ TEST("event builder selects schemas only for records") {
 TEST("event builder infers numbers only when requested") {
   auto dh = null_diagnostic_handler{};
   for (auto infer_numbers : {false, true}) {
-    auto settings = EventBuilder::Settings{};
+    auto settings = inferring_settings();
     settings.infer_numbers = infer_numbers;
     auto builder = make_builder(dh, std::move(settings));
     auto event = builder.event();
@@ -130,10 +138,10 @@ TEST("event builder infers numbers only when requested") {
   }
 }
 
-TEST("event builder raw strings override numeric inference") {
+TEST("event builder without type inference overrides numeric inference") {
   auto dh = null_diagnostic_handler{};
   auto settings = EventBuilder::Settings{};
-  settings.raw = true;
+  settings.infer_types = false;
   settings.infer_numbers = true;
   auto builder = make_builder(dh, std::move(settings));
   auto event = builder.event();
@@ -146,7 +154,7 @@ TEST("event builder raw strings override numeric inference") {
 
 TEST("event builder preserves explicit strings after selection") {
   auto dh = null_diagnostic_handler{};
-  auto settings = EventBuilder::Settings{};
+  auto settings = inferring_settings();
   settings.policy = EventBuilder::SelectorPolicy{"kind", None{}};
   settings.infer_numbers = true;
   settings.string_fields = {{"x"}, {"nested", "y"}};
@@ -169,7 +177,7 @@ TEST("event builder preserves explicit strings after selection") {
 TEST("event builder distinguishes literal punctuation in explicit string "
      "paths") {
   auto dh = null_diagnostic_handler{};
-  auto settings = EventBuilder::Settings{};
+  auto settings = inferring_settings();
   settings.policy = EventBuilder::SelectorPolicy{"kind", None{}};
   settings.infer_numbers = true;
   settings.string_fields = {{"a.b"}, {"array[]"}};
@@ -191,7 +199,7 @@ TEST("event builder distinguishes literal punctuation in explicit string "
 
 TEST("event builder keeps literal fields when unflattening") {
   auto dh = null_diagnostic_handler{};
-  auto settings = EventBuilder::Settings{};
+  auto settings = inferring_settings();
   settings.unflatten_separator = "_";
   auto builder = make_builder(dh, std::move(settings));
   auto event = builder.event();
@@ -267,7 +275,7 @@ TEST("event builder infers numbers only under an opted-in field") {
     for (auto infer_numbers : {false, true}) {
       auto dh = null_diagnostic_handler{};
       auto settings = EventBuilder::Settings{};
-      settings.raw = raw;
+      settings.infer_types = not raw;
       settings.infer_numbers = infer_numbers;
       settings.infer_unparsed_under = "attributes";
       auto builder = make_builder(dh, std::move(settings));
@@ -302,7 +310,7 @@ TEST("event builder scopes selector inference to unparsed fields") {
       auto dh = null_diagnostic_handler{};
       auto settings = EventBuilder::Settings{};
       settings.policy = EventBuilder::SelectorPolicy{"schema", None{}};
-      settings.raw = raw;
+      settings.infer_types = not raw;
       settings.infer_numbers = infer_numbers;
       settings.infer_unparsed_under = "attributes";
       auto builder = make_builder(dh, std::move(settings));
@@ -338,7 +346,7 @@ TEST("event builder can retain repeated keys with a schema policy") {
               ? EventBuilder::Policy{EventBuilder::SelectorPolicy{"schema",
                                                                   None{}}}
               : EventBuilder::Policy{EventBuilder::SchemaPolicy{"missing"}};
-        settings.raw = raw;
+        settings.infer_types = not raw;
         settings.infer_numbers = true;
         settings.unflatten_separator = ".";
         settings.merge_structural = merge_structural;
@@ -364,8 +372,9 @@ TEST("event builder can retain repeated keys with a schema policy") {
 
 TEST("event builder collects a repeated key whose values alternate in type") {
   auto dh = null_diagnostic_handler{};
-  auto builder
-    = make_builder(dh, {.infer_numbers = true, .unflatten_separator = ""});
+  auto builder = make_builder(dh, {.infer_types = true,
+                                   .infer_numbers = true,
+                                   .unflatten_separator = ""});
   auto event = builder.event();
   for (auto value : {"1", "x", "2", "3", "y", "4"}) {
     event.field("a").data_unparsed(value);
@@ -387,8 +396,9 @@ TEST("event builder collects a repeated key whose values alternate in type") {
 TEST("event builder collects an unflattened scalar prefix with its "
      "descendants") {
   auto dh = null_diagnostic_handler{};
-  auto builder
-    = make_builder(dh, {.infer_numbers = true, .unflatten_separator = "."});
+  auto builder = make_builder(dh, {.infer_types = true,
+                                   .infer_numbers = true,
+                                   .unflatten_separator = "."});
   auto event = builder.event();
   event.field("k").data_unparsed("1");
   event.field("k.x").data_unparsed("2");
@@ -416,8 +426,9 @@ TEST("event builder collects an unflattened scalar prefix with its "
 
 TEST("event builder groups the dotted siblings of a scalar prefix") {
   auto dh = null_diagnostic_handler{};
-  auto builder
-    = make_builder(dh, {.infer_numbers = true, .unflatten_separator = "."});
+  auto builder = make_builder(dh, {.infer_types = true,
+                                   .infer_numbers = true,
+                                   .unflatten_separator = "."});
   auto event = builder.event();
   // Siblings continue the record that follows the scalar, like they do when
   // there is no scalar, and other keys in between do not split them.
@@ -454,8 +465,9 @@ TEST("event builder groups the dotted siblings of a scalar prefix") {
 
 TEST("event builder does not merge dotted keys into a list from the input") {
   auto dh = null_diagnostic_handler{};
-  auto builder
-    = make_builder(dh, {.infer_numbers = true, .unflatten_separator = "."});
+  auto builder = make_builder(dh, {.infer_types = true,
+                                   .infer_numbers = true,
+                                   .unflatten_separator = "."});
   auto event = builder.event();
   // The input supplied this list, so the record in it is not a prefix that
   // unflattening created.
@@ -473,8 +485,9 @@ TEST("event builder does not merge dotted keys into a list from the input") {
 
 TEST("event builder keeps scalars and unflattened records in arrival order") {
   auto dh = null_diagnostic_handler{};
-  auto builder
-    = make_builder(dh, {.infer_numbers = true, .unflatten_separator = "."});
+  auto builder = make_builder(dh, {.infer_types = true,
+                                   .infer_numbers = true,
+                                   .unflatten_separator = "."});
   auto event = builder.event();
   event.field("before").data_unparsed("1");
   event.field("before.x").data_unparsed("2");
@@ -496,8 +509,9 @@ TEST("event builder keeps scalars and unflattened records in arrival order") {
 
 TEST("event builder preserves raw values in an unflattened scalar prefix") {
   auto dh = null_diagnostic_handler{};
-  auto builder = make_builder(
-    dh, {.raw = true, .infer_numbers = true, .unflatten_separator = "."});
+  auto builder = make_builder(dh, {.infer_types = false,
+                                   .infer_numbers = true,
+                                   .unflatten_separator = "."});
   auto event = builder.event();
   event.field("k").data_unparsed("001");
   event.field("k.x").data_unparsed("002");
@@ -509,7 +523,8 @@ TEST("event builder preserves raw values in an unflattened scalar prefix") {
 
 TEST("event builder unflattens keys that share a prefix into one record") {
   auto dh = null_diagnostic_handler{};
-  auto builder = make_builder(dh, {.unflatten_separator = "."});
+  auto builder
+    = make_builder(dh, {.infer_types = true, .unflatten_separator = "."});
   auto event = builder.event();
   event.field("id.orig_h").data(std::string_view{"a"});
   event.field("id.orig_p").data(int64_t{1});

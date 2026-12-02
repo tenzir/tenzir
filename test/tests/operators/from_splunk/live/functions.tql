@@ -1,6 +1,7 @@
 // Splunk computes functions of strings and numbers with `eval`, as group keys
 // of the summary.
 from_splunk env("SPLUNK_MGMT_URL"),
+  infer_types=true,
   index="main",
   earliest="1735689599",
   latest="1735689780",

@@ -31,7 +31,7 @@ warning: failed to parse XML: line 1:15: no element found
   EventData: {
     SubjectUserSid: "S-1-5-18",
     SubjectUserName: "SYSTEM",
-    LogonType: 3,
+    LogonType: "3",
   },
 }
 {
@@ -55,7 +55,7 @@ warning: failed to parse XML: line 1:15: no element found
   },
   EventData: {
     _0: "MyApp.exe",
-    _1: 1.0.0.0,
+    _1: "1.0.0.0",
   },
 }
 {

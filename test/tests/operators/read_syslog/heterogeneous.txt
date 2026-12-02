@@ -1,7 +1,7 @@
 {
   structured_data: {
     example: {
-      value: 42,
+      value: "42",
     },
   },
   message: "first",
@@ -17,7 +17,7 @@
 {
   structured_data: {
     example: {
-      value: true,
+      value: "true",
     },
   },
   message: "third",

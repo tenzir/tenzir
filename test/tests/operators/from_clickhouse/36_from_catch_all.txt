@@ -9,7 +9,7 @@
     },
     version: "1.9.0",
   },
-  seen: 2026-10-12T09:00:00Z,
+  seen: "2026-10-12 09:00:00",
   src_endpoint: {
     hostname: "a.example",
     ip: 10.0.0.1,

@@ -26,7 +26,7 @@ try:
     process.stdin.flush()
     ready, _, _ = select.select([process.stdout], [], [], 10)
     assert ready, "read_cef did not flush before EOF"
-    assert json.loads(process.stdout.readline()) == {"value": 42}
+    assert json.loads(process.stdout.readline()) == {"value": "42"}
     stdout, stderr = process.communicate(timeout=10)
     assert process.returncode == 0 and not stderr, stderr
     assert not stdout, stdout
@@ -48,8 +48,8 @@ for batch_size in (1, 2, 7):
         timeout=20,
     )
     assert result.returncode == 0 and not result.stderr, result.stderr
-    assert [json.loads(line)["value"] for line in result.stdout.splitlines()] == list(
-        range(19)
-    )
+    assert [json.loads(line)["value"] for line in result.stdout.splitlines()] == [
+        str(i) for i in range(19)
+    ]
 
 print("timeouts and batch boundaries: ok")

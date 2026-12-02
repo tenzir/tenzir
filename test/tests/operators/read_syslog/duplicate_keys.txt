@@ -2,12 +2,12 @@
   structured_data: {
     example: {
       a: [
-        1,
-        2,
+        "1",
+        "2",
       ],
       b: [
-        true,
-        false,
+        "true",
+        "false",
       ],
     },
   },

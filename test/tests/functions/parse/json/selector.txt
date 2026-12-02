@@ -22,12 +22,12 @@ warning: event did not contain selector field
 {
   x: "{\"event_type\": \"unknown\", \"v\": \"10.0.0.1\"}",
   port: null,
-  v: 10.0.0.1,
+  v: "10.0.0.1",
   value: null,
 }
 {
   x: "\"10.0.0.1\"",
   port: null,
   v: null,
-  value: 10.0.0.1,
+  value: "10.0.0.1",
 }

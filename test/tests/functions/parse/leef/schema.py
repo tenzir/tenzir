@@ -24,7 +24,7 @@ for policy in ('schema="leef.first"', 'selector="attributes.kind:leef"'):
             pipeline = (
                 f"from {{x: {json.dumps(line)}}} "
                 f"| this = x.parse_leef({policy}, "
-                f"schema_only={str(schema_only).lower()}, raw={str(raw).lower()}) "
+                f"schema_only={str(schema_only).lower()}, infer_types={str(not raw).lower()}) "
                 "| write_ndjson"
             )
             result = subprocess.run(

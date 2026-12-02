@@ -23,6 +23,8 @@ def run(
     error: str = "",
 ) -> tuple[list[dict], list[dict]]:
     offset = len(CAPTURE.read_text().splitlines())
+    if "infer_types" not in args:
+        args += ", infer_types=true"
     pipeline = f"""
 from_sentinelone_data_lake env("S1_FIXTURE_URL"),
   token="test-token-s1-12345",
@@ -106,15 +108,15 @@ def main() -> None:
     assert rows == [{"id": 2}], rows
     rows, _ = run('where "items" in this.keys()\nselect id', modes=["LOG"])
     assert rows == [{"id": i} for i in range(3)], rows
-    rows, _ = run("head 1", args=", raw=true", modes=["LOG"])
+    rows, _ = run("head 1", args=", infer_types=false", modes=["LOG"])
     assert rows[0]["flag"] == "true" and rows[0]["items"][1]["nested"] == "false", rows
     assert rows[0]["timestamp"] == "2024-01-01T00:00:00Z", rows
 
-    for raw in ("false", "true"):
+    for infer_types in ("true", "false"):
         rows, _ = run(
             'where type_kind(a) == "float" and b > 0 and c < 0',
             scope="hybrid_numeric_floats",
-            args=f", raw={raw}",
+            args=f", infer_types={infer_types}",
             modes=["LOG"],
         )
         # JSON renders non-finite numbers as null. The predicate above checks
@@ -125,7 +127,7 @@ def main() -> None:
         for scope in ("hybrid_numeric_positive", "hybrid_numeric_negative"):
             rows, _ = run(
                 scope=scope,
-                args=f", raw={raw}",
+                args=f", infer_types={infer_types}",
                 modes=["LOG"],
                 error="JSON integer does not fit into 64 bits",
             )

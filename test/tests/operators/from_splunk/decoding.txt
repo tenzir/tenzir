@@ -9,12 +9,12 @@ warning: `type_of` is deprecated
   schema: "tenzir.splunk",
   event: {
     _raw: "{\"count\":42}",
-    ip: 192.0.2.1,
-    net: 192.0.2.0/24,
-    time: 2026-07-14T14:54:45Z,
-    duration: 5s,
-    bool_string: true,
-    number_string: 42,
+    ip: "192.0.2.1",
+    net: "192.0.2.0/24",
+    time: "2026-07-14T14:54:45Z",
+    duration: "5s",
+    bool_string: "true",
+    number_string: "42",
     signed: -1,
     unsigned: 18446744073709551615,
     real: 1.25,
@@ -34,27 +34,27 @@ warning: `type_of` is deprecated
     },
     {
       name: "ip",
-      kind: "ip",
+      kind: "string",
     },
     {
       name: "net",
-      kind: "subnet",
+      kind: "string",
     },
     {
       name: "time",
-      kind: "time",
+      kind: "string",
     },
     {
       name: "duration",
-      kind: "duration",
+      kind: "string",
     },
     {
       name: "bool_string",
-      kind: "bool",
+      kind: "string",
     },
     {
       name: "number_string",
-      kind: "int64",
+      kind: "string",
     },
     {
       name: "signed",
@@ -97,19 +97,19 @@ warning: `type_of` is deprecated
 {
   schema: "tenzir.splunk",
   event: {
-    _raw: 192.0.2.2,
+    _raw: "192.0.2.2",
     ip: false,
     nested: [
       1,
       null,
-      2s,
+      "2s",
     ],
     duplicate: true,
   },
   types: [
     {
       name: "_raw",
-      kind: "ip",
+      kind: "string",
     },
     {
       name: "ip",

@@ -268,7 +268,7 @@ auto parse_object_impl(simdjson::ondemand::object object,
       if (not projected) {
         // Ignoring a repeated key must not hide malformed JSON in its value.
         auto discarded_settings = EventBuilder::Settings{};
-        discarded_settings.raw = true;
+        discarded_settings.infer_types = false;
         auto discarded
           = EventBuilder::make_prevalidated(std::move(discarded_settings), dh);
         ok &= parse_value_impl(field_pair.value(), discarded.value(), dh,

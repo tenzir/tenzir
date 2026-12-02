@@ -221,7 +221,7 @@ _STATIC_RESPONSES: dict[str, object] = {
         ],
     },
     # Strings that non_number_parser auto-infers as IP addresses and subnets.
-    # A parallel test uses raw=true to keep them as plain strings.
+    # A parallel test uses infer_types=false to keep them as plain strings.
     "select_typed_strings": {
         "columns": [
             {"name": "timestamp"},

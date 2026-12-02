@@ -1,6 +1,7 @@
 // Splunk treats fields that start with `__` as internal, and `fields - __foo`
 // would discard every result, so the drop stays in Tenzir.
 from_splunk env("SPLUNK_MGMT_URL"),
+  infer_types=true,
   search="| makeresults | eval __foo=\"abc\" | stats count as c by __foo",
   earliest="0",
   latest="now",

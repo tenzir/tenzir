@@ -1,6 +1,7 @@
 // The results show the values that `fieldformat` formats, which `stats` does
 // not see, so the summary stays in Tenzir.
 from_splunk env("SPLUNK_MGMT_URL"),
+  infer_types=true,
   search=r#"| makeresults count=2 | eval k="alice", n=7 | fieldformat k=upper(k) | fieldformat n=n*2"#,
   earliest="1735689599",
   latest="1735689780",

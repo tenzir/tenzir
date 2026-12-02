@@ -9,6 +9,7 @@
 #pragma once
 
 #include "tenzir/argument_parser2.hpp"
+#include "tenzir/config.hpp"
 #include "tenzir/diagnostics.hpp"
 #include "tenzir/multi_series_builder.hpp"
 #include "tenzir/option.hpp"
@@ -115,7 +116,8 @@ struct msb_validator {
   Argument<Args, std::string> selector;
   Argument<Args, bool> schema_only;
   Argument<Args, bool> merge;
-  Argument<Args, bool> raw;
+  /// The `raw` flag where parsers infer types by default, else `infer_types`.
+  Argument<Args, bool> inference;
   Argument<Args, std::string> unflatten_separator;
   Argument<Args, duration> batch_timeout;
   Argument<Args, int64_t> batch_size;
@@ -231,12 +233,20 @@ auto add_msb_to_describer(Describer<Args, Impls...>& d,
         }
       }});
   }
-  result.raw = d.named_flag_with_setter(
-    "raw", Setter<located<bool>>{[opts_ptr](Any& args, located<bool> v) {
-      if (v.inner) {
-        ((&args.template as<Args>())->*opts_ptr).settings.raw = true;
-      }
-    }});
+  if (infers_types_by_default()) {
+    result.inference = d.named_flag_with_setter(
+      "raw", Setter<located<bool>>{[opts_ptr](Any& args, located<bool> v) {
+        if (v.inner) {
+          ((&args.template as<Args>())->*opts_ptr).settings.raw = true;
+        }
+      }});
+  } else {
+    result.inference = d.named_flag_with_setter(
+      "infer_types",
+      Setter<located<bool>>{[opts_ptr](Any& args, located<bool> v) {
+        ((&args.template as<Args>())->*opts_ptr).settings.raw = not v.inner;
+      }});
+  }
   if (msb_opts.add_unflatten) {
     result.unflatten_separator = d.template named_with_setter<std::string>(
       "unflatten_separator",

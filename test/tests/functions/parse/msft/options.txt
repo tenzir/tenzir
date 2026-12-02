@@ -1,11 +1,11 @@
 {
-  raw: {
+  inferred: {
     System: {
       EventID: 1,
     },
     EventData: {
-      n: "42",
-      "dotted.name": "10.0.0.1",
+      n: 42,
+      "dotted.name": 10.0.0.1,
     },
   },
   unflattened: {
@@ -13,9 +13,9 @@
       EventID: 1,
     },
     EventData: {
-      n: 42,
+      n: "42",
       dotted: {
-        name: 10.0.0.1,
+        name: "10.0.0.1",
       },
     },
   },

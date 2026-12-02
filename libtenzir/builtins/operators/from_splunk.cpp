@@ -13,6 +13,7 @@
 #include "tenzir/checked_math.hpp"
 #include "tenzir/co_match.hpp"
 #include "tenzir/concept/parseable/numeric/real.hpp"
+#include "tenzir/config.hpp"
 #include "tenzir/curl.hpp"
 #include "tenzir/data.hpp"
 #include "tenzir/defaults.hpp"
@@ -82,7 +83,7 @@ struct FromSplunkArgs {
   Option<located<duration>> connection_timeout;
   Option<located<uint64_t>> max_retry_count;
   Option<located<duration>> retry_delay;
-  Option<location> raw;
+  bool infer_types = infers_types_by_default();
   Option<located<bool>> pushdown;
   location operator_location = location::unknown;
   // The stages that the operator took over, which run in Splunk after the
@@ -701,8 +702,8 @@ auto run_export_request_events(
   std::string url, std::string target, std::string body,
   std::vector<http::Header> headers, HttpPoolConfig config,
   Arc<EventStreamQueue> queue,
-  folly::Executor::KeepAlive<folly::IOExecutor> executor, bool raw, bool spl2,
-  Meter ingress_bytes, Meter transport_bytes_in) -> Task<void> {
+  folly::Executor::KeepAlive<folly::IOExecutor> executor, bool infer_types,
+  bool spl2, Meter ingress_bytes, Meter transport_bytes_in) -> Task<void> {
   auto success = false;
   auto stopped = false;
   auto error_body = std::string{};
@@ -710,15 +711,12 @@ auto run_export_request_events(
   auto records = std::vector<nova::Array<nova::Record>>{};
   auto parser_dh = collecting_diagnostic_handler{};
   auto settings = nova::JsonParser::Settings{};
-  // Splunk returns every field value as a string. Infer numbers, booleans,
-  // and the other types that strings spell inside results, so that TQL
-  // compares values as Splunk's `search` does. Envelope fields, such as
-  // message texts, stay strings.
-  if (raw) {
-    settings.builder.raw = true;
-  } else {
-    settings.builder.infer_unparsed_under = "result";
-  }
+  // Splunk returns every field value as a string. With `infer_types`, infer
+  // numbers, booleans, and the other types that strings spell inside results,
+  // so that TQL compares values as Splunk's `search` does. Envelope fields,
+  // such as message texts, always stay strings.
+  settings.builder.infer_types = infer_types;
+  settings.builder.infer_unparsed_under = "result";
   settings.decoding.first_duplicate_wins = true;
   settings.decoding.reject_oversized_integers = true;
   auto parser = nova::JsonParser::make(std::move(settings), parser_dh);
@@ -935,7 +933,7 @@ public:
       [url = std::move(url), target = std::move(*target),
        body = std::move(body), headers = std::move(resolved_headers),
        config = std::move(*config), queue = std::move(queue),
-       executor = ctx.io_executor(), raw = args_.raw.is_some(),
+       executor = ctx.io_executor(), infer_types = args_.infer_types,
        spl2 = args_.spl2.is_some(), cancel = cancel_.getToken(),
        ingress_bytes = ingress_bytes_,
        transport_bytes_in = transport_bytes_in_]() mutable -> Task<void> {
@@ -945,8 +943,8 @@ public:
           token, run_export_request_events(
                    std::move(url), std::move(target), std::move(body),
                    std::move(headers), std::move(config), std::move(queue),
-                   std::move(executor), raw, spl2, std::move(ingress_bytes),
-                   std::move(transport_bytes_in)));
+                   std::move(executor), infer_types, spl2,
+                   std::move(ingress_bytes), std::move(transport_bytes_in)));
       });
   }
 
@@ -1193,7 +1191,17 @@ public:
     auto max_retry_count
       = d.named("max_retry_count", &FromSplunkArgs::max_retry_count);
     auto retry_delay = d.named("retry_delay", &FromSplunkArgs::retry_delay);
-    d.named("raw", &FromSplunkArgs::raw);
+    if (infers_types_by_default()) {
+      d.named_flag_with_setter(
+        "raw", _::operator_plugin::Setter<located<bool>>{
+                 [](Any& args, located<bool> value) {
+                   if (value.inner) {
+                     args.as<FromSplunkArgs>().infer_types = false;
+                   }
+                 }});
+    } else {
+      d.named("infer_types", &FromSplunkArgs::infer_types);
+    }
     d.operator_location(&FromSplunkArgs::operator_location);
     d.optimization(&FromSplunkArgs::optimization);
     pushdown::add_pushdown(d, &FromSplunkArgs::pushdown, make_planner);

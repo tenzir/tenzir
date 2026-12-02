@@ -1,5 +1,5 @@
 {
-  raw: {
+  plain: {
     "sd@1": {
       n: "42",
       "nested.key": "true",
@@ -13,9 +13,9 @@
   },
   unflattened: {
     "sd@1": {
-      n: 42,
+      n: "42",
       nested: {
-        key: true,
+        key: "true",
       },
     },
   },

@@ -3,7 +3,7 @@
   output: {
     surname: "John",
     family_name: "Smith",
-    date_of_birth: 1995-05-26T00:00:00Z,
+    date_of_birth: "1995-05-26",
   },
 }
 {
@@ -36,30 +36,30 @@
   input: "x:,y:42",
   output: {
     x: null,
-    y: 42,
+    y: "42",
   },
 }
 {
   input: "x:1,y:,z:3",
   output: {
-    x: 1,
+    x: "1",
     y: null,
-    z: 3,
+    z: "3",
   },
 }
 {
   input: "x:1,y:1,2",
   output: {
-    x: 1,
+    x: "1",
     y: "1,",
   },
 }
 {
   input: "x:1,y:1,2,z:3",
   output: {
-    x: 1,
+    x: "1",
     y: "1,2",
-    z: 3,
+    z: "3",
   },
 }
 {
@@ -73,19 +73,19 @@
   input: "a:1,a:2,b:3",
   output: {
     a: [
-      1,
-      2,
+      "1",
+      "2",
     ],
-    b: 3,
+    b: "3",
   },
 }
 {
   input: "a:1,a:2,a:3",
   output: {
     a: [
-      1,
-      2,
-      3,
+      "1",
+      "2",
+      "3",
     ],
   },
 }
@@ -93,7 +93,7 @@
   input: "k:1,k:",
   output: {
     k: [
-      1,
+      "1",
       null,
     ],
   },
@@ -103,7 +103,7 @@
   output: {
     k: [
       null,
-      2,
+      "2",
     ],
   },
 }

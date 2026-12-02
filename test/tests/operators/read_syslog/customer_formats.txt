@@ -9,7 +9,7 @@
   message_id: "ID47",
   structured_data: {
     "sd@1": {
-      a: 1,
+      a: "1",
     },
   },
   message: "Standard RFC 5424",
@@ -25,7 +25,7 @@
     message_id: "ID47",
     structured_data: {
       "sd@1": {
-        a: 1,
+        a: "1",
       },
     },
     message: "Standard RFC 5424",

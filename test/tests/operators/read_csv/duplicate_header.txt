@@ -7,7 +7,7 @@ warning: csv parser: duplicate field name `x` in header
   = note: line 1
 {
   x: [
-    1,
-    2,
+    "1",
+    "2",
   ],
 }

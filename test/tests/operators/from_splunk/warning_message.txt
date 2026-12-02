@@ -7,7 +7,7 @@ warning: Splunk search returned WARN: Some search peers did not return results.
    = note: search: search index=main
            | fields *
 {
-  _time: 2026-07-14T14:54:45Z,
+  _time: "2026-07-14 14:54:45.000 GMT",
   _raw: "raw-one",
   host: "host-a",
   source: "source-a",
@@ -16,7 +16,7 @@ warning: Splunk search returned WARN: Some search peers did not return results.
   number: 42,
 }
 {
-  _time: 2026-07-14T14:54:46Z,
+  _time: "2026-07-14 14:54:46.000 GMT",
   _raw: "raw-two",
   host: "host-b",
   source: "source-b",

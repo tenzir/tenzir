@@ -1,0 +1,3 @@
+load_stdin
+read_cef infer_types=true, unflatten_separator="."
+select extension, schema=@name

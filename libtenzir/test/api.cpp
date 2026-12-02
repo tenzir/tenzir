@@ -11,6 +11,7 @@
 #include "tenzir/async/push_pull.hpp"
 #include "tenzir/async/task.hpp"
 #include "tenzir/box.hpp"
+#include "tenzir/config.hpp"
 #include "tenzir/data.hpp"
 #include "tenzir/diagnostics.hpp"
 #include "tenzir/http_api.hpp"
@@ -119,6 +120,19 @@ TEST("API response decoding preserves field order types and inference") {
   auto array = nova::Array<nova::Data>{events.data};
   auto expected = from_json(body);
   REQUIRE(expected);
+  if (not infers_types_by_default()) {
+    expected = record{
+      {"b", int64_t{1}},
+      {"a", "true"},
+      {"ip", "192.0.2.1"},
+      {"subnet", "192.0.2.0/24"},
+      {"time", "2024-01-01T00:00:00Z"},
+      {"duration", "1h"},
+      {"uint", uint64_t{18446744073709551615u}},
+      {"nested", record{{"text", "false"}, {"number", "42"}}},
+      {"list", list{true, "false", caf::none, record{{"x", "2001:db8::1"}}}},
+    };
+  }
   CHECK_EQUAL(nova::materialize_legacy(array.get(0)), *expected);
   CHECK_EQUAL(op->state(), OperatorState::done);
   CHECK(dh.empty());

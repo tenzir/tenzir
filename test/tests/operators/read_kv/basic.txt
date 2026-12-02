@@ -10,7 +10,7 @@
   ID: "XER-8343-12",
 }
 {
-  CATEGORY: 42,
+  CATEGORY: "42",
   BYE: null,
 }
 {

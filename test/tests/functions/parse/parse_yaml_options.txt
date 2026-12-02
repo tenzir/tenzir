@@ -27,7 +27,7 @@ warning: selected schema not found
   only_port: null,
   only_extra: null,
   selected_port: null,
-  selected_value: 10.0.0.1,
+  selected_value: "10.0.0.1",
   unflatten: {
     a: {
       b: 1,

@@ -5,5 +5,5 @@ from {x: "null"}, {x: ""}, {x: "[]"}, {x: "{}"},
   {x: "first: 1\nsecond: text\nfirst: true"},
   {x: "src: 10.0.0.1\nquoted_number: \"42\"\nperiod: 1s"}
 y = x.parse_yaml()
-raw = x.parse_yaml(raw=true)
+inferred = x.parse_yaml(infer_types=true)
 constant = parse_yaml("[1, text, null]")

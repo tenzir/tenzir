@@ -5,9 +5,9 @@
   message: {
     log: {
       level: "info",
-      peer: 10.0.0.2,
+      peer: "10.0.0.2",
     },
-    src: 10.0.0.1,
+    src: "10.0.0.1",
     count: -3,
     ratio: 0.5,
     ok: true,

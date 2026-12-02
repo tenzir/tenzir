@@ -30,7 +30,7 @@ warning: `parse_json` expected `string`, got `int`
 }
 {
   x: "\"10.0.0.1\"",
-  y: 10.0.0.1,
+  y: "10.0.0.1",
 }
 {
   x: "{\"a\":1,\"a\":2}",

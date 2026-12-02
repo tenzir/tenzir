@@ -392,7 +392,7 @@ TEST("selective JSON decoding matches full decoding across random inputs and "
       for (auto const& selector_field : selector_fields) {
         auto base_settings = nova::JsonParser::Settings{};
         base_settings.batch_size = static_cast<int64_t>(num_rows + 1);
-        base_settings.builder.raw = raw;
+        base_settings.builder.infer_types = not raw;
         base_settings.builder.unflatten_separator = separator;
         if (not selector_field.empty()) {
           base_settings.builder.policy = nova::EventBuilder::SelectorPolicy{

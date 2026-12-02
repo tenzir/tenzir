@@ -1,10 +1,10 @@
 {
   user: "alice",
-  n: 5,
-  n_type: "int",
-  flag_type: "bool",
-  src_ip_type: "ip",
-  time_type: "time",
+  n: "5",
+  n_type: "string",
+  flag_type: "string",
+  src_ip_type: "string",
+  time_type: "string",
   tags: [
     "a",
     "b",
@@ -12,28 +12,28 @@
 }
 {
   user: "Alice",
-  n: 50,
-  n_type: "int",
-  flag_type: "bool",
-  src_ip_type: "ip",
-  time_type: "time",
+  n: "50",
+  n_type: "string",
+  flag_type: "string",
+  src_ip_type: "string",
+  time_type: "string",
   tags: "c",
 }
 {
   user: "bob",
-  n: -1.5,
-  n_type: "float",
+  n: "-1.5",
+  n_type: "string",
   flag_type: "null",
-  src_ip_type: "ip",
-  time_type: "time",
+  src_ip_type: "string",
+  time_type: "string",
   tags: null,
 }
 {
   user: "carol",
-  n: 7,
-  n_type: "int",
+  n: "007",
+  n_type: "string",
   flag_type: "null",
   src_ip_type: "null",
-  time_type: "time",
+  time_type: "string",
   tags: null,
 }

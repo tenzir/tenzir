@@ -7,7 +7,7 @@
       product_version: "1",
       event_class_id: "42",
       attributes: {
-        n: 1,
+        n: "1",
       },
     },
     null,

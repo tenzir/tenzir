@@ -14,9 +14,9 @@ warning: invalid LEEF event
     product_version: "2016",
     event_class_id: "15345",
     attributes: {
-      src: 10.50.1.1,
-      dst: 2.10.20.20,
-      spt: 1200,
+      src: "10.50.1.1",
+      dst: "2.10.20.20",
+      spt: "1200",
     },
   },
 }

@@ -1,2 +1,0 @@
-from_stdin { read_syslog raw=true }
-select process_id, structured_data

@@ -4,5 +4,5 @@ error: schema `does_not_exist` does not exist, but `schema_only` was specified
 5 | y = x.parse_json(schema="does_not_exist", schema_only=true)
   |                         ^^^^^^^^^^^^^^^^
   |
-  = usage: parse_json(x:string, [schema=string, selector=string, schema_only=bool, raw=bool, unflatten_separator=string])
+  = usage: parse_json(x:string, [schema=string, selector=string, schema_only=bool, infer_types=bool, unflatten_separator=string])
   = docs: https://tenzir.com/docs/reference/functions/parse_json

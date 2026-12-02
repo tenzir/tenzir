@@ -46,6 +46,9 @@ stdenvNoCC.mkDerivation {
       done
       export TENZIR_BINARY="$TMPDIR/bin/tenzir run"
       export TENZIR_NODE_BINARY="$TMPDIR/bin/tenzir-node"
+      # Shared engine and plugin suites use v7 parser defaults, also on v6.
+      # The compatibility test unsets this to check the shipped behavior.
+      export TENZIR_TEST_INFER_TYPES_BY_DEFAULT=false
       export TENZIR_TEST_DISABLE_INLINE_DEPENDENCY_INSTALL=1
       run_suite() {
         local targets=("$1")

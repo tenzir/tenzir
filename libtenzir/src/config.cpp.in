@@ -8,8 +8,27 @@
 
 #include "tenzir/config.hpp"
 #include "tenzir/detail/assert.hpp"
+#include "tenzir/detail/env.hpp"
 
 #include <array>
+
+namespace tenzir {
+
+auto infers_types_by_default() -> bool {
+  static auto const result = [] {
+    auto const override = detail::getenv("TENZIR_TEST_INFER_TYPES_BY_DEFAULT");
+    if (override == "true") {
+      return true;
+    }
+    if (override == "false") {
+      return false;
+    }
+    return version::major < 7;
+  }();
+  return result;
+}
+
+} // namespace tenzir
 
 namespace tenzir::version {
 

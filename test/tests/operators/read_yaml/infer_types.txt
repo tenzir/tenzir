@@ -3,7 +3,7 @@
   integer: "int",
   unsigned: "uint",
   real: "float",
-  ip: "string",
-  duration: "string",
-  time: "string",
+  ip: "ip",
+  duration: "duration",
+  time: "time",
 }

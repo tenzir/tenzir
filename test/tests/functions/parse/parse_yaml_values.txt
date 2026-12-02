@@ -1,7 +1,7 @@
 {
   x: "null",
   y: null,
-  raw: null,
+  inferred: null,
   constant: [
     1,
     "text",
@@ -11,7 +11,7 @@
 {
   x: "",
   y: null,
-  raw: null,
+  inferred: null,
   constant: [
     1,
     "text",
@@ -21,7 +21,7 @@
 {
   x: "[]",
   y: [],
-  raw: [],
+  inferred: [],
   constant: [
     1,
     "text",
@@ -31,7 +31,7 @@
 {
   x: "{}",
   y: {},
-  raw: {},
+  inferred: {},
   constant: [
     1,
     "text",
@@ -48,7 +48,7 @@
       nested: true,
     },
   ],
-  raw: [
+  inferred: [
     1,
     "text",
     null,
@@ -79,7 +79,7 @@
     },
     {},
   ],
-  raw: [
+  inferred: [
     {
       a: 1,
     },
@@ -103,7 +103,7 @@
 {
   x: "18446744073709551615",
   y: 18446744073709551615,
-  raw: 18446744073709551615,
+  inferred: 18446744073709551615,
   constant: [
     1,
     "text",
@@ -119,7 +119,7 @@
     ],
     second: "text",
   },
-  raw: {
+  inferred: {
     first: [
       1,
       true,
@@ -135,14 +135,14 @@
 {
   x: "src: 10.0.0.1\nquoted_number: \"42\"\nperiod: 1s",
   y: {
-    src: 10.0.0.1,
-    quoted_number: 42,
-    period: 1s,
-  },
-  raw: {
     src: "10.0.0.1",
     quoted_number: 42,
     period: "1s",
+  },
+  inferred: {
+    src: 10.0.0.1,
+    quoted_number: 42,
+    period: 1s,
   },
   constant: [
     1,

@@ -1,5 +1,5 @@
 {
   pair: "foo=42",
   key: "foo",
-  value: 42,
+  value: "42",
 }

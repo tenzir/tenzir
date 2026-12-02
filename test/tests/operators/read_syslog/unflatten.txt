@@ -5,7 +5,7 @@
   structured_data: {
     example: {
       src: {
-        port: 443,
+        port: "443",
       },
     },
   },

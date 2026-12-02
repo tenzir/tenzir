@@ -24,7 +24,7 @@
   a: {
     b: "dot",
   },
-  flag: true,
+  flag: "true",
   metadata: {
     product: {
       name: 5,

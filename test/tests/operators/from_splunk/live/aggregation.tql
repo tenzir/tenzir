@@ -7,6 +7,7 @@ from_splunk env("SPLUNK_MGMT_URL"),
   headers={
     Authorization: env("SPLUNK_AUTHORIZATION"),
   },
-  tls={skip_peer_verification: true}
+  tls={skip_peer_verification: true},
+  infer_types=true
 summarize source, user, events=count(), outcomes=count(outcome)
 sort source, user

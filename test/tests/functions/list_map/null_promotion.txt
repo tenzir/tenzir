@@ -11,7 +11,7 @@ warning: grok parser: pattern could not be matched
     null,
     {
       w: "world",
-      n: 42,
+      n: "42",
     },
   ],
 }

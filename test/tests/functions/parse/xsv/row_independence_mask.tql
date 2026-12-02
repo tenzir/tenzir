@@ -5,5 +5,6 @@
 from {id: 1, x: "1,2,3"}, {id: 2, x: "4"}, {id: 3, x: "5,6"}
 batch 100
 select id,
-  all = x.parse_csv(header="a", auto_expand=true),
-  masked = x.parse_csv(header="a", auto_expand=true) if id != 1 else null
+  all = x.parse_csv(header="a", auto_expand=true, infer_types=true),
+  masked = (x.parse_csv(header="a", auto_expand=true, infer_types=true)
+    if id != 1 else null)

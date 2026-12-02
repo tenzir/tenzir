@@ -8,7 +8,8 @@ from_splunk env("SPLUNK_MGMT_URL"),
     Authorization: env("SPLUNK_AUTHORIZATION"),
   },
   tls={skip_peer_verification: true},
-  pushdown=false
+  pushdown=false,
+  infer_types=true
 where source == "tenzir-docs-auth" and action != "logout"
 where outcome in ["success", "failure"] and user != null
 summarize user, events=count(), outcomes=count(outcome)

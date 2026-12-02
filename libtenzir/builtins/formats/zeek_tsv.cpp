@@ -1323,7 +1323,7 @@ private:
       parsers_.push_back(match(*parsed_type, make_field_parser));
     }
     auto builder = nova::EventBuilder::make(
-      {.raw = true,
+      {.infer_types = false,
        .unflatten_separator = ".",
        .default_schema_name = fmt::format("zeek.{}", log_.path)},
       dh);

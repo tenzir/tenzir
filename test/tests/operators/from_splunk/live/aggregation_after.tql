@@ -1,5 +1,6 @@
 // Filters, sorts, and limits after a summary run in Splunk on its columns.
 from_splunk env("SPLUNK_MGMT_URL"),
+  infer_types=true,
   index="main",
   earliest="1735689599",
   latest="1735689780",

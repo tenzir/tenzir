@@ -9,7 +9,7 @@ from_splunk env("SPLUNK_MGMT_URL"),
     Authorization: env("SPLUNK_AUTHORIZATION"),
   },
   tls={skip_peer_verification: true},
-  raw=true,
+  infer_types=false,
   pushdown=false
 summarize k=k?, events=count()
 sort k
