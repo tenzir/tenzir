@@ -2507,6 +2507,80 @@ struct std::hash<tenzir::DeploymentStartedAdhocPipeline> {
 
 namespace tenzir {
 
+/// What the definition is checked as; `pipeline` if left out
+enum class CheckMode {
+  pipeline,
+  adhoc,
+};
+
+auto to_string(CheckMode value) -> std::string_view;
+
+/// A pipeline to parse, compile and plan on a deployment
+class NewPipelineCheck {
+public:
+  NewPipelineCheck(std::string definition, Option<CheckMode> mode)
+    : definition{std::move(definition)}, mode{std::move(mode)} {
+  }
+
+  std::string definition;
+  /// `mode`, may be absent.
+  Option<CheckMode> mode;
+
+  friend auto operator==(NewPipelineCheck const&, NewPipelineCheck const&)
+    -> bool
+    = default;
+
+  template <class HashAlgorithm>
+  friend auto hash_append(HashAlgorithm& h, NewPipelineCheck const& value)
+    -> void {
+    hash_append(h, value.definition, value.mode);
+  }
+};
+
+} // namespace tenzir
+
+template <>
+struct std::hash<tenzir::NewPipelineCheck> {
+  auto operator()(tenzir::NewPipelineCheck const& value) const -> std::size_t {
+    return tenzir::hash(value);
+  }
+};
+
+namespace tenzir {
+
+/// Whether a deployment could run a definition, and why not. A valid pipeline
+/// can still fail when it runs, for example on a missing secret or an
+/// unreachable endpoint
+class PipelineCheck {
+public:
+  PipelineCheck(bool valid, std::vector<Diagnostic> diagnostics)
+    : valid{valid}, diagnostics{std::move(diagnostics)} {
+  }
+
+  bool valid;
+  std::vector<Diagnostic> diagnostics;
+
+  friend auto operator==(PipelineCheck const&, PipelineCheck const&) -> bool
+    = default;
+
+  template <class HashAlgorithm>
+  friend auto hash_append(HashAlgorithm& h, PipelineCheck const& value)
+    -> void {
+    hash_append(h, value.valid, value.diagnostics);
+  }
+};
+
+} // namespace tenzir
+
+template <>
+struct std::hash<tenzir::PipelineCheck> {
+  auto operator()(tenzir::PipelineCheck const& value) const -> std::size_t {
+    return tenzir::hash(value);
+  }
+};
+
+namespace tenzir {
+
 // ── Failures ────────────────────────────────────────────────────────────────
 
 class Unauthorized {
@@ -3036,6 +3110,21 @@ public:
 
 using StartAdhocPipelineFailure = variant<InvalidPipeline, Busy, Suspended>;
 
+/// `POST /pipelines.check`
+/// Parses, compiles and plans a definition the way the deployment would before
+/// running it, against its own packages and plugins, and runs nothing. A
+/// definition that does not compile is not an error: it answers with `valid`
+/// false and the diagnostics that say why. Changes nothing, so a retry is safe.
+/// Answered while suspended, too.
+class CheckPipeline {
+public:
+  explicit CheckPipeline(NewPipelineCheck payload)
+    : payload{std::move(payload)} {
+  }
+
+  NewPipelineCheck payload;
+};
+
 /// `POST /suspend`
 /// Suspends the deployment: it runs nothing until it is resumed, not after a
 /// restart or another instance taking over either. Its pipelines keep the
@@ -3103,6 +3192,8 @@ public:
   virtual auto handle(StartAdhocPipeline request) -> Task<
     Result<Option<DeploymentStartedAdhocPipeline>, StartAdhocPipelineFailure>>
     = 0;
+
+  virtual auto handle(CheckPipeline request) -> Task<PipelineCheck> = 0;
 
   virtual auto handle(Suspend) -> Task<void> = 0;
 
@@ -3259,6 +3350,12 @@ auto parse_adhoc_pipeline_definition(simdjson::dom::element value)
   -> Result<AdhocPipelineDefinition, ParseError>;
 auto parse_deployment_started_adhoc_pipeline(simdjson::dom::element value)
   -> Result<DeploymentStartedAdhocPipeline, ParseError>;
+auto parse_check_mode(simdjson::dom::element value)
+  -> Result<CheckMode, ParseError>;
+auto parse_new_pipeline_check(simdjson::dom::element value)
+  -> Result<NewPipelineCheck, ParseError>;
+auto parse_pipeline_check(simdjson::dom::element value)
+  -> Result<PipelineCheck, ParseError>;
 
 /// Appends the type as JSON, in the bytes the API puts on the wire, so a
 /// copy stored elsewhere decodes with the same function.
@@ -3338,5 +3435,8 @@ auto write_json(AdhocPipelineId const& value, std::string& out) -> void;
 auto write_json(AdhocPipelineDefinition const& value, std::string& out) -> void;
 auto write_json(DeploymentStartedAdhocPipeline const& value, std::string& out)
   -> void;
+auto write_json(CheckMode const& value, std::string& out) -> void;
+auto write_json(NewPipelineCheck const& value, std::string& out) -> void;
+auto write_json(PipelineCheck const& value, std::string& out) -> void;
 
 } // namespace tenzir

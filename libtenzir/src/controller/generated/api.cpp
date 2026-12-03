@@ -2564,6 +2564,68 @@ auto parse_deployment_started_adhoc_pipeline(simdjson::dom::element value)
   return DeploymentStartedAdhocPipeline{std::move(sources)};
 }
 
+auto to_string(CheckMode value) -> std::string_view {
+  switch (value) {
+    case CheckMode::pipeline:
+      return "pipeline";
+    case CheckMode::adhoc:
+      return "adhoc";
+  }
+  TENZIR_UNREACHABLE();
+}
+
+auto parse_check_mode(simdjson::dom::element value)
+  -> Result<CheckMode, ParseError> {
+  TRY(auto raw, api::string_of(value, "CheckMode"));
+  if (raw == "pipeline") {
+    return CheckMode::pipeline;
+  }
+  if (raw == "adhoc") {
+    return CheckMode::adhoc;
+  }
+  return Err{ParseError{
+    "CheckMode", fmt::format("`{}` is not one of pipeline, adhoc", raw)}};
+}
+
+auto parse_new_pipeline_check(simdjson::dom::element value)
+  -> Result<NewPipelineCheck, ParseError> {
+  TRY(auto object, api::object_of(value, "NewPipelineCheck"));
+
+  TRY(auto definition_raw,
+      api::field(object, "definition", "NewPipelineCheck"));
+  TRY(auto definition,
+      api::string_of(definition_raw, "NewPipelineCheck.definition"));
+
+  auto mode = Option<CheckMode>{None{}};
+  if (auto mode_raw = api::optional_field(object, "mode")) {
+    TRY(auto mode_present, parse_check_mode(*mode_raw));
+    mode = std::move(mode_present);
+  }
+
+  return NewPipelineCheck{std::move(definition), std::move(mode)};
+}
+
+auto parse_pipeline_check(simdjson::dom::element value)
+  -> Result<PipelineCheck, ParseError> {
+  TRY(auto object, api::object_of(value, "PipelineCheck"));
+
+  TRY(auto valid_raw, api::field(object, "valid", "PipelineCheck"));
+  TRY(auto valid, api::bool_of(valid_raw, "PipelineCheck.valid"));
+
+  TRY(auto diagnostics_raw, api::field(object, "diagnostics", "PipelineCheck"));
+  auto diagnostics = std::vector<Diagnostic>{};
+  auto diagnostics_array = simdjson::dom::array{};
+  if (diagnostics_raw.get_array().get(diagnostics_array) != simdjson::SUCCESS) {
+    return Err{ParseError{"PipelineCheck.diagnostics", "expected an array"}};
+  }
+  for (auto diagnostics_item : diagnostics_array) {
+    TRY(auto diagnostics_decoded, parse_diagnostic(diagnostics_item));
+    diagnostics.push_back(std::move(diagnostics_decoded));
+  }
+
+  return PipelineCheck{valid, std::move(diagnostics)};
+}
+
 // ── Encoding ────────────────────────────────────────────────────────────────
 
 auto write_json(NoPrincipal const&, std::string& out) -> void {
@@ -3731,6 +3793,48 @@ auto write_json(DeploymentStartedAdhocPipeline const& value, std::string& out)
   out += '}';
 }
 
+auto write_json(CheckMode const& value, std::string& out) -> void {
+  api::write_string(to_string(value), out);
+}
+
+auto write_json(NewPipelineCheck const& value, std::string& out) -> void {
+  out += '{';
+  auto field_separator = "";
+  out += field_separator;
+  field_separator = ",";
+  out += "\"definition\":";
+  api::write_string(value.definition, out);
+  if (value.mode) {
+    out += field_separator;
+    field_separator = ",";
+    out += "\"mode\":";
+    if (value.mode) {
+      write_json(*value.mode, out);
+    } else {
+      out += "null";
+    }
+  }
+  out += '}';
+}
+
+auto write_json(PipelineCheck const& value, std::string& out) -> void {
+  out += '{';
+  out += "\"valid\":";
+  out += value.valid ? "true" : "false";
+  out += ",\"diagnostics\":";
+  {
+    out += '[';
+    auto separator0 = "";
+    for (auto const& element0 : value.diagnostics) {
+      out += separator0;
+      separator0 = ",";
+      write_json(element0, out);
+    }
+    out += ']';
+  }
+  out += '}';
+}
+
 // ── Account ─────────────────────────────────────────────────────────────────
 
 auto call(Transport& transport, ReadAccount)
@@ -4425,6 +4529,25 @@ auto dispatch(DeploymentApi& handler, HttpRequest request)
     co_return HttpResponse{
       405, R"({"error":"method not allowed","allow":["POST"]})"};
   }
+  if (api::match_path("/pipelines.check", request.path, parameters)) {
+    if (request.method == "POST") {
+      auto parsed = api::Document::parse(request.body, "checkPipeline");
+      if (parsed.is_err()) {
+        co_return api::as_request_failure(api::bad_request)(
+          std::move(parsed).unwrap_err());
+      }
+      auto document = std::move(parsed).unwrap();
+      auto payload = parse_new_pipeline_check(document.root());
+      if (payload.is_err()) {
+        co_return api::as_request_failure(api::bad_request)(
+          std::move(payload).unwrap_err());
+      }
+      auto decoded = CheckPipeline{std::move(payload).unwrap()};
+      co_return api::encode<200>(co_await handler.handle(std::move(decoded)));
+    }
+    co_return HttpResponse{
+      405, R"({"error":"method not allowed","allow":["POST"]})"};
+  }
   if (api::match_path("/suspend", request.path, parameters)) {
     if (request.method == "POST") {
       auto decoded = Suspend{};
@@ -4522,6 +4645,12 @@ auto DeploymentApi::endpoint_name(std::string_view method,
   if (api::match_path("/adhoc-pipelines", path, parameters)) {
     if (method == "POST") {
       return "startAdhocPipeline";
+    }
+    return {};
+  }
+  if (api::match_path("/pipelines.check", path, parameters)) {
+    if (method == "POST") {
+      return "checkPipeline";
     }
     return {};
   }
