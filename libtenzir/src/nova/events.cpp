@@ -8,6 +8,7 @@
 
 #include "tenzir/nova/events.hpp"
 
+#include "tenzir/diagnostics.hpp"
 #include "tenzir/nova/array_builder.hpp"
 #include "tenzir/nova/bitz.hpp"
 #include "tenzir/try.hpp"
@@ -104,6 +105,18 @@ auto encode_events(Events const& events)
   // whenever the batch fits a single payload.
   TENZIR_ASSERT(first);
   return output.empty() ? std::move(*first) : std::move(output);
+}
+
+auto events_encode_error(std::string reason) -> caf::error {
+  return diagnostic::error("failed to encode events")
+    .note("{}", reason)
+    .to_error();
+}
+
+auto events_decode_error(std::string reason) -> caf::error {
+  return diagnostic::error("failed to decode events")
+    .note("{}", reason)
+    .to_error();
 }
 
 auto decode_events(std::span<std::byte const> payload)
