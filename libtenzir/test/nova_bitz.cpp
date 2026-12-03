@@ -9,6 +9,7 @@
 #include "tenzir/nova/array_base.hpp"
 #include "tenzir/nova/bitmap.hpp"
 #include "tenzir/nova/bitz.hpp"
+#include "tenzir/nova/concatenate.hpp"
 #include "tenzir/nova/data_array_builder.hpp"
 #include "tenzir/nova/events.hpp"
 #include "tenzir/nova/fundamental_array.hpp"
@@ -325,6 +326,70 @@ TEST("bitz v2 collapses monomorphic unions in split frames") {
       check_split_roundtrip(batch, {.scalar_byte_order = order, .max_rows = 1}),
       6u);
   }
+}
+
+TEST("bitz v2 encodes unions without alternatives") {
+  // `ArrayBuilder<Data>` represents a column without values as a union without
+  // alternatives. It must encode without a compact selection, too, because the
+  // first attempt of `encode_batches` uses none.
+  auto absent = [](storage::Index length) {
+    auto builder = ArrayBuilder<Data>{};
+    builder.skip_n(length);
+    return builder.finish();
+  };
+  auto column = absent(3);
+  auto const* union_ = try_as<UnionArray>(column);
+  REQUIRE(union_);
+  REQUIRE(union_->fields().empty());
+  auto ids = ArrayBuilder<Int>{};
+  for (auto i = 0; i < 3; ++i) {
+    ids.data(std::int64_t{i});
+  }
+  auto names = Array<Record>::Names{};
+  names.emplace(storage::String<>{"id"}, std::uint32_t{0});
+  names.emplace(storage::String<>{"absent"}, std::uint32_t{1});
+  auto fields = Array<Record>::MaskedArrays{};
+  fields.push_back({ids.finish(), storage::BitMap{3, true}});
+  fields.push_back({std::move(column), storage::BitMap{3, false}});
+  // No row's shape carries the absent field, but the record keeps its column.
+  auto shapes = ShapeTable{};
+  auto const shape = shapes.with_fields(std::vector<storage::Index>{0});
+  auto rows = storage::DataOwner<storage::Index[]>::make_value(3, shape);
+  auto records
+    = Array<Record>{Array<Record>::IndicesStorage{std::move(rows)},
+                    std::move(shapes), std::move(names), std::move(fields)};
+  auto batch = bitz::Batch{Array<Data>{std::move(records)},
+                           mask({true, false, true}), meta(3)};
+  REQUIRE(bitz::encode(batch));
+  CHECK_EQUAL(check_split_roundtrip(batch), 1u);
+  // The same holds at the root, as long as no row is visible.
+  CHECK_EQUAL(check_split_roundtrip(
+                bitz::Batch{absent(2), mask({false, false}), meta(2)}),
+              1u);
+  // A visible row without a value remains invalid.
+  auto invalid = bitz::encode(bitz::Batch{absent(1), mask({true}), meta(1)});
+  REQUIRE(not invalid);
+  CHECK_EQUAL(invalid.unwrap_err(),
+              "visible union row has an invalid alternative");
+}
+
+TEST("bitz v2 encodes concatenated records with a field absent from every "
+     "row") {
+  // Concatenation keeps the field of a deselected row as a column without
+  // values, which the encoder used to reject.
+  auto first = ArrayBuilder<Data>{};
+  {
+    auto row = first.record();
+    row.field("a").data(std::int64_t{1});
+    row.field("x").data(std::int64_t{2});
+  }
+  auto second = ArrayBuilder<Data>{};
+  second.record().field("a").data(std::int64_t{3});
+  auto chunks = std::vector<MaskedArray<Array<Data>>>{};
+  chunks.push_back({first.finish(), mask({false})});
+  chunks.push_back({second.finish(), mask({true})});
+  auto batch = bitz::Batch{concatenate(chunks), mask({false, true}), meta(2)};
+  CHECK_EQUAL(check_split_roundtrip(batch), 1u);
 }
 
 TEST("bitz v2 accounts for list children that become null after projection") {
