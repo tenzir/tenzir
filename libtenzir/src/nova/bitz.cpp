@@ -1465,7 +1465,15 @@ auto write_array(Writer& writer, Array<Data> const& array,
       if (length != visible.length()) {
         return Err{"Bitz union visibility length mismatch"};
       }
-      if (selection.compact and not visible.any()) {
+      auto const& fields = union_.fields();
+      if (fields.size() > data_type_list::size) {
+        return Err{"invalid Bitz union alternative count"};
+      }
+      // `ArrayBuilder<Data>` represents a column without any values as a union
+      // without alternatives, for example a record field that concatenation
+      // finds absent in every row. It has nothing to encode but its length,
+      // regardless of the selection.
+      if ((selection.compact or fields.empty()) and not visible.any()) {
         return write_concrete(
           writer,
           SelectedArray{Array<Null>{storage::NullStorage{length}},
@@ -1473,10 +1481,6 @@ auto write_array(Writer& writer, Array<Data> const& array,
           visible, depth);
       }
       TRY(writer.checked_array_length(static_cast<std::uint32_t>(length)));
-      auto const& fields = union_.fields();
-      if (fields.size() < 2 or fields.size() > data_type_list::size) {
-        return Err{"invalid Bitz union alternative count"};
-      }
       auto remap = std::vector<storage::Index>(fields.size(), -1);
       for (auto row = storage::Index{0}; row < length; ++row) {
         if (not visible.get(row)) {
@@ -1497,8 +1501,9 @@ auto write_array(Writer& writer, Array<Data> const& array,
           index = count++;
         }
       }
-      // A projected union can become monomorphic. The wire format requires at
-      // least two union alternatives, so encode its remaining concrete type.
+      // A projected union can become monomorphic, and a union may hold only a
+      // single alternative to begin with. The wire format requires at least
+      // two union alternatives, so encode its remaining concrete type.
       if (count == 1) {
         auto const index = static_cast<std::size_t>(std::ranges::find(remap, 0)
                                                     - remap.begin());
