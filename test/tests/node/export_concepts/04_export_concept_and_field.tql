@@ -1,0 +1,3 @@
+export
+where net.domain == "b.example" and id == 2
+select id

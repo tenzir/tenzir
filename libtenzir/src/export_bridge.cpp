@@ -14,6 +14,7 @@
 #include <tenzir/expression.hpp>
 #include <tenzir/import_conversion.hpp>
 #include <tenzir/modules.hpp>
+#include <tenzir/nova/legacy_filter.hpp>
 #include <tenzir/partition_paths.hpp>
 #include <tenzir/partition_synopsis.hpp>
 #include <tenzir/passive_partition.hpp>
@@ -41,6 +42,9 @@ struct bridge_state {
   uuid importer_barrier = {};
   tenzir::taxonomies taxonomies = {};
   expression expr = {};
+  /// Filters the events that do not come from a partition in Nova mode. The
+  /// partitions filter their events themselves.
+  Option<nova::LegacyFilter> nova_filter = None{};
   std::unordered_map<type, caf::expected<expression>> bound_exprs = {};
 
   export_mode mode = {};
@@ -121,8 +125,18 @@ struct bridge_state {
 
   auto add_events(nova::Events events, event_source source,
                   caf::typed_response_promise<void> rp) -> void {
-    if (events.active_count() == 0
-        or (source == event_source::live and not mode.live)) {
+    if (source == event_source::live and not mode.live) {
+      if (rp.pending()) {
+        rp.deliver();
+      }
+      return;
+    }
+    // Live and unpersisted events we still need to filter.
+    if (source != event_source::retro) {
+      TENZIR_ASSERT(nova_filter);
+      events = nova_filter->apply(std::move(events), *diagnostics_handler);
+    }
+    if (events.active_count() == 0) {
       if (rp.pending()) {
         rp.deliver();
       }
@@ -379,6 +393,10 @@ auto make_bridge(export_bridge_actor::stateful_pointer<bridge_state> self,
   self->state().taxonomies.concepts = modules::concepts();
   self->state().expr = normalize(std::move(expr));
   self->state().mode = mode;
+  if (mode.nova) {
+    self->state().nova_filter.emplace(self->state().expr,
+                                      self->state().taxonomies);
+  }
   self->state().metrics_handler = std::move(metrics_handler);
   TENZIR_ASSERT(diagnostics_handler);
   self->state().diagnostics_handler = std::move(diagnostics_handler);

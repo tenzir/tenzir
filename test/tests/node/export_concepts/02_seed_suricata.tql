@@ -1,0 +1,3 @@
+from {rrname: "a.example"}, {rrname: "c.example"}
+@name = "suricata.dns"
+import

@@ -196,11 +196,9 @@ public:
         if (legacy != trivially_true_expression()) {
           legacy_clauses.push_back(std::move(legacy));
         }
-        if constexpr (std::same_as<Output, nova::Events>) {
-          add_remainder(remainder_, filter);
-        } else {
-          add_remainder(remainder_, std::move(remainder));
-        }
+        // The bridge evaluates the legacy part, including concepts, so only
+        // the remainder runs here.
+        add_remainder(remainder_, std::move(remainder));
       }
     }
     switch (args_.special_filter) {
