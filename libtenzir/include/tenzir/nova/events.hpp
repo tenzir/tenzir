@@ -69,14 +69,19 @@ auto encode_events(Events const& events)
 auto decode_events(std::span<std::byte const> payload)
   -> Result<Events, std::string>;
 
+/// The errors that `inspect` reports when events fail to encode or decode.
+/// They carry a diagnostic, so that the requester of a message that failed to
+/// cross a process boundary can emit the reason.
+auto events_encode_error(std::string reason) -> caf::error;
+auto events_decode_error(std::string reason) -> caf::error;
+
 template <class Inspector>
 auto inspect(Inspector& f, Events& events) -> bool {
   auto payload = std::vector<std::byte>{};
   if constexpr (not Inspector::is_loading) {
     auto encoded = encode_events(events);
     if (not encoded) {
-      f.set_error(caf::make_error(ec::serialization_error,
-                                  std::move(encoded).unwrap_err()));
+      f.set_error(events_encode_error(std::move(encoded).unwrap_err()));
       return false;
     }
     payload = std::move(encoded).unwrap();
@@ -87,8 +92,7 @@ auto inspect(Inspector& f, Events& events) -> bool {
   if constexpr (Inspector::is_loading) {
     auto decoded = decode_events(payload);
     if (not decoded) {
-      f.set_error(caf::make_error(ec::serialization_error,
-                                  std::move(decoded).unwrap_err()));
+      f.set_error(events_decode_error(std::move(decoded).unwrap_err()));
       return false;
     }
     events = std::move(decoded).unwrap();

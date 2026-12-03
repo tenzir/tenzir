@@ -6,6 +6,7 @@
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+#include "tenzir/diagnostics.hpp"
 #include "tenzir/nova/array_base.hpp"
 #include "tenzir/nova/bitmap.hpp"
 #include "tenzir/nova/bitz.hpp"
@@ -602,6 +603,22 @@ TEST("bitz v2 splits a wide directory for file and actor transport") {
   auto truncated = std::move(payload).unwrap();
   truncated.pop_back();
   CHECK(not decode_events(truncated));
+}
+
+TEST("event transport reports encoding failures as diagnostics") {
+  // The actor transport hands this error to the requester of a message that
+  // failed to serialize, so it must explain itself.
+  auto secrets = ArrayBuilder<Secret>{};
+  secrets.data(SecretView{});
+  auto events
+    = Events{repeated_fields(secrets.finish(), 1), mask({true}), meta(1)};
+  auto bytes = caf::byte_buffer{};
+  auto serializer = caf::binary_serializer{bytes};
+  REQUIRE(not serializer.apply(events));
+  auto diag = diagnostic::error(serializer.get_error()).done();
+  CHECK_EQUAL(diag.message, "failed to encode events");
+  REQUIRE_EQUAL(diag.notes.size(), 1u);
+  CHECK_EQUAL(diag.notes[0].message, "secrets cannot be serialized by Bitz");
 }
 
 TEST("event transport validates multi-payload framing") {
