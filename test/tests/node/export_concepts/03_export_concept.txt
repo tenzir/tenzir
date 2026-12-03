@@ -1,0 +1,6 @@
+{
+  schema: "suricata.dns",
+}
+{
+  schema: "zeek.dns",
+}

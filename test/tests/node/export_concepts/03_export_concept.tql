@@ -1,0 +1,6 @@
+// A concept resolves to the fields of each schema, and schemas without any of
+// its fields neither match nor warn.
+export
+where net.domain == "a.example"
+this = {schema: @name}
+sort schema

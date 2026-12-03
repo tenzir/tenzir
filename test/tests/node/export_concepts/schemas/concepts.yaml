@@ -1,0 +1,5 @@
+- concept:
+    name: net.domain
+    fields:
+      - zeek.dns.query
+      - suricata.dns.rrname
