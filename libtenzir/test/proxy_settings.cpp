@@ -164,6 +164,27 @@ WITH_FIXTURE(env_fixture) {
     CHECK(not proxy_for_target("https", "example.com"));
   }
 
+  TEST("a skipped malformed proxy leaves the other scheme in place") {
+    unset("TENZIR_HTTP_PROXY");
+    unset("TENZIR_HTTPS_PROXY");
+    unset("HTTP_PROXY");
+    unset("http_proxy");
+    unset("HTTPS_PROXY");
+    unset("https_proxy");
+    set("http_proxy", "http://user:secret@[bad");
+    auto settings = caf::settings{};
+    caf::put(settings, "tenzir.https-proxy", "http://proxy.example:8443");
+    auto skipped = std::vector<std::string>{};
+    REQUIRE_EQUAL(initialize_proxy_settings(settings, skipped), caf::error{});
+    REQUIRE_EQUAL(skipped.size(), size_t{1});
+    CHECK_EQUAL(skipped[0], "tenzir.http-proxy is not a valid URL");
+    CHECK(not proxy_for_target("http", "example.com"));
+    CHECK(not detail::getenv("http_proxy"));
+    auto const https_proxy = proxy_for_target("https", "example.com");
+    REQUIRE(https_proxy);
+    CHECK_EQUAL(https_proxy->url, "http://proxy.example:8443");
+  }
+
   TEST("empty Tenzir no-proxy environment overrides generic environment") {
     unset("TENZIR_HTTP_PROXY");
     unset("TENZIR_HTTPS_PROXY");

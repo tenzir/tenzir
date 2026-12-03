@@ -49,7 +49,7 @@ constexpr auto message_queue_capacity = uint32_t{1024};
 /// Returns the heartbeat check interval based on the negotiated heartbeat.
 /// Returns 0 if heartbeats are disabled.
 auto heartbeat_interval(const record& config) -> std::chrono::seconds {
-  if (const auto* hb = get_if<uint64_t>(&config, "heartbeat"); hb and *hb > 0) {
+  if (auto hb = config_count(config, "heartbeat"); hb and *hb > 0) {
     return std::chrono::seconds{std::max<uint64_t>(1, *hb / 3)};
   }
   return std::chrono::seconds{0};

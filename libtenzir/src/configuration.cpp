@@ -272,11 +272,7 @@ auto load_config_files(std::vector<config_file> config_files)
 auto merge_environment(record& config) -> caf::error {
   for (const auto& [key, value] : detail::environment()) {
     if (not value.empty()) {
-      if (auto config_key = to_config_key(key, "TENZIR")) {
-        if (not config_key->starts_with("caf.")
-            and not config_key->starts_with("plugins.")) {
-          config_key->insert(0, "tenzir.");
-        }
+      if (auto config_key = environment_config_key(key)) {
         // These environment variables have been manually checked already.
         // Inserting them into the config would ignore higher-precedence values
         // from the command line.
@@ -333,6 +329,15 @@ auto config_dirs(bool bare_mode) -> std::vector<std::filesystem::path> {
 }
 
 } // namespace
+
+auto environment_config_key(std::string_view name) -> Option<std::string> {
+  auto key = to_config_key(name, "TENZIR");
+  if (key and not key->starts_with("caf.")
+      and not key->starts_with("plugins.")) {
+    key->insert(0, "tenzir.");
+  }
+  return key;
+}
 
 auto config_dirs(const caf::actor_system_config& cfg)
   -> std::vector<std::filesystem::path> {

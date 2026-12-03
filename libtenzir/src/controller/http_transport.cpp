@@ -6,6 +6,7 @@
 #include <tenzir/controller/http_transport.hpp>
 #include <tenzir/curl.hpp>
 #include <tenzir/http.hpp>
+#include <tenzir/platform_network.hpp>
 #include <tenzir/tunnel/platform.hpp>
 
 #include <folly/coro/DetachOnCancel.h>
@@ -77,7 +78,7 @@ auto BufferedHttpTransport::request(HttpRequest request)
       handle.set(CURLOPT_CONNECTTIMEOUT_MS, 1000L);
       handle.set(CURLOPT_FOLLOWLOCATION, 0L);
       handle.set(CURLOPT_NOSIGNAL, 1L);
-      handle.set(CURLOPT_NOPROXY, "localhost,127.0.0.0/8,::1");
+      apply_platform_network(handle, url);
       handle.set_http_header(deployment_key_header, key);
       handle.set_http_header(deployment_version_header, version::version);
       for (auto const& [name, value] : request.headers) {

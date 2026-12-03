@@ -28,6 +28,7 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace tenzir {
 
@@ -136,66 +137,6 @@ auto append_no_proxy_entries(std::string& result, std::string_view entries)
   }
 }
 
-// Validates the proxy URL and splits it into its components. The URL must parse
-// and must have an explicit port: a missing port would fall back to libcurl's
-// port-1080 default (a SOCKS port), which is almost certainly not what the user
-// intended.
-auto parse_proxy_url(std::string_view config_key, std::string const& url)
-  -> caf::expected<proxy_url> {
-  auto parsed = arrow::util::Uri{};
-  if (auto status = parsed.Parse(url); not status.ok()) {
-    return caf::make_error(ec::invalid_configuration,
-                           fmt::format("{} is not a valid URL: {}", config_key,
-                                       status.ToStringWithoutContextLines()));
-  }
-  auto scheme = parsed.scheme();
-  if (scheme != "http" and scheme != "https") {
-    return caf::make_error(ec::invalid_configuration,
-                           fmt::format("{} has unsupported "
-                                       "scheme `{}`; expected "
-                                       "http or https",
-                                       config_key, scheme));
-  }
-  auto host = parsed.host();
-  if (host.empty()) {
-    return caf::make_error(ec::invalid_configuration,
-                           fmt::format("{} is missing a host", config_key));
-  }
-  auto port_text = parsed.port_text();
-  if (port_text.empty()) {
-    return caf::make_error(ec::invalid_configuration,
-                           fmt::format("{} must include an explicit port "
-                                       "(e.g. http://proxy.example.com:3128)",
-                                       config_key));
-  }
-  auto port = 0u;
-  try {
-    port = static_cast<unsigned>(std::stoul(port_text));
-  } catch (std::exception const& e) {
-    return caf::make_error(ec::invalid_configuration,
-                           fmt::format("{} has invalid port "
-                                       "`{}`: {}",
-                                       config_key, port_text, e.what()));
-  }
-  if (port == 0 or port > 65535) {
-    return caf::make_error(ec::invalid_configuration,
-                           fmt::format("{} port `{}` is out of range",
-                                       config_key, port_text));
-  }
-  auto out = proxy_url{};
-  out.url = url;
-  out.scheme = std::move(scheme);
-  out.host = std::move(host);
-  out.port = static_cast<uint16_t>(port);
-  if (auto user = parsed.username(); not user.empty()) {
-    out.username = std::move(user);
-  }
-  if (auto pw = parsed.password(); not pw.empty()) {
-    out.password = std::move(pw);
-  }
-  return out;
-}
-
 // Mirrors the resolved proxy back into the process environment. Called
 // exactly once from main() while still single-threaded, so the classic
 // glibc setenv/getenv race does not apply: no other thread exists yet.
@@ -236,7 +177,62 @@ auto mirror_to_environment(proxy_settings const& ps) -> caf::error {
 
 } // namespace
 
-auto initialize_proxy_settings(caf::settings const& options) -> caf::error {
+auto parse_proxy_url(std::string_view name, std::string const& url)
+  -> Result<proxy_url, std::string> {
+  auto parsed = arrow::util::Uri{};
+  // Without Arrow's message, which repeats the URL along with any credentials
+  // in it.
+  if (auto status = parsed.Parse(url); not status.ok()) {
+    return Err{fmt::format("{} is not a valid URL", name)};
+  }
+  auto scheme = parsed.scheme();
+  if (scheme != "http" and scheme != "https") {
+    return Err{fmt::format("{} has unsupported "
+                           "scheme `{}`; expected "
+                           "http or https",
+                           name, scheme)};
+  }
+  auto host = parsed.host();
+  if (host.empty()) {
+    return Err{fmt::format("{} is missing a host", name)};
+  }
+  auto port_text = parsed.port_text();
+  if (port_text.empty()) {
+    return Err{fmt::format("{} must include an explicit port "
+                           "(e.g. http://proxy.example.com:3128)",
+                           name)};
+  }
+  auto port = 0u;
+  try {
+    port = static_cast<unsigned>(std::stoul(port_text));
+  } catch (std::exception const& e) {
+    return Err{fmt::format("{} has invalid port "
+                           "`{}`: {}",
+                           name, port_text, e.what())};
+  }
+  if (port == 0 or port > 65535) {
+    return Err{fmt::format("{} port `{}` is out of range", name, port_text)};
+  }
+  auto out = proxy_url{};
+  out.url = url;
+  out.scheme = std::move(scheme);
+  out.host = std::move(host);
+  out.port = static_cast<uint16_t>(port);
+  if (auto user = parsed.username(); not user.empty()) {
+    out.username = std::move(user);
+  }
+  if (auto pw = parsed.password(); not pw.empty()) {
+    out.password = std::move(pw);
+  }
+  return out;
+}
+
+namespace {
+
+/// Initializes the proxy settings. With `skipped`, a proxy URL that does not
+/// parse is left out, and why goes there, rather than failing all of them.
+auto initialize(caf::settings const& options, std::vector<std::string>* skipped)
+  -> caf::error {
   auto& ps = mutable_proxy_settings();
   ps = proxy_settings{};
   // Proxy URLs fall back to direct env reads when their config keys are absent
@@ -258,10 +254,22 @@ auto initialize_proxy_settings(caf::settings const& options) -> caf::error {
       return Option<proxy_url>{};
     }
     auto parsed = parse_proxy_url(config_key, *resolved);
-    if (not parsed) {
-      return std::move(parsed.error());
+    if (parsed.is_err()) {
+      if (skipped) {
+        skipped->push_back(std::move(parsed).unwrap_err());
+        // Out of the environment too, where the SDKs that it is mirrored to
+        // would otherwise find the generic variable and fail on it.
+        for (auto const* name : env_names) {
+          if (auto err = detail::unsetenv(name); err.valid()) {
+            return err;
+          }
+        }
+        return Option<proxy_url>{};
+      }
+      return caf::make_error(ec::invalid_configuration,
+                             std::move(parsed).unwrap_err());
     }
-    return Option<proxy_url>{std::move(*parsed)};
+    return Option<proxy_url>{std::move(parsed).unwrap()};
   };
   auto http_proxy = resolve_proxy(
     "tenzir.http-proxy", {"TENZIR_HTTP_PROXY", "HTTP_PROXY", "http_proxy"});
@@ -291,6 +299,18 @@ auto initialize_proxy_settings(caf::settings const& options) -> caf::error {
     return err;
   }
   return {};
+}
+
+} // namespace
+
+auto initialize_proxy_settings(caf::settings const& options) -> caf::error {
+  return initialize(options, nullptr);
+}
+
+auto initialize_proxy_settings(caf::settings const& options,
+                               std::vector<std::string>& skipped)
+  -> caf::error {
+  return initialize(options, &skipped);
 }
 
 auto get_proxy_settings() -> proxy_settings const& {

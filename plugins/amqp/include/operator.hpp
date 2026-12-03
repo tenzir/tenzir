@@ -24,6 +24,7 @@
 
 #include <caf/expected.hpp>
 
+#include <limits>
 #include <string_view>
 
 #if __has_include(<rabbitmq-c/amqp.h>)
@@ -162,6 +163,19 @@ inline auto parse_url(const record& config_, std::string_view str)
   return result;
 }
 
+/// The number `key` of `settings`, if it is one and not negative. One from
+/// the configuration arrives signed, and one from a URL unsigned.
+inline auto config_count(record const& settings, std::string_view key)
+  -> Option<uint64_t> {
+  if (auto const* x = get_if<uint64_t>(&settings, key)) {
+    return *x;
+  }
+  if (auto const* x = get_if<int64_t>(&settings, key); x and *x >= 0) {
+    return static_cast<uint64_t>(*x);
+  }
+  return None{};
+}
+
 /// The configuration for the AMQP engine.
 struct amqp_config {
   std::string hostname{"127.0.0.1"};
@@ -212,11 +226,25 @@ public:
   /// Constructs an AMQP engine from a config record.
   static auto make(record settings) -> caf::expected<amqp_engine> {
     amqp_config config;
+    // Sets `target` from the number `key`, if there is one and it fits.
+    auto assign = [&]<class T>(std::string_view key, T& target,
+                               uint64_t max) -> caf::error {
+      if (auto value = config_count(settings, key)) {
+        if (*value > max) {
+          return caf::make_error(ec::invalid_configuration,
+                                 fmt::format("{} must be at most {}, but is {}",
+                                             key, max, *value));
+        }
+        target = static_cast<T>(*value);
+      }
+      return {};
+    };
+    constexpr auto max_int = uint64_t{std::numeric_limits<int>::max()};
     if (auto* hostname = get_if<std::string>(&settings, "hostname")) {
       config.hostname = std::move(*hostname);
     }
-    if (auto* port = get_if<uint64_t>(&settings, "port")) {
-      config.port = detail::narrow_cast<uint16_t>(*port);
+    if (auto error = assign("port", config.port, 65535); error.valid()) {
+      return error;
     }
     if (auto* ssl = get_if<bool>(&settings, "ssl")) {
       config.ssl = *ssl;
@@ -224,14 +252,12 @@ public:
     if (auto* vhost = get_if<std::string>(&settings, "vhost")) {
       config.vhost = std::move(*vhost);
     }
-    if (auto* max_channels = get_if<uint64_t>(&settings, "max_channels")) {
-      config.max_channels = detail::narrow_cast<int>(*max_channels);
-    }
-    if (auto* frame_size = get_if<uint64_t>(&settings, "frame_size")) {
-      config.frame_size = detail::narrow_cast<int>(*frame_size);
-    }
-    if (auto* heartbeat = get_if<uint64_t>(&settings, "heartbeat")) {
-      config.heartbeat = detail::narrow_cast<int>(*heartbeat);
+    for (auto [key, target] : {std::pair{"max_channels", &config.max_channels},
+                               std::pair{"frame_size", &config.frame_size},
+                               std::pair{"heartbeat", &config.heartbeat}}) {
+      if (auto error = assign(key, *target, max_int); error.valid()) {
+        return error;
+      }
     }
     if (auto* username = get_if<std::string>(&settings, "username")) {
       config.username = std::move(*username);

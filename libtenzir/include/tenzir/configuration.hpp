@@ -42,6 +42,16 @@ auto config_dirs(const record& cfg) -> std::vector<std::filesystem::path>;
 /// @note This function is not threadsafe.
 auto loaded_config_files() -> const std::vector<config_file>&;
 
+/// Translates the name of a `TENZIR_*` environment variable into the
+/// configuration key it sets, or `None{}` for any other variable.
+///
+/// After the `TENZIR_` prefix, `__` separates keys and `_` becomes `-`, all in
+/// lowercase. Keys outside of `caf.` and `plugins.` go under `tenzir.`. For
+/// example, `TENZIR_TLS__CACERT` sets `tenzir.tls.cacert`, and
+/// `TENZIR_PLUGINS__KAFKA__BOOTSTRAP__SERVERS` sets
+/// `plugins.kafka.bootstrap.servers`.
+auto environment_config_key(std::string_view name) -> Option<std::string>;
+
 /// @returns The duration value of the given option.
 auto get_or_duration(const caf::settings& options, std::string_view key,
                      duration fallback) -> caf::expected<duration>;

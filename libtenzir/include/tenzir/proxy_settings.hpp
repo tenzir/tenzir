@@ -9,6 +9,7 @@
 #pragma once
 
 #include "tenzir/option.hpp"
+#include "tenzir/result.hpp"
 
 #include <caf/error.hpp>
 #include <caf/settings.hpp>
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace tenzir {
 
@@ -45,6 +47,13 @@ struct proxy_settings {
   Option<std::string> no_proxy;
 };
 
+/// Validates the proxy URL `url` and splits it into its components. It must
+/// use `http` or `https` and name a host and an explicit port: without one,
+/// libcurl would fall back to the SOCKS port 1080. Errors name the URL by
+/// `name` and never repeat it, since it may carry credentials.
+auto parse_proxy_url(std::string_view name, std::string const& url)
+  -> Result<proxy_url, std::string>;
+
 /// Initialises the process-wide proxy settings from the merged Tenzir
 /// configuration. Must be called exactly once from `main()` while still
 /// single-threaded — before spdlog spawns its async worker, before CAF
@@ -64,6 +73,13 @@ struct proxy_settings {
 /// port. A malformed URL aborts startup with a clear error — a typo in
 /// YAML must not silently route traffic direct.
 [[nodiscard]] auto initialize_proxy_settings(caf::settings const& options)
+  -> caf::error;
+
+/// Like `initialize_proxy_settings` above, but a proxy URL that does not parse
+/// is left out rather than failing the others, with why in `skipped`. For a
+/// process that must start whatever its environment holds.
+[[nodiscard]] auto initialize_proxy_settings(caf::settings const& options,
+                                             std::vector<std::string>& skipped)
   -> caf::error;
 
 /// Returns the resolved proxy settings. Safe to call from any thread

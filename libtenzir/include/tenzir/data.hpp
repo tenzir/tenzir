@@ -334,6 +334,18 @@ auto try_get(const record& r, std::string_view path)
     // Entry not found.
     return None{};
   }
+  if constexpr (std::is_unsigned_v<T> and not std::is_same_v<T, bool>
+                and sizeof(T) == sizeof(uint64_t)) {
+    // The configuration carries every number as a signed one.
+    if (auto const* x = try_as<int64_t>(*result)) {
+      if (*x < 0) {
+        return caf::make_error(
+          ec::convert_error,
+          fmt::format("'{}' must not be negative, but is {}", path, *x));
+      }
+      return Option<T>{static_cast<T>(*x)};
+    }
+  }
   // Attempt conversion.
   return match(**result, [&](auto& x) -> caf::expected<Option<T>> {
     using U = std::remove_cvref_t<decltype(x)>;
