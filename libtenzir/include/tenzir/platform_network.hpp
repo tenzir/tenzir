@@ -19,11 +19,9 @@ namespace tenzir {
 /// How a deployment reaches the platform: discovery, the API, the gateway
 /// tunnel, the ad-hoc result stream, logs, and secrets.
 ///
-/// A deployment takes it from the environment it was started with and from
-/// nothing else, so that what a configuration sets cannot cut the deployment
-/// off from the platform that would deliver a fix. Each setting is applied
-/// explicitly, because libcurl and OpenSSL otherwise read the proxy and the CA
-/// bundle from the environment of the moment.
+/// A deployment takes it from the environment it was started with. Each
+/// setting is applied explicitly, because libcurl and OpenSSL otherwise read
+/// the proxy and the CA bundle from the environment of the moment.
 ///
 /// It is here, rather than with the deployment, because the platform clients
 /// that apply it are: platform discovery and the API transport.
