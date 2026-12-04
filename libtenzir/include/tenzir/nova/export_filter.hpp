@@ -5,7 +5,6 @@
 #pragma once
 
 #include "tenzir/arc.hpp"
-#include "tenzir/detail/function.hpp"
 #include "tenzir/diagnostics.hpp"
 #include "tenzir/expression.hpp"
 #include "tenzir/nova/eval.hpp"
@@ -26,25 +25,37 @@ namespace tenzir::nova {
 /// evaluate it, without converting the events. For every schema, concepts
 /// resolve to the fields that the schema has, and a predicate on a field that
 /// the schema lacks matches nothing instead of warning about it.
-class LegacyFilter {
+class ExportFilter {
 public:
-  LegacyFilter(expression expr, taxonomies taxonomies);
+  ExportFilter(expression expr, taxonomies taxonomies);
 
   /// Narrows the mask of `events` to the rows that match.
   auto apply(Events events, diagnostic_handler& dh) -> Events;
 
 private:
-  /// Returns the filter for one schema, or `None` if no row of it can match.
-  /// `type_id` returns the structural type ID of its rows, as `type_id(this)`
-  /// computes it, and is only called if the filter is not cached yet.
-  auto prepare(type const& schema,
-               detail::function_view<auto()->std::string> type_id,
+  /// A schema and the structural type ID of its rows, as `type_id(this)`
+  /// computes it. Different structures can share a schema when not all of
+  /// their fields have a type.
+  struct CacheKey {
+    type schema;
+    std::string type_id;
+
+    friend auto operator==(CacheKey const&, CacheKey const&) -> bool = default;
+  };
+
+  struct CacheKeyHash {
+    auto operator()(CacheKey const& key) const -> size_t;
+  };
+
+  /// Returns the filter for rows of one schema and structure, or `None` if no
+  /// such row can match.
+  auto prepare(type const& schema, std::string_view type_id,
                diagnostic_handler& dh) -> Option<Evaluator>&;
 
   expression expr_;
   taxonomies taxonomies_;
   Arc<registry const> registry_;
-  std::unordered_map<type, Option<Evaluator>> evaluators_;
+  std::unordered_map<CacheKey, Option<Evaluator>, CacheKeyHash> evaluators_;
 };
 
 /// Translates an expression that `tailor` bound to a schema into TQL, or
