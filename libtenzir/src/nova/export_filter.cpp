@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-#include "tenzir/nova/legacy_filter.hpp"
+#include "tenzir/nova/export_filter.hpp"
 
 #include "tenzir/data.hpp"
 #include "tenzir/location.hpp"
@@ -10,9 +10,11 @@
 #include "tenzir/nova/eval_ctx.hpp"
 #include "tenzir/nova/instantiate_ctx.hpp"
 #include "tenzir/nova/schema_discovery.hpp"
+#include "tenzir/nova/structured_storage.hpp"
 #include "tenzir/nova/type_id.hpp"
 #include "tenzir/offset.hpp"
 
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -191,6 +193,50 @@ auto translate(expression const& expr, type const& schema,
     });
 }
 
+/// A legacy type for rows that share their structure but have none as a whole.
+/// Every top-level field gets its own type, or `null` if it has none, so that
+/// predicates on it match nothing.
+auto field_wise_schema(Events const& events,
+                       std::vector<storage::Index> const& rows) -> type {
+  auto fields = std::vector<record_type::field_view>{};
+  auto primary = events.data.to_primary();
+  auto const& records = *as<storage::RecordStorage>(primary.storage());
+  auto const shape = records.shape_indices.get(rows.front());
+  if (shape < 0) {
+    return type{record_type{fields}};
+  }
+  auto selected = storage::BitMap::Mutable{events.length()};
+  for (auto row : rows) {
+    selected.set(row, true);
+  }
+  auto const in_rows = std::move(selected).finish();
+  for (auto index : records.shape_table.fields(shape)) {
+    auto const& column = records.arrays[static_cast<size_t>(index)];
+    auto field_type = type{null_type{}};
+    auto discovery = SchemaDiscovery{};
+    auto present = in_rows & column.present;
+    if (auto discovered = discovery.discover(column.data, present)) {
+      auto const ids = std::move(discovered).unwrap();
+      auto unique = Option<size_t>{};
+      auto consistent = true;
+      for (auto row : storage::true_bits(present)) {
+        auto const id = ids[static_cast<size_t>(row)];
+        if (unique and *unique != id) {
+          consistent = false;
+          break;
+        }
+        unique = id;
+      }
+      if (unique and consistent) {
+        field_type = discovery.types()[*unique];
+      }
+    }
+    fields.emplace_back(records.names_by_index[static_cast<size_t>(index)],
+                        field_type);
+  }
+  return type{record_type{fields}};
+}
+
 } // namespace
 
 auto bound_expression_to_ast(expression const& expr, type const& schema,
@@ -199,16 +245,24 @@ auto bound_expression_to_ast(expression const& expr, type const& schema,
   return translate(expr, schema, type_id);
 }
 
-LegacyFilter::LegacyFilter(expression expr, taxonomies taxonomies)
+ExportFilter::ExportFilter(expression expr, taxonomies taxonomies)
   : expr_{std::move(expr)},
     taxonomies_{std::move(taxonomies)},
     registry_{global_registry()} {
 }
 
-auto LegacyFilter::prepare(type const& schema,
-                           detail::function_view<auto()->std::string> type_id,
+auto ExportFilter::CacheKeyHash::operator()(CacheKey const& key) const
+  -> size_t {
+  auto result = std::hash<type>{}(key.schema);
+  result ^= std::hash<std::string>{}(key.type_id) + 0x9e3779b9 + (result << 6)
+            + (result >> 2);
+  return result;
+}
+
+auto ExportFilter::prepare(type const& schema, std::string_view type_id,
                            diagnostic_handler& dh) -> Option<Evaluator>& {
-  if (auto it = evaluators_.find(schema); it != evaluators_.end()) {
+  auto key = CacheKey{schema, std::string{type_id}};
+  if (auto it = evaluators_.find(key); it != evaluators_.end()) {
     return it->second;
   }
   auto evaluator = [&]() -> Option<Evaluator> {
@@ -226,7 +280,7 @@ auto LegacyFilter::prepare(type const& schema,
     if (not bound) {
       return None{};
     }
-    auto translated = bound_expression_to_ast(*bound, schema, type_id());
+    auto translated = bound_expression_to_ast(*bound, schema, type_id);
     if (not translated) {
       diagnostic::warning("failed to filter events of schema `{}`",
                           schema.name())
@@ -241,58 +295,63 @@ auto LegacyFilter::prepare(type const& schema,
     }
     return std::move(*prepared);
   }();
-  return evaluators_.emplace(schema, std::move(evaluator)).first->second;
+  return evaluators_.emplace(std::move(key), std::move(evaluator)).first->second;
 }
 
-auto LegacyFilter::apply(Events events, diagnostic_handler& dh) -> Events {
+auto ExportFilter::apply(Events events, diagnostic_handler& dh) -> Events {
   if (not events.mask.any()) {
     return events;
   }
   auto keep = storage::BitMap::Mutable{events.length()};
-  auto groups = group_by_schema(events);
-  if (not groups) {
-    diagnostic::warning("failed to filter events")
-      .note("{}", groups.unwrap_err())
-      .emit(dh);
-    events.mask = std::move(keep).finish();
-    return events;
-  }
-  for (auto const& group : groups.unwrap()) {
-    // Rows with the same fields may still belong to different schemas.
-    auto rows_by_name
-      = std::unordered_map<std::string_view, std::vector<storage::Index>>{};
-    for (auto row : group.rows) {
-      rows_by_name[*events.meta.name.get(row)].push_back(row);
-    }
-    for (auto const& [name, rows] : rows_by_name) {
-      // All rows of a group share their structure, and thus their type ID.
-      auto type_id = [&] {
-        auto first = storage::BitMap::Mutable{events.length()};
-        first.set(rows.front(), true);
-        auto ids
-          = nova::type_id(Array<Data>{events.data}, std::move(first).finish());
-        return std::string{*ids.get(rows.front())};
+  // The structural type ID of every row, as `type_id(this)` computes it.
+  auto const ids = nova::type_id(Array<Data>{events.data}, events.mask);
+  auto evaluate
+    = [&](type const& schema, std::vector<storage::Index> const& rows) {
+        auto& evaluator = prepare(schema, *ids.get(rows.front()), dh);
+        if (not evaluator) {
+          return;
+        }
+        auto selected = events;
+        auto mask = storage::BitMap::Mutable{events.length()};
+        for (auto row : rows) {
+          mask.set(row, true);
+        }
+        selected.mask = std::move(mask).finish();
+        auto result = evaluator->eval(selected, EvalCtx{dh});
+        auto predicate = result.get_alternative<Bool>();
+        if (not predicate) {
+          return;
+        }
+        auto matches = selected.mask & predicate->present
+                       & as<storage::BitMap>(predicate->data.storage());
+        for (auto row : storage::true_bits(matches)) {
+          keep.set(row, true);
+        }
       };
-      auto& evaluator = prepare(type{name, group.schema}, type_id, dh);
-      if (not evaluator) {
-        continue;
+  if (auto groups = group_by_schema(events)) {
+    for (auto const& group : groups.unwrap()) {
+      // Rows with the same fields may still belong to different schemas.
+      auto rows_by_name
+        = std::unordered_map<std::string_view, std::vector<storage::Index>>{};
+      for (auto row : group.rows) {
+        rows_by_name[*events.meta.name.get(row)].push_back(row);
       }
-      auto selected = events;
-      auto mask = storage::BitMap::Mutable{events.length()};
-      for (auto row : rows) {
-        mask.set(row, true);
+      for (auto const& [name, rows] : rows_by_name) {
+        evaluate(type{name, group.schema}, rows);
       }
-      selected.mask = std::move(mask).finish();
-      auto result = evaluator->eval(selected, EvalCtx{dh});
-      auto predicate = result.get_alternative<Bool>();
-      if (not predicate) {
-        continue;
-      }
-      auto matches = selected.mask & predicate->present
-                     & as<storage::BitMap>(predicate->data.storage());
-      for (auto row : storage::true_bits(matches)) {
-        keep.set(row, true);
-      }
+    }
+  } else {
+    // Some rows have no legacy type, for example because of a list whose
+    // elements have different types. Type their fields one by one instead.
+    auto rows_by_structure
+      = std::map<std::pair<std::string_view, std::string_view>,
+                 std::vector<storage::Index>>{};
+    for (auto row : storage::true_bits(events.mask)) {
+      rows_by_structure[{*events.meta.name.get(row), *ids.get(row)}].push_back(
+        row);
+    }
+    for (auto const& [key, rows] : rows_by_structure) {
+      evaluate(type{key.first, field_wise_schema(events, rows)}, rows);
     }
   }
   events.mask = std::move(keep).finish();

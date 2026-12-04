@@ -14,7 +14,7 @@
 #include <tenzir/expression.hpp>
 #include <tenzir/import_conversion.hpp>
 #include <tenzir/modules.hpp>
-#include <tenzir/nova/legacy_filter.hpp>
+#include <tenzir/nova/export_filter.hpp>
 #include <tenzir/partition_paths.hpp>
 #include <tenzir/partition_synopsis.hpp>
 #include <tenzir/passive_partition.hpp>
@@ -44,7 +44,7 @@ struct bridge_state {
   expression expr = {};
   /// Filters the events that do not come from a partition in Nova mode. The
   /// partitions filter their events themselves.
-  Option<nova::LegacyFilter> nova_filter = None{};
+  Option<nova::ExportFilter> nova_filter = None{};
   std::unordered_map<type, caf::expected<expression>> bound_exprs = {};
 
   export_mode mode = {};
