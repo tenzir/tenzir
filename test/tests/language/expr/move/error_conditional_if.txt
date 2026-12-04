@@ -1,0 +1,7 @@
+error: `move` is not allowed in a conditional branch
+ --> tests/language/expr/move/error_conditional_if.tql:6:5
+  |
+6 | a = move x if condition
+  |     ^^^^^^
+  |
+  = hint: use an `if` statement or a separate `drop` instead

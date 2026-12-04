@@ -50,6 +50,18 @@ assign(const ast::field_path& left, series right, const table_slice& input,
 [[nodiscard]] auto resolve_move_keyword(ast::assignment assignment)
   -> std::pair<ast::assignment, std::vector<ast::field_path>>;
 
+/// Rejects `move` in a branch of a conditional expression, such as `move x` in
+/// `a = move x if c` or `a = y else move x`.
+///
+/// `resolve_move_keyword` reports a moved field regardless of where the `move`
+/// appears, so a `move` in a branch that is not taken would still drop its
+/// field.
+///
+/// Only Tenzir v7 and later reject it.
+[[nodiscard]] auto
+validate_move_keyword(ast::assignment assignment, diagnostic_handler& dh)
+  -> failure_or<void>;
+
 /// Validates that the left-hand side of an assignment describes a selector.
 ///
 /// Emits a diagnostic and fails for expressions that cannot be assigned to.

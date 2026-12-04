@@ -24,6 +24,13 @@ def use_v7_parser_inference(ctx):
 
 
 @hooks.startup
+def use_v7_conditional_move(ctx):
+    # Shared references target v7, which rejects `move` in conditional
+    # branches, also in v6 releases.
+    ctx.env["TENZIR_TEST_REJECT_CONDITIONAL_MOVE"] = "true"
+
+
+@hooks.startup
 def use_scoped_tenzir_config(ctx):
     import tenzir_test.run as run_mod
 

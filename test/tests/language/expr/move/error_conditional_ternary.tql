@@ -1,0 +1,6 @@
+---
+error: true
+---
+
+from {x: 1, y: 2, condition: true}
+set a = (move x).foo if condition else [move y]

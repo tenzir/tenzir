@@ -1,0 +1,15 @@
+error: `move` is not allowed in a conditional branch
+ --> tests/language/expr/move/error_conditional_ternary.tql:6:10
+  |
+6 | set a = (move x).foo if condition else [move y]
+  |          ^^^^^^
+  |
+  = hint: use an `if` statement or a separate `drop` instead
+
+error: `move` is not allowed in a conditional branch
+ --> tests/language/expr/move/error_conditional_ternary.tql:6:41
+  |
+6 | set a = (move x).foo if condition else [move y]
+  |                                         ^^^^^^
+  |
+  = hint: use an `if` statement or a separate `drop` instead

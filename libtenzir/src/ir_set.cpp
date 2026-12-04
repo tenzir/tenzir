@@ -1070,6 +1070,7 @@ auto ir::SetIr::substitute(substitute_ctx ctx, bool instantiate)
     TRY(x.left.substitute(ctx));
     TRY(validate_assignment_target(x.left, ctx));
     TRY(x.right.substitute(ctx));
+    TRY(validate_move_keyword(x, ctx));
   }
   return {};
 }

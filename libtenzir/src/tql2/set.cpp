@@ -11,8 +11,10 @@
 #include "tenzir/arrow_table_slice.hpp"
 #include "tenzir/arrow_utils.hpp"
 #include "tenzir/collect.hpp"
+#include "tenzir/config.hpp"
 #include "tenzir/detail/assert.hpp"
 #include "tenzir/detail/enumerate.hpp"
+#include "tenzir/detail/env.hpp"
 #include "tenzir/diagnostics.hpp"
 #include "tenzir/rebatch.hpp"
 #include "tenzir/tql2/ast.hpp"
@@ -328,6 +330,67 @@ struct move_resolver final : ast::visitor<move_resolver> {
   }
 };
 
+/// Whether assignments reject `move` in a conditional branch. Tenzir v7 started
+/// doing so; earlier versions accept it.
+/// `TENZIR_TEST_REJECT_CONDITIONAL_MOVE=true|false` overrides the default for
+/// tests. Read once per process.
+auto rejects_conditional_move() -> bool {
+  static auto const result = [] {
+    auto const override = detail::getenv("TENZIR_TEST_REJECT_CONDITIONAL_MOVE");
+    if (override == "true") {
+      return true;
+    }
+    if (override == "false") {
+      return false;
+    }
+    return version::major >= 7;
+  }();
+  return result;
+}
+
+/// Collects the `move` expressions that a conditional expression may skip.
+struct conditional_move_finder final : ast::visitor<conditional_move_finder> {
+  std::vector<location> out;
+  bool conditional = false;
+
+  auto visit(ast::binary_expr& x) -> void {
+    // `a if c` skips `a`, and `a else b` skips `b`. A ternary `a if c else b`
+    // nests an `if_` in an `else_`, so it skips both `a` and `b`.
+    auto const outer = conditional;
+    if (x.op == ast::binary_op::if_) {
+      conditional = true;
+      visit(x.left);
+      conditional = outer;
+      visit(x.right);
+      return;
+    }
+    if (x.op == ast::binary_op::else_) {
+      visit(x.left);
+      conditional = true;
+      visit(x.right);
+      conditional = outer;
+      return;
+    }
+    enter(x);
+  }
+
+  auto visit(ast::unary_expr& x) -> void {
+    if (conditional and x.op == ast::unary_op::move) {
+      out.push_back(x.get_location());
+    }
+    enter(x);
+  }
+
+  auto visit(ast::lambda_expr&) -> void {
+    // `resolve_move_keyword` does not resolve the move keyword inside lambdas
+    // either.
+  }
+
+  auto visit(auto& x) -> void {
+    enter(x);
+  }
+};
+
 } // namespace
 
 auto resolve_move_keyword(ast::assignment assignment)
@@ -335,6 +398,25 @@ auto resolve_move_keyword(ast::assignment assignment)
   auto f = move_resolver{};
   f.visit(assignment);
   return {std::move(assignment), std::move(f.out)};
+}
+
+auto validate_move_keyword(ast::assignment assignment, diagnostic_handler& dh)
+  -> failure_or<void> {
+  if (not rejects_conditional_move()) {
+    return {};
+  }
+  auto f = conditional_move_finder{};
+  f.visit(assignment);
+  for (auto const& location : f.out) {
+    diagnostic::error("`move` is not allowed in a conditional branch")
+      .primary(location)
+      .hint("use an `if` statement or a separate `drop` instead")
+      .emit(dh);
+  }
+  if (not f.out.empty()) {
+    return failure::promise();
+  }
+  return {};
 }
 
 auto resolve_assignment_left(const ast::assignment& assignment,

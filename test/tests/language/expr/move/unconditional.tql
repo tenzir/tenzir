@@ -1,0 +1,5 @@
+// `move` may appear where a conditional expression always evaluates it: the
+// condition of `if` and the left side of `else`.
+from {x: null, y: true, z: 3}
+a = move x else 0
+b = z if move y
