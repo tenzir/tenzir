@@ -12,7 +12,6 @@
 #include <tenzir/logger.hpp>
 #include <tenzir/nova/bitmap_iteration.hpp>
 #include <tenzir/nova/events.hpp>
-#include <tenzir/nova/type_id.hpp>
 #include <tenzir/operator_plugin.hpp>
 #include <tenzir/pipeline.hpp>
 #include <tenzir/plugin.hpp>
@@ -64,17 +63,14 @@ public:
 
   auto process(nova::Events input, Push<nova::Events>& push, OpCtx&)
     -> Task<void> override {
-    auto const ids
-      = nova::type_id(nova::Array<nova::Data>{input.data}, input.mask);
+    // Events are grouped by their name only, not by their structure, so
+    // events of one name with differing fields share a single budget.
     auto kept = nova::storage::BitMap::Mutable{input.length()};
     for (auto row : nova::storage::bitmap_iteration(input.mask)) {
       if (not row) {
         continue;
       }
-      auto id = std::string{*input.meta.name.get(*row)};
-      id.push_back('\0');
-      id.append(*ids.get(*row));
-      auto& count = counts_[id];
+      auto& count = counts_[std::string{*input.meta.name.get(*row)}];
       if (count < limit_) {
         kept.set(*row, true);
         ++count;
