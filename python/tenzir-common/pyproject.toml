@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "tenzir-common"
-version = "7.0.0rc11"
+version = "7.0.0rc12"
 description = "Shared Python utilities for the Tenzir data pipeline"
 requires-python = ">=3.10"
 license = "Apache-2.0"

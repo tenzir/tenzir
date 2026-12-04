@@ -2,6 +2,39 @@ This release candidate rebuilds Tenzir with a new platform and interface, a new 
 
 ## 💥 Breaking changes
 
+### Parsers no longer infer types by default
+
+Parsers now keep unparsed values as strings instead of guessing their types. For example, `read_kv` turns `port=443 src=10.0.0.1` into this event:
+
+```tql
+{
+  port: "443",
+  src: "10.0.0.1",
+}
+```
+
+Previously, `port` became an integer and `src` an IP address. A schema still assigns types to the fields it declares.
+
+Values that the input format already types stay typed. Numbers, booleans, and nulls in JSON or YAML keep their types, and only values that the format represents as strings, such as an IP address in a JSON string, remain strings.
+
+The `raw` parsing option is deprecated. To get the previous behavior back, use the new `infer_types` option:
+
+```tql
+// Before:
+read_kv
+read_kv raw=true
+
+// After:
+read_kv infer_types=true
+read_kv
+```
+
+This applies to all `read_*` and `parse_*` operators and functions that offered `raw`, as well as to `from_splunk`, `from_sentinelone_data_lake`, and `from_fluent_bit`. Operators that read JSON from APIs, such as `from_velociraptor`, `from_microsoft_graph`, `from_microsoft_365_activity`, and `accept_splunk`, also keep strings as strings.
+
+Check pipelines that fill or query contexts. A lookup table filled from parsed data now holds IP addresses as strings, which no longer match events that carry typed IP addresses, and the reverse. Add `infer_types=true` to the parser, or convert the field explicitly, for example with `ip(ip_address)`.
+
+*By @IyeOnline.*
+
 ### Platform and deployments reimagined
 
 Meet the next generation of Tenzir: a rebuilt Tenzir Platform, a new deployment model, an MCP server for your AI agents, and a built-in assistant that helps you along the way.
@@ -368,6 +401,12 @@ join ip, kind="left", before=1h, on=ts, pick="latest", into=lease {
 *By @mavam.*
 
 ## 🔧 Changes
+
+### `move` is no longer allowed in conditional branches
+
+Starting with Tenzir v7, assignments reject `move` in a branch that a conditional expression may skip, such as `a = move x if condition` or `a = y else move x`. Previously, such an assignment removed `x` from every event, even where the branch was not taken.
+
+*By @IyeOnline.*
 
 ### Apache 2.0 license for the Tenzir engine
 
@@ -1057,6 +1096,14 @@ Setting `debug` also no longer floods the pipeline with warnings. Previously, ev
 
 *By @zedoraps.*
 
+### Listening pipelines restart reliably next to python and shell
+
+Pipelines that listen on a port, such as `from_fluent_bit`, `accept_tcp`, or `accept_http`, now restart reliably while `python` or `shell` operators run elsewhere on the node.
+
+Previously, processes started by `python` and `shell` kept a hold on the listening ports of other pipelines. When such a pipeline restarted, for example after an update in the platform, it failed to bind its port until the node was restarted.
+
+*By @zedoraps.*
+
 ### Lower CPU usage for subscribe
 
 The `subscribe` operator uses less CPU. Its `schema_id` metrics values now match those reported by `measure events` and `type_id(this)` instead of legacy schema fingerprints.
@@ -1142,6 +1189,34 @@ The `to_stdout` and `save_stdout` operators no longer race with themselves when 
 When you redirect stdout to a file, waiting for a slow disk no longer delays the network traffic of other pipelines on the same node.
 
 *By @jachris.*
+
+### RFC 3164 syslog headers across line breaks
+
+The `parse_syslog` function and the `read_syslog` operator with octet-counted framing no longer take the hostname, `app_name`, or `process_id` of an RFC 3164 message from a later line. Previously, `<34>Oct 11 22:14:15 host\nsu: msg` yielded `app_name: "su"` and `content: "msg"`, while newline-framed `read_syslog` treated the second line as content.
+
+The header now ends at the first line break, and everything after it stays in `content`, including the line break:
+
+```tql
+from {x: "<34>Oct 11 22:14:15 host\nsu: msg"}
+this = x.parse_syslog()
+select hostname, app_name, content
+```
+
+```tql
+{
+  hostname: null,
+  app_name: null,
+  content: "host\nsu: msg",
+}
+```
+
+The first line must contain a complete timestamp by itself. A message whose timestamp continues on a later line, such as `<34>Oct\n11 22:14:15 host su: msg`, is no longer recognized as RFC 3164. If the first line already holds a valid timestamp, such as the date in `<34>2026-04-14\n08:45:52Z host su: msg`, the parser uses it and keeps the time on the next line in `content`.
+
+The same applies to Cisco headers: a message identifier such as `%FOO-5-BAR:` on the next line stays in `content`. Cisco forms that require the identifier, such as `<166>Sep 01 2026 16:46:57:\n%ASA-6-302014: Teardown`, are no longer recognized as Cisco.
+
+With octet-counted framing, `read_syslog` now emits every frame as an event of its own. Previously, a frame that failed to parse was appended to the previous message. Such a frame now becomes an event with a `syslog_message` field, or a PRI-only event with `accept_pri_only=true`.
+
+*By @mavam.*
 
 ### Slow credential sources no longer stall other pipelines
 
