@@ -99,7 +99,10 @@ struct RequestDone {};
 
 struct Completion {
   Result<http::Response, std::string> result;
+  /// The bytes of the printed events, before compression.
   size_t bytes = 0;
+  /// The bytes of the request body, after compression.
+  size_t body_bytes = 0;
   uint64_t events = 0;
 };
 
@@ -435,6 +438,9 @@ public:
       = ctx.make_counter(MetricsLabel{"operator", "to_loki"},
                          MetricsDirection::write, MetricsVisibility::external_,
                          MetricsUnit::events);
+    egress_events_ = ctx.make_meter(MeterKind::egress_events);
+    egress_bytes_ = ctx.make_meter(MeterKind::egress_bytes);
+    transport_bytes_out_ = ctx.make_meter(MeterKind::transport_bytes_out);
     auto parsed_encoding = parse_encoding(args_.encoding.inner);
     TENZIR_ASSERT(parsed_encoding);
     encoding_ = *parsed_encoding;
@@ -837,6 +843,7 @@ private:
       http::add_request_body_headers(headers, encoded);
       body = std::move(encoded.body);
     }
+    auto const body_size = body.size();
     co_await window_.acquire_for(
       tenant,
       [&](Completion completion) {
@@ -851,7 +858,7 @@ private:
     window_.spawn(
       ctx, tenant,
       [pool = &**pool_, target = request_target_, body = std::move(body),
-       headers = std::move(headers), payload_size,
+       headers = std::move(headers), payload_size, body_size,
        entry_count]() mutable -> Task<Completion> {
         // Record the first final non-retryable status received from Loki so
         // body-drain timeouts or errors never replay a definitive POST and the
@@ -903,6 +910,7 @@ private:
         co_return Completion{
           .result = std::move(result),
           .bytes = payload_size,
+          .body_bytes = body_size,
           .events = entry_count,
         };
       },
@@ -940,6 +948,9 @@ private:
     if (is_push_success_status(status)) {
       bytes_write_counter_.add(completion.bytes);
       events_write_counter_.add(completion.events);
+      egress_events_.add(completion.events);
+      egress_bytes_.add(completion.bytes);
+      transport_bytes_out_.add(completion.body_bytes);
       return;
     }
     if (status == 200) {
@@ -1045,6 +1056,9 @@ private:
   bool failed_ = false;
   MetricsCounter bytes_write_counter_;
   MetricsCounter events_write_counter_;
+  Meter egress_events_;
+  Meter egress_bytes_;
+  Meter transport_bytes_out_;
 };
 
 class ToLokiPlugin final : public virtual OperatorPlugin {

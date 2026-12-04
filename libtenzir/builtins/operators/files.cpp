@@ -11,6 +11,7 @@
 #include <tenzir/arc.hpp>
 #include <tenzir/async/blocking_executor.hpp>
 #include <tenzir/nova/array_builder.hpp>
+#include <tenzir/nova/estimate.hpp>
 #include <tenzir/nova/events.hpp>
 #include <tenzir/operator_plugin.hpp>
 #include <tenzir/pipeline.hpp>
@@ -558,6 +559,8 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     if (ctx.checkpoint_settings()) {
       done_ = true;
       diagnostic::error("`files` does not support checkpointing")
@@ -585,7 +588,11 @@ public:
   auto process_task(Any result, Push<nova::Events>& push, OpCtx&)
     -> Task<void> override {
     if (auto events = std::move(result).as<Option<nova::Events>>()) {
+      auto const rows = detail::narrow<uint64_t>(events->active_count());
+      auto const bytes = nova::estimate_bytes(*events);
       co_await push(std::move(*events));
+      ingress_events_.add(rows);
+      ingress_bytes_.add(bytes);
     } else {
       done_ = true;
     }
@@ -603,6 +610,8 @@ private:
   location self_;
   mutable Option<Arc<generator<Option<nova::Events>>>> listing_ = None{};
   bool done_ = false;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 class plugin final : public virtual OperatorPlugin {

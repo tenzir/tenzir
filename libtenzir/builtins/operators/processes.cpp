@@ -8,6 +8,7 @@
 
 #include <tenzir/async/blocking_executor.hpp>
 #include <tenzir/nova/array_builder.hpp>
+#include <tenzir/nova/estimate.hpp>
 #include <tenzir/nova/events.hpp>
 #include <tenzir/operator_plugin.hpp>
 #include <tenzir/os.hpp>
@@ -76,6 +77,12 @@ public:
   explicit ProcessesEvents(ProcessesArgs /*args*/) {
   }
 
+  auto start(OpCtx& ctx) -> Task<void> override {
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
+    co_return;
+  }
+
   auto await_task(diagnostic_handler&) const -> Task<Any> override {
     if (done_) {
       co_await wait_forever();
@@ -136,9 +143,13 @@ public:
     }
     auto output = builder.finish();
     auto rows = output.length();
-    co_await push(
-      nova::Events{std::move(output), nova::storage::BitMap{rows, true},
-                   nova::Events::Meta::make_empty(rows, "tenzir.process")});
+    auto events
+      = nova::Events{std::move(output), nova::storage::BitMap{rows, true},
+                     nova::Events::Meta::make_empty(rows, "tenzir.process")};
+    auto const bytes = nova::estimate_bytes(events);
+    co_await push(std::move(events));
+    ingress_events_.add(rows);
+    ingress_bytes_.add(bytes);
     done_ = true;
   }
 
@@ -151,6 +162,8 @@ public:
 
 private:
   bool done_ = false;
+  Meter ingress_bytes_;
+  Meter ingress_events_;
 };
 
 class Plugin final : public virtual OperatorPlugin {

@@ -252,11 +252,15 @@ auto compute_log_fields(Option<ir::OptimizeProjection> const& projection,
 
 struct BatchMessage {
   nova::Events events;
+  /// All bytes read from the archive, including those read to plan the scan.
   uint64_t bytes = 0;
+  /// The bytes of the objects that the events were read from.
+  uint64_t data_bytes = 0;
 };
 
 struct BytesMessage {
   uint64_t bytes = 0;
+  uint64_t data_bytes = 0;
 };
 
 struct WarningMessage {
@@ -606,7 +610,9 @@ auto run_delete_requests_mode(ReaderConfig const& cfg,
       or (cfg.explicit_start_ns and inc_end_ns
           and *cfg.explicit_start_ns > *inc_end_ns)) {
     if (bytes_read > 0) {
-      co_await enqueue_msg(runtime, BytesMessage{bytes_read}, token);
+      co_await enqueue_msg(
+        runtime, BytesMessage{.bytes = bytes_read, .data_bytes = bytes_read},
+        token);
     }
     co_return;
   }
@@ -650,9 +656,11 @@ auto run_delete_requests_mode(ReaderConfig const& cfg,
     }
     row.field("exact").data(req.is_exact());
     if (static_cast<size_t>(builder.length()) >= batch_size) {
+      auto const bytes = std::exchange(bytes_read, 0);
       auto msg = BatchMessage{
         .events = finish_batch(builder, schema_delete_requests),
-        .bytes = std::exchange(bytes_read, 0),
+        .bytes = bytes,
+        .data_bytes = bytes,
       };
       if (not co_await enqueue_msg(runtime, std::move(msg), token)) {
         co_return;
@@ -664,11 +672,14 @@ auto run_delete_requests_mode(ReaderConfig const& cfg,
                          BatchMessage{
                            .events
                            = finish_batch(builder, schema_delete_requests),
-                           .bytes = std::exchange(bytes_read, 0),
+                           .bytes = bytes_read,
+                           .data_bytes = bytes_read,
                          },
                          token);
   } else if (bytes_read > 0) {
-    co_await enqueue_msg(runtime, BytesMessage{bytes_read}, token);
+    co_await enqueue_msg(
+      runtime, BytesMessage{.bytes = bytes_read, .data_bytes = bytes_read},
+      token);
   }
 }
 
@@ -892,11 +903,13 @@ auto run_inventory_mode(ReaderConfig const& cfg,
     }
     row.field("delete_requests").data(dr_count);
     if (static_cast<size_t>(builder.length()) >= batch_size) {
+      auto const bytes = std::exchange(bytes_read, 0);
       if (not co_await enqueue_msg(runtime,
                                    BatchMessage{
                                      .events
                                      = finish_batch(builder, schema_inventory),
-                                     .bytes = std::exchange(bytes_read, 0),
+                                     .bytes = bytes,
+                                     .data_bytes = bytes,
                                    },
                                    token)) {
         co_return;
@@ -907,11 +920,14 @@ auto run_inventory_mode(ReaderConfig const& cfg,
     co_await enqueue_msg(runtime,
                          BatchMessage{
                            .events = finish_batch(builder, schema_inventory),
-                           .bytes = std::exchange(bytes_read, 0),
+                           .bytes = bytes_read,
+                           .data_bytes = bytes_read,
                          },
                          token);
   } else if (bytes_read > 0) {
-    co_await enqueue_msg(runtime, BytesMessage{bytes_read}, token);
+    co_await enqueue_msg(
+      runtime, BytesMessage{.bytes = bytes_read, .data_bytes = bytes_read},
+      token);
   }
 }
 
@@ -960,8 +976,9 @@ auto process_chunk_tasks(
   Option<int64_t> future_watermark_ns,
   std::vector<DeleteRequest> const& delete_requests, StreamDeduplicator& dedup,
   nova::ArrayBuilder<nova::Record>& builder, uint64_t& pending_bytes,
-  uint64_t& emitted_rows, std::shared_ptr<RuntimeState> const& runtime,
-  folly::CancellationToken token) -> Task<bool> {
+  uint64_t& pending_data_bytes, uint64_t& emitted_rows,
+  std::shared_ptr<RuntimeState> const& runtime, folly::CancellationToken token)
+  -> Task<bool> {
   if (tasks.empty()) {
     co_return true;
   }
@@ -1027,6 +1044,7 @@ auto process_chunk_tasks(
     auto msg = BatchMessage{
       .events = finish_batch(builder, schema_logs),
       .bytes = std::exchange(pending_bytes, 0),
+      .data_bytes = std::exchange(pending_data_bytes, 0),
     };
     if (not co_await enqueue_msg(runtime, std::move(msg), token)) {
       co_return false;
@@ -1066,6 +1084,9 @@ auto process_chunk_tasks(
       }
       auto& outcome = *joined;
       pending_bytes += outcome.raw_bytes;
+      if (outcome.chunk) {
+        pending_data_bytes += outcome.raw_bytes;
+      }
       if (outcome.warning) {
         if (not co_await enqueue_msg(
               runtime, WarningMessage{std::move(*outcome.warning)}, token)) {
@@ -1231,6 +1252,9 @@ auto run_logs_mode(ReaderConfig const& cfg, ArchiveDiscovery const& discovery,
     co_return;
   }
   auto pending_bytes = uint64_t{0};
+  // Unlike `pending_bytes`, leaves out the indexes and delete requests that
+  // plan the scan, and the chunks that could not be decoded.
+  auto pending_data_bytes = uint64_t{0};
   auto delete_requests = std::vector<DeleteRequest>{};
   if (cfg.deletes != DeletesMode::ignore) {
     auto fail_closed = cfg.deletes == DeletesMode::apply;
@@ -1470,7 +1494,7 @@ auto run_logs_mode(ReaderConfig const& cfg, ArchiveDiscovery const& discovery,
       auto ok = co_await process_chunk_tasks(
         cfg, constraints, period_tasks, /*use_key_lookup=*/true,
         /*ordered_chunks=*/true, future_min_ns, delete_requests, dedup, builder,
-        pending_bytes, emitted_rows, runtime, token);
+        pending_bytes, pending_data_bytes, emitted_rows, runtime, token);
       if (not ok) {
         co_return;
       }
@@ -1494,8 +1518,8 @@ auto run_logs_mode(ReaderConfig const& cfg, ArchiveDiscovery const& discovery,
     });
     auto ok = co_await process_chunk_tasks(
       cfg, constraints, direct, /*use_key_lookup=*/false, all_have_keys, None{},
-      delete_requests, dedup, builder, pending_bytes, emitted_rows, runtime,
-      token);
+      delete_requests, dedup, builder, pending_bytes, pending_data_bytes,
+      emitted_rows, runtime, token);
     if (not ok) {
       co_return;
     }
@@ -1504,11 +1528,15 @@ auto run_logs_mode(ReaderConfig const& cfg, ArchiveDiscovery const& discovery,
     co_await enqueue_msg(runtime,
                          BatchMessage{
                            .events = finish_batch(builder, schema_logs),
-                           .bytes = std::exchange(pending_bytes, 0),
+                           .bytes = pending_bytes,
+                           .data_bytes = pending_data_bytes,
                          },
                          token);
   } else if (pending_bytes > 0 and not token.isCancellationRequested()) {
-    co_await enqueue_msg(runtime, BytesMessage{pending_bytes}, token);
+    co_await enqueue_msg(runtime,
+                         BytesMessage{.bytes = pending_bytes,
+                                      .data_bytes = pending_data_bytes},
+                         token);
   }
 }
 
@@ -1608,6 +1636,9 @@ public:
       = ctx.make_counter(MetricsLabel{"operator", "from_loki_storage"},
                          MetricsDirection::read, MetricsVisibility::external_,
                          MetricsUnit::bytes);
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     for (auto const& predicate : filter_) {
       auto evaluator = co_await nova::Evaluator::make(predicate, ctx);
       if (not evaluator) {
@@ -1766,6 +1797,8 @@ public:
         if (batch.bytes > 0) {
           bytes_counter_.add(batch.bytes);
         }
+        ingress_bytes_.add(batch.data_bytes);
+        transport_bytes_in_.add(batch.data_bytes);
         auto events = pushdown::apply_read(std::move(batch.events), filters_,
                                            remaining_, ctx.dh());
         if (remaining_) {
@@ -1779,6 +1812,7 @@ public:
         if (auto rows = events.active_count(); rows > 0) {
           events_counter_.add(rows);
           co_await push(std::move(events));
+          ingress_events_.add(rows);
         }
         if (remaining_ == uint64_t{0}) {
           done_ = true;
@@ -1789,6 +1823,8 @@ public:
         if (bytes.bytes > 0) {
           bytes_counter_.add(bytes.bytes);
         }
+        ingress_bytes_.add(bytes.data_bytes);
+        transport_bytes_in_.add(bytes.data_bytes);
         co_return;
       },
       [&](WarningMessage warning) -> Task<void> {
@@ -1842,6 +1878,9 @@ private:
   std::shared_ptr<RuntimeState> runtime_;
   MetricsCounter events_counter_;
   MetricsCounter bytes_counter_;
+  Meter ingress_bytes_;
+  Meter transport_bytes_in_;
+  Meter ingress_events_;
   bool done_ = false;
 };
 

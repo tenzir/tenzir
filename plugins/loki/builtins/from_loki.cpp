@@ -1094,6 +1094,9 @@ public:
       = ctx.make_counter(MetricsLabel{"operator", "from_loki"},
                          MetricsDirection::read, MetricsVisibility::external_,
                          MetricsUnit::events);
+    ingress_bytes_ = ctx.make_meter(MeterKind::ingress_bytes);
+    transport_bytes_in_ = ctx.make_meter(MeterKind::transport_bytes_in);
+    ingress_events_ = ctx.make_meter(MeterKind::ingress_events);
     auto plan
       = pushdown::replan(make_planner(args_), args_.optimization.stages());
     auto url = co_await args_.url.evaluate_string(ctx, "url");
@@ -1278,15 +1281,20 @@ public:
         }
         if (batch.bytes > 0) {
           bytes_read_.add(batch.bytes);
+          ingress_bytes_.add(batch.bytes);
+          transport_bytes_in_.add(batch.bytes);
         }
         if (auto const rows = batch.events.active_count(); rows > 0) {
           events_read_.add(rows);
           co_await push(std::move(batch.events));
+          ingress_events_.add(rows);
         }
       },
       [&](BytesMessage bytes) -> Task<void> {
         if (not done_ and bytes.bytes > 0) {
           bytes_read_.add(bytes.bytes);
+          ingress_bytes_.add(bytes.bytes);
+          transport_bytes_in_.add(bytes.bytes);
         }
         co_return;
       },
@@ -1384,6 +1392,9 @@ private:
   folly::CancellationSource cancel_;
   MetricsCounter bytes_read_;
   MetricsCounter events_read_;
+  Meter ingress_bytes_;
+  Meter transport_bytes_in_;
+  Meter ingress_events_;
   bool done_ = false;
 };
 
