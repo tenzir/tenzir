@@ -9,6 +9,7 @@
 #include "tenzir/package.hpp"
 
 #include "tenzir/compile_ctx.hpp"
+#include "tenzir/config.hpp"
 #include "tenzir/diagnostics.hpp"
 #include "tenzir/ir.hpp"
 #include "tenzir/session.hpp"
@@ -139,6 +140,106 @@ TEST("a package declares its version and what it uses") {
   CHECK_EQUAL(again->dependencies.size(), deps.size());
   CHECK_EQUAL(again->dependencies.at("internal").git,
               Option<std::string>{"https://x"});
+}
+
+TEST("a package may name what catalogs filter it by") {
+  // The engine has no use for `keywords`, which supersede `categories`, and
+  // takes both.
+  for (auto manifest : {
+         "name: A\nkeywords: [sources, mappings]\n",
+         "name: A\ncategories: [sources]\n",
+         "name: A\nkeywords: [sources]\ncategories: [sources]\n",
+       }) {
+    auto files = package_files{{"package.yaml", manifest}};
+    auto dh = collecting_diagnostic_handler{};
+    CHECK(package::load(files, "packages/acme", "acme", dh, true));
+    CHECK(std::move(dh).collect().empty());
+  }
+}
+
+TEST("a package states the oldest Tenzir that loads it") {
+  auto load_with = [](std::string const& rest) {
+    auto files = package_files{{"package.yaml", "name: A\n" + rest}};
+    auto dh = collecting_diagnostic_handler{};
+    auto loaded = package::load(files, "packages/acme", "acme", dh, true);
+    auto messages = std::vector<std::string>{};
+    for (auto const& diagnostic : std::move(dh).collect()) {
+      messages.push_back(diagnostic.message);
+      for (auto const& note : diagnostic.notes) {
+        messages.push_back(note.message);
+      }
+    }
+    return std::pair{static_cast<bool>(loaded), std::move(messages)};
+  };
+  auto const current
+    = fmt::format("{}.{}.{}", version::major, version::minor, version::patch);
+  // This Tenzir and older ones, whatever pre-release either side is.
+  for (auto const& required : {
+         std::string{"0.0.0"},
+         std::string{"0.0.1"},
+         std::string{"0.0.1-rc.1+build.5"},
+         std::string{"0.0.1-alpha-1"},
+         current,
+         current + "-rc.1",
+         current + "+build.5",
+       }) {
+    auto [loaded, messages]
+      = load_with(fmt::format("min_tenzir_version: \"{}\"\n", required));
+    CHECK(loaded);
+    CHECK(messages.empty());
+  }
+  // A newer one, in each of its parts.
+  for (auto const& required : {
+         fmt::format("{}.{}.{}", version::major + 1, 0, 0),
+         fmt::format("{}.{}.{}", version::major, version::minor + 1, 0),
+         fmt::format("{}.{}.{}", version::major, version::minor,
+                     version::patch + 1),
+       }) {
+    auto [loaded, messages]
+      = load_with(fmt::format("min_tenzir_version: \"{}\"\n", required));
+    CHECK(not loaded);
+    CHECK(mentions(messages, "requires Tenzir"));
+  }
+  // That is what a package for a newer Tenzir fails with, not with a key
+  // this one does not know, wherever the manifest states it.
+  for (auto const* manifest : {
+         "from_the_future: 1\nmin_tenzir_version: \"999.0.0\"\n",
+         "min_tenzir_version: \"999.0.0\"\nfrom_the_future: 1\n",
+       }) {
+    auto [loaded, messages] = load_with(manifest);
+    CHECK(not loaded);
+    CHECK(mentions(messages, "requires Tenzir"));
+    CHECK(not mentions(messages, "unknown key"));
+  }
+  // What is no version, though none of these asks for a newer Tenzir: a
+  // number as YAML reads `0.1`, too few or too many parts, no value at all,
+  // leading zeros, and an empty or malformed pre-release or build.
+  for (auto const* required : {
+         "0.1",
+         "\"0.1\"",
+         "\"0.1.0.0\"",
+         "\"0.x.0\"",
+         "\"v0.1.0\"",
+         "\"\"",
+         "[0, 1, 0]",
+         "",
+         "~",
+         "null",
+         "\"00.1.0\"",
+         "\"0.01.0\"",
+         "\"0.1.00\"",
+         "\"0.0.1-\"",
+         "\"0.0.1+\"",
+         "\"0.0.1-rc.1+\"",
+         "\"0.0.1-rc..1\"",
+         "\"0.0.1-rc_1\"",
+         "\"0.0.1+a+b\"",
+       }) {
+    auto [loaded, messages]
+      = load_with(fmt::format("min_tenzir_version: {}\n", required));
+    CHECK(not loaded);
+    CHECK(not mentions(messages, "requires Tenzir"));
+  }
 }
 
 TEST("a package's dependencies must be well-formed") {

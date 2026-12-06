@@ -9,6 +9,7 @@
 
 #include "tenzir/concept/parseable/core.hpp"
 #include "tenzir/concept/parseable/string/char_class.hpp"
+#include "tenzir/config.hpp"
 #include "tenzir/data.hpp"
 #include "tenzir/detail/narrow.hpp"
 #include "tenzir/detail/string.hpp"
@@ -26,6 +27,8 @@
 #include <caf/typed_event_based_actor.hpp>
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <limits>
 #include <ranges>
 #include <string_view>
@@ -59,9 +62,11 @@ auto is_valid_package_identifier(std::string_view value) -> bool {
 auto should_ignore_package_key(std::string_view section, std::string_view key)
   -> bool {
   // `metadata` is package-spec data for external tools, `snippets` is a legacy
-  // library field superseded by `examples`, and `labels` comes from configured
-  // pipelines.
-  return (section == "package" and (key == "metadata" or key == "snippets"))
+  // library field superseded by `examples`, `keywords` is the free-form list
+  // that catalogs find and filter packages by, superseding `categories`, and
+  // `labels` comes from configured pipelines.
+  return (section == "package"
+          and (key == "metadata" or key == "snippets" or key == "keywords"))
          or (section == "pipeline" and key == "labels");
 }
 
@@ -409,6 +414,88 @@ auto require_quoted_version(data_view const& value) -> caf::expected<void> {
       or try_as<uint64_t>(&value)) {
     return diagnostic::error("a version must be a string")
       .hint("quote it: YAML reads an unquoted `1.2` as a number")
+      .to_error();
+  }
+  return {};
+}
+
+/// Fails if `value`, a package's `min_tenzir_version`, is no version such as
+/// `7.1.0`, or one newer than this Tenzir. Only `major.minor.patch` counts, so
+/// that a pre-release runs the packages written for its release.
+auto check_min_tenzir_version(data_view const& value) -> caf::expected<void> {
+  TRY(require_quoted_version(value));
+  auto malformed = [&] {
+    return diagnostic::error("`min_tenzir_version` must be a version such as "
+                             "`7.1.0`")
+      .note("got {}", value)
+      .to_error();
+  };
+  // A key without a value is malformed too: it must not read as no minimum.
+  auto const* text = try_as<std::string_view>(&value);
+  if (not text) {
+    return malformed();
+  }
+  // Whether `text` is what may follow the `-` or the `+` of a version.
+  auto is_identifiers = [](std::string_view text) {
+    if (text.empty()) {
+      return false;
+    }
+    for (auto part : std::views::split(text, '.')) {
+      if (part.empty()) {
+        return false;
+      }
+      for (auto c : part) {
+        auto const known = (c >= '0' and c <= '9') or (c >= 'a' and c <= 'z')
+                           or (c >= 'A' and c <= 'Z') or c == '-';
+        if (not known) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+  // Without what follows `major.minor.patch`: a pre-release or build metadata.
+  // Neither counts in the comparison, but both must be well-formed.
+  auto core = text->substr(0, text->find_first_of("-+"));
+  auto rest = text->substr(core.size());
+  if (rest.starts_with('-')) {
+    auto const build = rest.find('+');
+    if (not is_identifiers(rest.substr(1, build - 1))) {
+      return malformed();
+    }
+    rest = build == std::string_view::npos ? std::string_view{}
+                                           : rest.substr(build);
+  }
+  if (rest.starts_with('+') and not is_identifiers(rest.substr(1))) {
+    return malformed();
+  }
+  auto required = std::array<uint64_t, 3>{};
+  auto index = size_t{0};
+  for (auto part : std::views::split(core, '.')) {
+    auto digits = std::string_view{part.begin(), part.end()};
+    if (index == required.size() or digits.empty()) {
+      return malformed();
+    }
+    // As in a version, `07` is no number.
+    if (digits.size() > 1 and digits.front() == '0') {
+      return malformed();
+    }
+    auto const* end = digits.data() + digits.size();
+    auto [ptr, ec] = std::from_chars(digits.data(), end, required[index]);
+    if (ec != std::errc{} or ptr != end) {
+      return malformed();
+    }
+    ++index;
+  }
+  if (index != required.size()) {
+    return malformed();
+  }
+  auto const current
+    = std::array<uint64_t, 3>{version::major, version::minor, version::patch};
+  if (required > current) {
+    return diagnostic::error("package requires Tenzir {} or newer", core)
+      .note("this is Tenzir {}", version::version)
+      .hint("upgrade Tenzir, or use an older release of the package")
       .to_error();
   }
   return {};
@@ -878,8 +965,19 @@ auto package_example::parse(std::string_view input)
 }
 
 auto package::parse(const view<record>& data) -> caf::expected<package> {
+  // Before anything else: a package for a newer Tenzir may use keys that this
+  // one does not know, and should say so rather than fail on one of them.
+  for (const auto& [key, value] : data) {
+    if (key == "min_tenzir_version") {
+      TRY(check_min_tenzir_version(value));
+    }
+  }
   auto result = package{};
   for (const auto& [key, value] : data) {
+    if (key == "min_tenzir_version") {
+      // Checked above, and of no further use to the engine.
+      continue;
+    }
     TRY_ASSIGN_STRING_TO_RESULT(id);
     TRY_ASSIGN_STRING_TO_RESULT(name);
     if (key == "version") {
