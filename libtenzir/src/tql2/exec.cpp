@@ -1624,20 +1624,22 @@ auto run_profiler(Profiler const& profiler, TestExecCtx& exec_ctx,
       co_return;
     },
     [&](PlatformProfiler const& platform) -> Task<void> {
-      // The process's reporter sends what this records, in one batch a second
-      // for all runs.
+      // The process's reporter sends what this records, in one batch every
+      // batch interval for all runs, and says how often to sample.
+      auto const reporter = platform.reporter();
       while (true) {
         platform.sample(exec_ctx.take_resources(),
                         exec_ctx.take_meter_snapshot());
-        // Waking at the start of every second puts one sample into each
-        // second the platform aggregates by, rather than none into some and
-        // two into others as the wake-ups drift. The reporter batches half a
-        // second later, so that each batch carries one sample of every run.
+        // Waking at every boundary of the sample interval puts one sample into
+        // each interval the platform aggregates by, rather than none into
+        // some and two into others as the wake-ups drift. The reporter
+        // batches half a second after a boundary, so that each batch carries
+        // the samples of every run up to it. Read anew each time, because the
+        // platform may change it when the reporter connects again.
+        auto const interval = duration{reporter.sample_interval()};
         auto now = time::clock::now();
-        auto boundary
-          = floor(now, std::chrono::seconds{1}) + std::chrono::seconds{1};
-        auto delay = std::clamp(boundary - now, duration::zero(),
-                                duration{std::chrono::seconds{1}});
+        auto boundary = floor(now, interval) + interval;
+        auto delay = std::clamp(boundary - now, duration::zero(), interval);
         co_await folly::coro::sleep(
           std::chrono::duration_cast<folly::HighResDuration>(delay));
       }
@@ -2190,8 +2192,8 @@ auto exec_with_ir(ast::pipeline ast, const exec_config& cfg,
 auto exec2(Arc<const Source> source, diagnostic_handler& dh,
            const exec_config& cfg, caf::actor_system& sys,
            SourceMap& source_map) -> bool {
-  // The reporter sends what the run records once a second while it runs, and
-  // what is left once it has ended.
+  // The reporter sends what the run records once every batch interval while it
+  // runs, and what is left once it has ended.
   auto reporter_stop = StopFlag{};
   auto reporter_done = Option<folly::SemiFuture<folly::Unit>>{};
   if (cfg.platform_profile) {

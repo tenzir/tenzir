@@ -1434,6 +1434,43 @@ auto parse_batch(simdjson::dom::element value) -> Result<Batch, ParseError> {
                std::move(deployment),  std::move(requests)};
 }
 
+auto TelemetryInterval::make(std::int64_t value)
+  -> Result<TelemetryInterval, ParseError> {
+  if (value < -9'007'199'254'740'991 or value > 9'007'199'254'740'991) {
+    return Err{ParseError{"TelemetryInterval",
+                          "integer exceeds the wire safe-integer range"}};
+  }
+  if (value < 1) {
+    return Err{ParseError{"TelemetryInterval", "integer is below the minimum"}};
+  }
+  if (value > 60) {
+    return Err{ParseError{"TelemetryInterval", "integer exceeds the maximum"}};
+  }
+  return TelemetryInterval{std::move(value)};
+}
+
+auto parse_telemetry_interval(simdjson::dom::element value)
+  -> Result<TelemetryInterval, ParseError> {
+  TRY(auto raw, api::int64_of(value, "TelemetryInterval"));
+  return TelemetryInterval::make(std::move(raw));
+}
+
+auto parse_telemetry_settings(simdjson::dom::element value)
+  -> Result<TelemetrySettings, ParseError> {
+  TRY(auto object, api::object_of(value, "TelemetrySettings"));
+
+  TRY(auto sample_interval_raw,
+      api::field(object, "sampleInterval", "TelemetrySettings"));
+  TRY(auto sample_interval, parse_telemetry_interval(sample_interval_raw));
+
+  TRY(auto batch_interval_raw,
+      api::field(object, "batchInterval", "TelemetrySettings"));
+  TRY(auto batch_interval, parse_telemetry_interval(batch_interval_raw));
+
+  return TelemetrySettings{std::move(sample_interval),
+                           std::move(batch_interval)};
+}
+
 auto IngestEndpointName::make(std::string value)
   -> Result<IngestEndpointName, ParseError> {
   if (value.size() > 40) {
@@ -3096,6 +3133,19 @@ auto write_json(Batch const& value, std::string& out) -> void {
   out += '}';
 }
 
+auto write_json(TelemetryInterval const& value, std::string& out) -> void {
+  fmt::format_to(std::back_inserter(out), "{}", value.value());
+}
+
+auto write_json(TelemetrySettings const& value, std::string& out) -> void {
+  out += '{';
+  out += "\"sampleInterval\":";
+  write_json(value.sample_interval, out);
+  out += ",\"batchInterval\":";
+  write_json(value.batch_interval, out);
+  out += '}';
+}
+
 auto write_json(IngestEndpointName const& value, std::string& out) -> void {
   api::write_string(value.to_string(), out);
 }
@@ -4136,6 +4186,97 @@ auto call(Transport& transport, PushTelemetry request)
                               std::move(response_body)}}};
   }
   co_return {};
+}
+
+auto call(Transport& transport, ReadTelemetrySettings request) -> Task<
+  Result<TelemetrySettings, variant<ReadTelemetrySettingsError, CallError>>> {
+  auto path = fmt::format("/api/organizations/{}/workspaces/{}/deployments/{}/"
+                          "telemetry/settings",
+                          api::encode_segment(request.path.org),
+                          api::encode_segment(request.path.workspace),
+                          api::encode_segment(request.path.deployment_id));
+  auto body = std::string{};
+  CO_TRY(auto response, (co_await transport.request(HttpRequest{
+                           "GET", std::move(path), std::move(body)}))
+                          .map_err(as_call_error));
+  auto* buffered_body = try_as<std::string>(response.body);
+  if (not buffered_body) {
+    co_return Err{
+      CallError{RequestError{"transport returned a streaming response where a "
+                             "buffered body was required"}}};
+  }
+  auto& response_body = *buffered_body;
+  if (response.status != 200) {
+    if (response.status == 500) {
+      CO_TRY(auto failed,
+             api::Document::parse(response_body, "InternalServerError")
+               .map_err(as_response_error(response.status, response_body)));
+      CO_TRY(auto error,
+             parse_internal_server_error(failed.root())
+               .map_err(as_response_error(response.status, response_body)));
+      co_return Err{std::move(error)};
+    }
+    if (response.status == 404) {
+      CO_TRY(auto failed,
+             api::Document::parse(response_body, "NotFound")
+               .map_err(as_response_error(response.status, response_body)));
+      CO_TRY(auto error,
+             parse_not_found(failed.root())
+               .map_err(as_response_error(response.status, response_body)));
+      co_return Err{std::move(error)};
+    }
+    if (response.status == 403) {
+      CO_TRY(auto failed,
+             api::Document::parse(response_body, "Unauthorized")
+               .map_err(as_response_error(response.status, response_body)));
+      CO_TRY(auto error,
+             parse_unauthorized(failed.root())
+               .map_err(as_response_error(response.status, response_body)));
+      co_return Err{std::move(error)};
+    }
+    if (response.status == 401) {
+      CO_TRY(auto failed,
+             api::Document::parse(response_body, "Unauthenticated")
+               .map_err(as_response_error(response.status, response_body)));
+      CO_TRY(auto error,
+             parse_unauthenticated(failed.root())
+               .map_err(as_response_error(response.status, response_body)));
+      co_return Err{std::move(error)};
+    }
+    if (response.status == 400) {
+      auto tag = api::tag_of(response_body);
+      if (tag == "CredentialConflict") {
+        CO_TRY(auto document,
+               api::Document::parse(response_body, "CredentialConflict")
+                 .map_err(as_response_error(response.status, response_body)));
+        CO_TRY(auto error,
+               parse_credential_conflict(document.root())
+                 .map_err(as_response_error(response.status, response_body)));
+        co_return Err{std::move(error)};
+      }
+      if (tag == "Validation") {
+        CO_TRY(auto document,
+               api::Document::parse(response_body, "Validation")
+                 .map_err(as_response_error(response.status, response_body)));
+        CO_TRY(auto error,
+               parse_validation(document.root())
+                 .map_err(as_response_error(response.status, response_body)));
+        co_return Err{std::move(error)};
+      }
+      co_return Err{
+        CallError{ResponseError{ResponseError::Reason::decode, response.status,
+                                std::move(response_body)}}};
+    }
+    co_return Err{
+      CallError{ResponseError{ResponseError::Reason::decode, response.status,
+                              std::move(response_body)}}};
+  }
+  CO_TRY(auto document,
+         api::Document::parse(response_body, "readTelemetrySettings")
+           .map_err(as_parse_error));
+  CO_TRY(auto value,
+         parse_telemetry_settings(document.root()).map_err(as_parse_error));
+  co_return value;
 }
 
 // ── IngestEndpoints ─────────────────────────────────────────────────────────

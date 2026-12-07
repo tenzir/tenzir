@@ -15,6 +15,7 @@
 #include <tenzir/platform_connection.hpp>
 #include <tenzir/time.hpp>
 
+#include <chrono>
 #include <span>
 #include <string>
 #include <vector>
@@ -41,8 +42,12 @@ class PlatformProfiler;
 /// run transitions of each pipeline run that a `PlatformProfiler` records, and
 /// the requests the process answers.
 ///
-/// It sends one batch a second for all of them, however many pipelines run,
-/// and splits a batch only where the platform's limits require it. Its batches
+/// It sends one batch every batch interval for all of them, however many
+/// pipelines run, and splits a batch only where the platform's limits require
+/// it. The platform says how often runs sample and batches go out: the
+/// reporter asks it whenever it connects, before it sends anything, and keeps
+/// to a second each until it knows, and for good if the platform cannot tell.
+/// Its batches
 /// share the process's boot and sequence. Pending data waits in bounded
 /// queues, and delivery is best effort: a batch the platform does not take is
 /// retried for up to two minutes, enough to outlast a rollout of the platform.
@@ -63,14 +68,24 @@ public:
   /// the request is dropped and the next batch counts it in `dropped`.
   auto request(ServedRequest served) const -> void;
 
-  /// Batches what is pending once a second and sends it. Once `stop` is
-  /// requested, it sends what is still pending, for at most a few seconds,
-  /// and returns. Cancelled, it returns at once and what is pending is lost.
+  /// How often the runs it reports on sample, at the boundaries of this many
+  /// seconds since the epoch, as the platform said.
+  auto sample_interval() const -> std::chrono::seconds;
+
+  /// How often it sends a batch, as the platform said. A multiple of
+  /// `sample_interval`.
+  auto batch_interval() const -> std::chrono::seconds;
+
+  /// Batches what is pending once every batch interval and sends it. Once
+  /// `stop` is requested, it sends what is still pending, for at most a few
+  /// seconds, and returns. Cancelled, it returns at once and what is pending
+  /// is lost.
   ///
-  /// A batch is due half a second into each second, after the runs sampled at
-  /// its start, so that each batch carries one sample of every running
-  /// pipeline. Stop it after the runs it reports on have ended, so that their
-  /// last samples and transitions go out with its final batches.
+  /// A batch is due half a second after each boundary of the batch interval,
+  /// after the runs sampled at it, so that each batch carries the samples of
+  /// every running pipeline up to that boundary. Stop it after the runs it
+  /// reports on have ended, so that their last samples and transitions go out
+  /// with its final batches.
   ///
   /// One `run` at a time: its batches have one sender.
   auto run(StopFlag stop) const -> Task<void>;
@@ -85,15 +100,17 @@ private:
 /// One run of a pipeline, as the reporter it records into sees it.
 ///
 /// It never sends anything itself: its reporter takes what it records into
-/// the batch of each second. Copies share the run's counters and what is
+/// its next batch. Copies share the run's counters and what is
 /// pending. Once the last copy is gone, the reporter sends what is left and
 /// forgets the run.
 class PlatformProfiler {
 public:
-  /// The most samples of one run that wait for a batch. Past it, a sample
-  /// merges into the last one pending, so that its counters and CPU time add
-  /// up over their combined interval: a backlog costs resolution, not data.
-  static constexpr auto max_pending_samples = std::size_t{8};
+  /// The most samples of one run that wait for a batch: those of the longest
+  /// batch interval, a minute at a sample a second, and a few more. Past it, a
+  /// sample merges into the last one pending, so that its counters and CPU
+  /// time add up over their combined interval: a backlog costs resolution, not
+  /// data.
+  static constexpr auto max_pending_samples = std::size_t{64};
 
   PlatformProfiler(PlatformReporter const& reporter, std::string pipeline_id,
                    uint64_t run);

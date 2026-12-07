@@ -5,6 +5,7 @@
 #include <tenzir/async/bounded_queue.hpp>
 #include <tenzir/async/scope.hpp>
 #include <tenzir/atomic.hpp>
+#include <tenzir/controller/api_support.hpp>
 #include <tenzir/controller/generated/api.hpp>
 #include <tenzir/controller/http_transport.hpp>
 #include <tenzir/detail/scope_guard.hpp>
@@ -16,6 +17,7 @@
 #include <tenzir/uuid.hpp>
 #include <tenzir/variant.hpp>
 
+#include <fmt/chrono.h>
 #include <folly/Random.h>
 #include <folly/coro/DetachOnCancel.h>
 #include <folly/coro/Sleep.h>
@@ -48,9 +50,9 @@ constexpr auto max_diagnostic_bytes = std::size_t{16} << 10;
 // How long a batch waits for the platform to take it, as it does while a
 // rollout of the platform takes it down. Past it, the batch counts as dropped.
 constexpr auto max_batch_age = std::chrono::minutes{2};
-// The wait between attempts to deliver a batch: no shorter than the interval
-// at which batches are sent, so that retrying never sends faster than a
-// healthy deployment does, and then every few seconds while the platform is
+// The wait between attempts to deliver a batch: no shorter than the shortest
+// interval at which batches are sent, so that retrying never sends faster than
+// a healthy deployment can, and then every few seconds while the platform is
 // down.
 constexpr auto min_retry_delay = std::chrono::seconds{1};
 constexpr auto max_retry_delay = std::chrono::seconds{5};
@@ -63,21 +65,40 @@ constexpr auto max_retry_after = std::chrono::seconds{max_batch_age};
 // latency, which is a few hundred milliseconds even under load; the final
 // flush has its own, shorter deadline.
 constexpr auto request_timeout = std::chrono::seconds{10};
-// Room for the batches of `max_batch_age` at one a second, so that an outage
-// costs no resolution while they wait. At `max_batch_bytes` each, they take
-// at most 32 MiB, though a batch is usually a few KiB.
+// Room for the batches of `max_batch_age` at the shortest batch interval of a
+// second, so that an outage costs no resolution while they wait. At
+// `max_batch_bytes` each, they take at most 32 MiB, though a batch is usually
+// a few KiB.
 constexpr auto max_pending_batches = uint32_t{128};
 constexpr auto max_wire_count = uint64_t{9'007'199'254'740'991};
 // Ample for a deployment the platform calls a few times a second, and bounded
-// for one that something floods: past it, a request counts as dropped.
-constexpr auto max_pending_requests = std::size_t{1000};
+// for one that something floods: past it, a request counts as dropped. The
+// requests of a whole batch interval wait for its batch, so the bound grows
+// with it, by about a hundred requests per second of it.
+constexpr auto min_pending_requests = std::size_t{1000};
+constexpr auto pending_requests_per_second = std::size_t{100};
 // Distinct diagnostics of one run that wait for a batch. Repeats fold into the
 // one pending with the same fingerprint, and take no room of their own.
 constexpr auto max_pending_diagnostics = std::size_t{256};
 constexpr auto max_pending_transitions = std::size_t{8};
-// How often the process reports what it uses. The platform takes the rate of
-// CPU time between two samples at most a minute apart.
+// How often the process reports what it uses, whatever the batch interval. The
+// platform takes the rate of CPU time between two samples at most a minute
+// apart, which a batch interval of a minute would barely meet.
 constexpr auto process_sample_interval = std::chrono::seconds{10};
+// Process samples that wait for a batch: those of the longest batch interval
+// with room to spare. Past it, the oldest goes and counts as dropped.
+constexpr auto max_pending_process_samples = std::size_t{16};
+// How often runs sample and batches go out until the platform says otherwise,
+// and for good when it cannot, as one from before it could does not: once a
+// second each.
+constexpr auto default_interval = std::chrono::seconds{1};
+// The longest interval the platform may ask for. Past a minute, samples would
+// arrive after the platform calls their time settled.
+constexpr auto max_interval = std::chrono::seconds{60};
+// How long the batch loop sleeps at a time, so that it takes up an interval
+// the platform changed within about this long, and records the process
+// samples between batches.
+constexpr auto batch_loop_tick = std::chrono::seconds{1};
 
 // One sequence across all senders in the process, including retries.
 auto next_sequence() -> uint64_t {
@@ -172,6 +193,77 @@ public:
     }
   }
 
+  /// How often runs sample, as the platform last said.
+  auto sample_interval() const -> std::chrono::seconds {
+    return std::chrono::seconds{sample_seconds.load(std::memory_order_relaxed)};
+  }
+
+  /// How often batches go out, as the platform last said.
+  auto batch_interval() const -> std::chrono::seconds {
+    return std::chrono::seconds{batch_seconds.load(std::memory_order_relaxed)};
+  }
+
+  /// Asks the platform how often to sample and send, over `sender`, before
+  /// the first batch that goes over it. Nothing when it answered, which
+  /// includes a platform that does not know the question, and one that answers
+  /// it with something unusable: both leave the deployment at a second each,
+  /// as before the platform could tell. A retry when it may answer later.
+  auto ask_settings(Transport& sender, DeploymentIdentity const& identity) const
+    -> Task<Option<Retry>> {
+    auto response = co_await sender.request(HttpRequest{
+      "GET", fmt::format("{}/telemetry/settings", identity.route()), ""});
+    if (response.is_err()) {
+      if (discover_transport
+          and response.unwrap_err().kind != RequestError::Kind::timeout) {
+        transport.reset();
+      }
+      co_return Retry{};
+    }
+    auto const& answer = response.unwrap();
+    if (answer.status == 429 or answer.status >= 500) {
+      co_return Retry{answer.retry_after};
+    }
+    auto sample = default_interval;
+    auto batch = default_interval;
+    auto* body = try_as<std::string>(answer.body);
+    if (answer.status == 200 and body) {
+      auto document = api::Document::parse(*body, "TelemetrySettings");
+      auto settings
+        = document.is_ok()
+            ? parse_telemetry_settings(document.unwrap().root())
+            : Result<TelemetrySettings, ParseError>{Err{document.unwrap_err()}};
+      if (settings.is_err()) {
+        TENZIR_WARN("platform telemetry settings are invalid: {}",
+                    settings.unwrap_err().reason);
+      } else {
+        auto asked_sample
+          = std::chrono::seconds{settings.unwrap().sample_interval.value()};
+        auto asked_batch
+          = std::chrono::seconds{settings.unwrap().batch_interval.value()};
+        if (asked_sample < default_interval or asked_batch > max_interval
+            or asked_batch % asked_sample != std::chrono::seconds::zero()) {
+          TENZIR_WARN("platform telemetry settings are invalid: a sample "
+                      "every {} and a batch every {}",
+                      asked_sample, asked_batch);
+        } else {
+          sample = asked_sample;
+          batch = asked_batch;
+        }
+      }
+    } else if (answer.status != 404) {
+      // A platform from before the settings answers 404, and means a second.
+      TENZIR_WARN("platform telemetry settings rejected with HTTP {}",
+                  answer.status);
+    }
+    if (sample != sample_interval() or batch != batch_interval()) {
+      TENZIR_VERBOSE("platform telemetry samples every {} and sends every {}",
+                     sample, batch);
+    }
+    sample_seconds.store(sample.count(), std::memory_order_relaxed);
+    batch_seconds.store(batch.count(), std::memory_order_relaxed);
+    co_return None{};
+  }
+
   /// Sends `pending` once: whether the platform took it (`true`), refused it
   /// for good (`false`), or may take it on another attempt.
   auto transmit(Pending const& pending) const -> Task<variant<bool, Retry>> {
@@ -194,6 +286,8 @@ public:
       transport
         = Box<Transport>::from_non_null(std::make_unique<BufferedHttpTransport>(
           std::move(discovered).unwrap(), std::move(*key), request_timeout));
+      // A new connection, perhaps to another platform: ask it again.
+      asked = false;
     }
     auto identity = co_await connection.identity();
     if (identity.is_err()) {
@@ -203,6 +297,12 @@ public:
       co_return Retry{};
     }
     auto& sender = *transport;
+    if (not asked) {
+      if (auto retry = co_await ask_settings(*sender, identity.unwrap())) {
+        co_return std::move(*retry);
+      }
+      asked = true;
+    }
     auto response = co_await sender->request(
       HttpRequest{"POST",
                   fmt::format("{}/telemetry", identity.unwrap().route()),
@@ -324,6 +424,13 @@ public:
   mutable Atomic<uint64_t> dropped{0};
   mutable Option<Box<Transport>> transport;
   bool discover_transport;
+  // Whether the platform was asked for the settings over `transport`. Only
+  // the sender uses it, as it does `transport`.
+  mutable bool asked = false;
+  // How often runs sample and batches go out, in seconds, as the platform
+  // said. Runs and the batch loop read them, the sender writes them.
+  mutable Atomic<int64_t> sample_seconds{default_interval.count()};
+  mutable Atomic<int64_t> batch_seconds{default_interval.count()};
 };
 
 auto add(TelemetryCount const& a, TelemetryCount const& b) -> TelemetryCount {
@@ -757,18 +864,18 @@ private:
   mutable std::map<MeterKey, uint64_t> metered_baseline;
 };
 
-/// When the batch after `now` is due: half a second into a second, when the
-/// runs have sampled at its start. A wake-up a little before the batch due at
-/// `last` does not make the same second due twice.
-auto next_batch(time now, Option<time> last) -> time {
-  auto due
-    = floor(now, std::chrono::seconds{1}) + std::chrono::milliseconds{500};
+/// When the batch after `now` is due, with one every `interval`: half a
+/// second after a multiple of it since the epoch, when the runs have sampled
+/// at that boundary. A wake-up a little before the batch due at `last` does
+/// not make the same boundary due twice.
+auto next_batch(time now, Option<time> last, duration interval) -> time {
+  auto due = floor(now, interval) + std::chrono::milliseconds{500};
   if (due <= now) {
-    due += std::chrono::seconds{1};
+    due += interval;
   }
   // Unless the clock went back, in which case `last` says nothing.
-  if (last and due <= *last and *last - now < std::chrono::seconds{1}) {
-    due = *last + std::chrono::seconds{1};
+  if (last and due <= *last and *last - now < interval) {
+    due = *last + interval;
   }
   return due;
 }
@@ -798,9 +905,19 @@ public:
     runs.push_back(std::move(run));
   }
 
+  /// Has the batch loop send what is pending at its next tick rather than at
+  /// the next boundary, for an error the platform should show at once.
+  auto urge() const -> void {
+    urgent.store(true, std::memory_order_release);
+  }
+
   auto request(ServedRequest served) const -> void {
+    auto const bound
+      = std::max(min_pending_requests,
+                 pending_requests_per_second
+                   * static_cast<std::size_t>(uplink.batch_interval().count()));
     auto lock = std::scoped_lock{requests_mutex};
-    if (requests.size() >= max_pending_requests) {
+    if (requests.size() >= bound) {
       uplink.dropped.fetch_add(1, std::memory_order_relaxed);
       return;
     }
@@ -828,21 +945,15 @@ public:
       uplink.enqueue(std::exchange(draft, Draft{}).finish(lost), lost);
       return not uplink.full();
     };
-    // The process sample goes first, before the runs can take every slot
-    // there is, which would otherwise starve it while telemetry flows. A
-    // batch sealed below carries it. One that found no room stays until a
-    // batch takes it, and no new one is taken meanwhile, so the queue filling
-    // up loses none.
-    if (not unsent_sample) {
-      unsent_sample = process_sample();
-    }
-    if (unsent_sample) {
-      while (not draft.add(*unsent_sample)) {
-        if (not seal()) {
-          return;
-        }
+    // The process samples go first, before the runs can take every slot
+    // there is, which would otherwise starve them while telemetry flows. A
+    // batch sealed below carries them. Those that found no room stay until a
+    // batch takes them.
+    record_process_sample();
+    while (not take(process_samples, draft, uplink.dropped)) {
+      if (not seal()) {
+        return;
       }
-      unsent_sample = None{};
     }
     auto pending = [&] {
       auto lock = std::scoped_lock{runs_mutex};
@@ -894,7 +1005,8 @@ public:
     }
   }
 
-  /// Batches once a second until `stop` is requested, then flushes.
+  /// Batches once every batch interval until `stop` is requested, then
+  /// flushes.
   auto run(StopFlag stop) const -> Task<void> {
     // Batching and sending end together, because the flush below takes over
     // the queue and the batch in flight, which the sender must have let go of.
@@ -903,14 +1015,39 @@ public:
           scope.spawn(uplink.send());
           auto last = Option<time>{};
           while (true) {
-            auto now = time::clock::now();
-            auto due = next_batch(now, last);
+            auto interval = duration{uplink.batch_interval()};
+            auto due = next_batch(time::clock::now(), last, interval);
+            // Sleeps a tick at a time, so that an interval the platform
+            // changed applies from its next boundary, and the process is
+            // sampled between batches.
+            while (true) {
+              auto now = time::clock::now();
+              if (now >= due) {
+                break;
+              }
+              if (auto current = duration{uplink.batch_interval()};
+                  current != interval) {
+                interval = current;
+                due = next_batch(now, last, interval);
+                continue;
+              }
+              // The clock went back, and `due` is further off than any batch
+              // that follows `last` can be: start over from now.
+              if (due - now > 2 * interval) {
+                due = next_batch(now, None{}, interval);
+                continue;
+              }
+              auto delay = std::min(due - now, duration{batch_loop_tick});
+              co_await folly::coro::sleep(
+                std::chrono::duration_cast<folly::HighResDuration>(delay));
+              record_process_sample();
+              // An error goes out at the next tick, so at most one batch a
+              // tick goes out early, however often a run fails.
+              if (urgent.exchange(false, std::memory_order_acq_rel)) {
+                prepare();
+              }
+            }
             last = due;
-            // Bounded, should the clock jump.
-            auto delay = std::clamp(due - now, duration::zero(),
-                                    duration{std::chrono::milliseconds{1500}});
-            co_await folly::coro::sleep(
-              std::chrono::duration_cast<folly::HighResDuration>(delay));
             prepare();
           }
         }));
@@ -927,6 +1064,20 @@ public:
   Uplink uplink;
 
 private:
+  /// Keeps what the process uses for a batch, if a sample is due. Only the
+  /// batch loop and `prepare` call it, one at a time.
+  auto record_process_sample() const -> void {
+    auto sample = process_sample();
+    if (not sample) {
+      return;
+    }
+    if (process_samples.size() >= max_pending_process_samples) {
+      process_samples.pop_front();
+      uplink.dropped.fetch_add(1, std::memory_order_relaxed);
+    }
+    process_samples.push_back(std::move(*sample));
+  }
+
   /// What the process uses, once every `process_sample_interval`: its CPU
   /// time and uptime as running totals, which the platform takes the rate
   /// of between two samples, and the memory it has resident at the sample.
@@ -963,10 +1114,13 @@ private:
 
   // The system that tells what the process uses, where there is one.
   std::unique_ptr<os> host = os::make();
-  // Only `prepare` uses it, which runs one at a time.
+  // Only `record_process_sample` uses it, which runs one at a time.
   mutable Option<std::chrono::steady_clock::time_point> last_process_sample;
-  // A sample that no batch had room for yet. Only `prepare` uses it.
-  mutable Option<DeploymentSample> unsent_sample;
+  // Process samples that no batch took yet. Only the batch loop and `prepare`
+  // use them, one at a time.
+  mutable std::deque<DeploymentSample> process_samples;
+  // Whether a run recorded an error since the batch loop last looked.
+  mutable Atomic<bool> urgent{false};
   mutable std::mutex requests_mutex;
   mutable std::deque<ServedRequest> requests;
   mutable std::mutex runs_mutex;
@@ -1005,6 +1159,14 @@ PlatformReporter::PlatformReporter(PlatformConnection connection,
 
 auto PlatformReporter::request(ServedRequest served) const -> void {
   state_->request(std::move(served));
+}
+
+auto PlatformReporter::sample_interval() const -> std::chrono::seconds {
+  return state_->uplink.sample_interval();
+}
+
+auto PlatformReporter::batch_interval() const -> std::chrono::seconds {
+  return state_->uplink.batch_interval();
 }
 
 auto PlatformReporter::run(StopFlag stop) const -> Task<void> {
@@ -1085,6 +1247,9 @@ auto PlatformProfiler::diagnostic(tenzir::diagnostic const& value,
     "{:016x}", tenzir::hash(sample.severity, sample.message, sample.rendered,
                             sample.notes, sample.annotations));
   state_->report->diagnostic(std::move(sample), dropped);
+  if (severity == TelemetrySeverity::error) {
+    state_->reporter.state_->urge();
+  }
 }
 
 auto PlatformProfiler::sample(

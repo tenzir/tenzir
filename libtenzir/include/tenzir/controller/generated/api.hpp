@@ -581,7 +581,7 @@ struct std::hash<tenzir::TelemetrySeconds> {
 namespace tenzir {
 
 /// What one run of a pipeline did since its previous sample. A running pipeline
-/// reports one about every second
+/// takes one every `sampleInterval` of the telemetry settings
 class PipelineSample {
 public:
   PipelineSample(PipelineId pipeline_id, TelemetryCount run, time window,
@@ -1071,10 +1071,10 @@ struct std::hash<tenzir::ServedRequest> {
 
 namespace tenzir {
 
-/// Everything a deployment reports in one second, for all its pipeline runs
-/// together. Each running pipeline has about one sample per batch. A deployment
-/// sends one batch a second, and more only where one would exceed 256 KiB or
-/// 10,000 rows of a kind
+/// Everything a deployment reports in one `batchInterval`, for all its pipeline
+/// runs together. Each running pipeline has about one sample per
+/// `sampleInterval` in it. A deployment sends one batch per `batchInterval`,
+/// and more only where one would exceed 256 KiB or 10,000 rows of a kind
 class Batch {
 public:
   Batch(Uuid boot, TelemetryCount seq, TelemetryCount dropped,
@@ -1117,6 +1117,82 @@ public:
 template <>
 struct std::hash<tenzir::Batch> {
   auto operator()(tenzir::Batch const& value) const -> std::size_t {
+    return tenzir::hash(value);
+  }
+};
+
+namespace tenzir {
+
+/// How often a deployment samples each pipeline run, at the boundaries of this
+/// many seconds since the epoch
+class TelemetryInterval {
+public:
+  static auto make(std::int64_t value) -> Result<TelemetryInterval, ParseError>;
+
+  auto value() const -> std::int64_t {
+    return value_;
+  }
+
+  friend auto operator==(TelemetryInterval const&, TelemetryInterval const&)
+    -> bool
+    = default;
+
+  template <class HashAlgorithm>
+  friend auto hash_append(HashAlgorithm& h, TelemetryInterval const& value)
+    -> void {
+    hash_append(h, value.value());
+  }
+
+private:
+  explicit TelemetryInterval(std::int64_t value) : value_{std::move(value)} {
+  }
+
+  std::int64_t value_;
+};
+
+template <>
+inline constexpr auto enable_default_formatter<TelemetryInterval> = true;
+
+} // namespace tenzir
+
+template <>
+struct std::hash<tenzir::TelemetryInterval> {
+  auto operator()(tenzir::TelemetryInterval const& value) const -> std::size_t {
+    return tenzir::hash(value);
+  }
+};
+
+namespace tenzir {
+
+/// How a deployment reports to the platform. A deployment asks for them
+/// whenever it connects to send telemetry, before it sends any
+class TelemetrySettings {
+public:
+  TelemetrySettings(TelemetryInterval sample_interval,
+                    TelemetryInterval batch_interval)
+    : sample_interval{std::move(sample_interval)},
+      batch_interval{std::move(batch_interval)} {
+  }
+
+  TelemetryInterval sample_interval;
+  TelemetryInterval batch_interval;
+
+  friend auto operator==(TelemetrySettings const&, TelemetrySettings const&)
+    -> bool
+    = default;
+
+  template <class HashAlgorithm>
+  friend auto hash_append(HashAlgorithm& h, TelemetrySettings const& value)
+    -> void {
+    hash_append(h, value.sample_interval, value.batch_interval);
+  }
+};
+
+} // namespace tenzir
+
+template <>
+struct std::hash<tenzir::TelemetrySettings> {
+  auto operator()(tenzir::TelemetrySettings const& value) const -> std::size_t {
     return tenzir::hash(value);
   }
 };
@@ -2850,8 +2926,28 @@ using PushTelemetryError
   = variant<TooLarge, InternalServerError, NotFound, ServiceUnavailable,
             Unauthorized, Unauthenticated, CredentialConflict, Validation>;
 
+/// `GET
+/// /api/organizations/:org/workspaces/:workspace/deployments/:deploymentId/telemetry/settings`
+/// How often the specified deployment samples its pipeline runs and sends
+/// telemetry batches. A deployment asks whenever it connects to send telemetry,
+/// before it sends any. Requires Deployment.readTelemetrySettings.
+class ReadTelemetrySettings {
+public:
+  explicit ReadTelemetrySettings(DeploymentPath path) : path{std::move(path)} {
+  }
+
+  DeploymentPath path;
+};
+
+using ReadTelemetrySettingsError
+  = variant<InternalServerError, NotFound, Unauthorized, Unauthenticated,
+            CredentialConflict, Validation>;
+
 auto call(Transport& transport, PushTelemetry request)
   -> Task<Result<void, variant<PushTelemetryError, CallError>>>;
+
+auto call(Transport& transport, ReadTelemetrySettings request) -> Task<
+  Result<TelemetrySettings, variant<ReadTelemetrySettingsError, CallError>>>;
 
 // ── IngestEndpoints (deployment → platform) ─────────────────────────────────
 
@@ -3277,6 +3373,10 @@ auto parse_traceparent(simdjson::dom::element value)
 auto parse_served_request(simdjson::dom::element value)
   -> Result<ServedRequest, ParseError>;
 auto parse_batch(simdjson::dom::element value) -> Result<Batch, ParseError>;
+auto parse_telemetry_interval(simdjson::dom::element value)
+  -> Result<TelemetryInterval, ParseError>;
+auto parse_telemetry_settings(simdjson::dom::element value)
+  -> Result<TelemetrySettings, ParseError>;
 auto parse_ingest_endpoint_name(simdjson::dom::element value)
   -> Result<IngestEndpointName, ParseError>;
 auto parse_attach_ingest_endpoint_path(simdjson::dom::element value)
@@ -3395,6 +3495,8 @@ auto write_json(EndpointName const& value, std::string& out) -> void;
 auto write_json(Traceparent const& value, std::string& out) -> void;
 auto write_json(ServedRequest const& value, std::string& out) -> void;
 auto write_json(Batch const& value, std::string& out) -> void;
+auto write_json(TelemetryInterval const& value, std::string& out) -> void;
+auto write_json(TelemetrySettings const& value, std::string& out) -> void;
 auto write_json(IngestEndpointName const& value, std::string& out) -> void;
 auto write_json(AttachIngestEndpointPath const& value, std::string& out)
   -> void;

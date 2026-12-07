@@ -7,6 +7,7 @@
 #include <tenzir/platform_profiler.hpp>
 #include <tenzir/source.hpp>
 
+#include <fmt/chrono.h>
 #include <folly/coro/BlockingWait.h>
 #include <folly/coro/Collect.h>
 #include <folly/coro/Sleep.h>
@@ -29,16 +30,37 @@ struct Sent {
   std::vector<Batch> batches;
   std::vector<std::size_t> sizes;
   std::vector<std::chrono::steady_clock::time_point> times;
+  /// Every request, as `METHOD path`, in the order they came.
+  std::vector<std::string> requests;
+};
+
+/// How a platform answers the question for the telemetry settings, one
+/// answer per attempt: a status, and the body of a 200.
+struct SettingsAnswer {
+  uint16_t status = 404;
+  std::string body = {};
 };
 
 class RecordingTransport final : public Transport {
 public:
   explicit RecordingTransport(std::shared_ptr<Sent> sent,
-                              std::vector<uint16_t> statuses = {})
-    : sent_{std::move(sent)}, statuses_{std::move(statuses)} {
+                              std::vector<uint16_t> statuses = {},
+                              std::vector<SettingsAnswer> settings = {})
+    : sent_{std::move(sent)},
+      statuses_{std::move(statuses)},
+      settings_{std::move(settings)} {
   }
   auto request(HttpRequest request)
     -> Task<Result<HttpResponse, RequestError>> override {
+    sent_->requests.push_back(
+      fmt::format("{} {}", request.method, request.path));
+    // A platform from before the settings answers 404, as by default here.
+    if (request.method == "GET") {
+      auto answer
+        = asked_ < settings_.size() ? settings_[asked_] : SettingsAnswer{};
+      ++asked_;
+      co_return HttpResponse{answer.status, std::move(answer.body)};
+    }
     auto document
       = api::Document::parse(request.body, "Batch").expect("valid JSON");
     sent_->batches.push_back(
@@ -57,6 +79,8 @@ public:
 private:
   std::shared_ptr<Sent> sent_;
   std::vector<uint16_t> statuses_;
+  std::vector<SettingsAnswer> settings_;
+  std::size_t asked_ = 0;
 };
 
 class SlowTransport final : public Transport {
@@ -84,8 +108,9 @@ public:
   }
   auto request(HttpRequest request)
     -> Task<Result<HttpResponse, RequestError>> override {
+    auto is_batch = request.method == "POST";
     auto response = co_await inner_.request(std::move(request));
-    if (not canceled_) {
+    if (is_batch and not canceled_) {
       canceled_ = true;
       throw folly::OperationCancelled{};
     }
@@ -113,6 +138,9 @@ public:
   }
   auto request(HttpRequest request)
     -> Task<Result<HttpResponse, RequestError>> override {
+    if (request.method == "GET") {
+      co_return HttpResponse{404, {}};
+    }
     *path_ = request.path;
     co_return HttpResponse{204, {}};
   }
@@ -121,10 +149,10 @@ private:
   std::shared_ptr<std::string> path_;
 };
 
-auto recording(std::shared_ptr<Sent> sent, std::vector<uint16_t> statuses = {})
-  -> PlatformReporter {
-  return PlatformReporter{known(),
-                          RecordingTransport{std::move(sent), statuses}};
+auto recording(std::shared_ptr<Sent> sent, std::vector<uint16_t> statuses = {},
+               std::vector<SettingsAnswer> settings = {}) -> PlatformReporter {
+  return PlatformReporter{known(), RecordingTransport{std::move(sent), statuses,
+                                                      std::move(settings)}};
 }
 
 /// Sends what `reporter` has pending, as its run does once stopped.
@@ -355,15 +383,16 @@ TEST("platform profiler merges the samples that do not fit, losing nothing") {
   auto sent = std::make_shared<Sent>();
   auto reporter = recording(sent);
   auto profiler = PlatformProfiler{reporter, "pipeline", 1};
+  auto const kept = PlatformProfiler::max_pending_samples;
+  auto const total = kept + 32;
   // Nothing batches in between, as when the uplink is full.
-  for (auto events = uint64_t{1}; events <= 40; ++events) {
+  for (auto events = uint64_t{1}; events <= total; ++events) {
     auto counters = std::vector{external(events)};
     profiler.sample(busy(), counters);
   }
   flush(reporter);
   REQUIRE_EQUAL(sent->batches.size(), 1u);
   auto const& samples = sent->batches[0].pipelines;
-  auto const kept = PlatformProfiler::max_pending_samples;
   REQUIRE_EQUAL(samples.size(), kept);
   auto events = int64_t{0};
   for (auto index = size_t{0}; index < samples.size(); ++index) {
@@ -372,12 +401,12 @@ TEST("platform profiler merges the samples that do not fit, losing nothing") {
       CHECK(samples[index - 1].window < samples[index].window);
     }
   }
-  CHECK_EQUAL(events, 40);
+  CHECK_EQUAL(events, static_cast<int64_t>(total));
   CHECK_EQUAL(sent->batches[0].dropped.value(), 0);
   // The last one covers all that came after the others, CPU time and its
   // interval alike, so that the rate stays what it was.
   auto const& merged = samples.back();
-  auto const covered = 40 - (kept - 1);
+  auto const covered = total - (kept - 1);
   CHECK_EQUAL(merged.meters->at(0).ingress_events.value(),
               static_cast<int64_t>(covered));
   REQUIRE(merged.cpu_seconds.is_some());
@@ -958,6 +987,170 @@ TEST("platform profiler points a user-defined operator's diagnostic at its "
   CHECK_EQUAL(reported.annotations[0].text, "called from here");
   CHECK_EQUAL(reported.annotations[0].begin.value(), 8);
   CHECK_EQUAL(reported.annotations[0].end.value(), 13);
+}
+
+} // namespace tenzir
+
+namespace tenzir {
+
+TEST("platform reporter asks for its settings before the first batch") {
+  auto sent = std::make_shared<Sent>();
+  auto reporter = recording(
+    sent, {},
+    {{.status = 200, .body = R"({"sampleInterval":2,"batchInterval":10})"}});
+  CHECK_EQUAL(reporter.sample_interval(), std::chrono::seconds{1});
+  CHECK_EQUAL(reporter.batch_interval(), std::chrono::seconds{1});
+  auto profiler = PlatformProfiler{reporter, "pipeline", 1};
+  profiler.transition("running");
+  flush(reporter);
+  auto const route
+    = std::string{"/organizations/00000000-0000-4000-8000-000000000001/"
+                  "workspaces/00000000-0000-4000-8000-000000000002/"
+                  "deployments/00000000-0000-4000-8000-000000000003/telemetry"};
+  REQUIRE_EQUAL(sent->requests.size(), 2u);
+  CHECK_EQUAL(sent->requests[0], "GET " + route + "/settings");
+  CHECK_EQUAL(sent->requests[1], "POST " + route);
+  CHECK_EQUAL(reporter.sample_interval(), std::chrono::seconds{2});
+  CHECK_EQUAL(reporter.batch_interval(), std::chrono::seconds{10});
+  // Once per connection, not per batch.
+  profiler.transition("finished");
+  flush(reporter);
+  REQUIRE_EQUAL(sent->requests.size(), 3u);
+  CHECK_EQUAL(sent->requests[2], "POST " + route);
+}
+
+TEST("platform reporter keeps a second where the platform cannot tell") {
+  // A platform from before the settings, and settings it cannot use.
+  for (auto answer : {
+         SettingsAnswer{},
+         SettingsAnswer{.status = 200, .body = "{}"},
+         SettingsAnswer{.status = 200,
+                        .body = R"({"sampleInterval":2,"batchInterval":3})"},
+         SettingsAnswer{.status = 200,
+                        .body = R"({"sampleInterval":1,"batchInterval":120})"},
+         SettingsAnswer{.status = 400},
+       }) {
+    auto sent = std::make_shared<Sent>();
+    auto reporter = recording(sent, {}, {answer});
+    auto profiler = PlatformProfiler{reporter, "pipeline", 1};
+    profiler.transition("running");
+    flush(reporter);
+    // It still sends, as it did before the platform could tell.
+    REQUIRE_EQUAL(sent->batches.size(), 1u);
+    CHECK_EQUAL(reporter.sample_interval(), std::chrono::seconds{1});
+    CHECK_EQUAL(reporter.batch_interval(), std::chrono::seconds{1});
+  }
+}
+
+TEST("platform reporter asks again before sending when the platform is "
+     "unavailable") {
+  auto sent = std::make_shared<Sent>();
+  auto reporter = recording(
+    sent, {},
+    {{.status = 503},
+     {.status = 200, .body = R"({"sampleInterval":1,"batchInterval":5})"}});
+  auto profiler = PlatformProfiler{reporter, "pipeline", 1};
+  profiler.transition("running");
+  flush(reporter);
+  REQUIRE_EQUAL(sent->requests.size(), 3u);
+  CHECK(sent->requests[0].starts_with("GET "));
+  CHECK(sent->requests[1].starts_with("GET "));
+  CHECK(sent->requests[2].starts_with("POST "));
+  CHECK_EQUAL(sent->batches.size(), 1u);
+  CHECK_EQUAL(reporter.batch_interval(), std::chrono::seconds{5});
+}
+
+TEST("platform reporter sends at the batch interval the platform asks for") {
+  auto sent = std::make_shared<Sent>();
+  auto reporter = recording(
+    sent, {},
+    {{.status = 200, .body = R"({"sampleInterval":1,"batchInterval":2})"}});
+  auto profiler = PlatformProfiler{reporter, "pipeline", 1};
+  auto stop = StopFlag{};
+  // A run samples at the start of each second for a while, as a pipeline
+  // does at a sample interval of a second.
+  auto sampling = [&]() -> Task<void> {
+    for (auto second = 0; second < 9; ++second) {
+      profiler.sample(busy());
+      auto now = time::clock::now();
+      auto boundary
+        = floor(now, std::chrono::seconds{1}) + std::chrono::seconds{1};
+      co_await folly::coro::sleep(
+        std::chrono::duration_cast<folly::HighResDuration>(boundary - now));
+    }
+    stop.request();
+  };
+  folly::coro::blockingWait(
+    folly::coro::collectAll(reporter.run(stop), sampling()));
+  CHECK_EQUAL(reporter.batch_interval(), std::chrono::seconds{2});
+  // Until the platform's answer takes, batches go out a second apart, which
+  // may be for a batch or two after it arrived, as the batch loop schedules
+  // the next one before it sends. From the first gap of two seconds on, they
+  // all keep it, but for the last one, which goes out when stopped.
+  auto settled = false;
+  auto checked = std::size_t{0};
+  for (auto i = std::size_t{1}; i + 1 < sent->times.size(); ++i) {
+    auto gap = std::chrono::duration_cast<std::chrono::milliseconds>(
+      sent->times[i] - sent->times[i - 1]);
+    if (not settled) {
+      settled = gap.count() >= 1900;
+      continue;
+    }
+    CHECK_GREATER_EQUAL(gap.count(), int64_t{1900});
+    ++checked;
+  }
+  CHECK_EQUAL(settled, true);
+  CHECK_GREATER_EQUAL(checked, 1u);
+  auto samples = std::size_t{0};
+  for (auto const& batch : sent->batches) {
+    samples += batch.pipelines.size();
+  }
+  CHECK_EQUAL(samples, 9u);
+}
+
+TEST("platform reporter sends an error at once rather than at the boundary") {
+  auto sent = std::make_shared<Sent>();
+  auto reporter = recording(
+    sent, {},
+    {{.status = 200, .body = R"({"sampleInterval":1,"batchInterval":30})"}});
+  auto profiler = PlatformProfiler{reporter, "pipeline", 1};
+  auto sources = SourceMap{};
+  auto stop = StopFlag{};
+  auto failing = [&]() -> Task<void> {
+    // Past the batches of the first seconds, which go out before the
+    // platform said, so that its batch interval of 30 seconds is in force.
+    co_await folly::coro::sleep(std::chrono::seconds{3});
+    // Well clear of the batch due half a second after the next boundary of
+    // 30 seconds, so that only the errors below can send one: just past it,
+    // when what follows would not end before it.
+    auto now = time::clock::now();
+    auto boundary
+      = floor(now, std::chrono::seconds{30}) + std::chrono::seconds{30};
+    if (boundary - now < std::chrono::seconds{6}) {
+      co_await folly::coro::sleep(
+        std::chrono::duration_cast<folly::HighResDuration>(
+          boundary + std::chrono::seconds{1} - now));
+    }
+    auto before = sent->batches.size();
+    // A warning waits for the boundary.
+    profiler.diagnostic(diagnostic{severity::warning, "slow"}, sources);
+    co_await folly::coro::sleep(std::chrono::milliseconds{1500});
+    CHECK_EQUAL(sent->batches.size(), before);
+    // An error does not, and a burst of them goes out together, at the next
+    // tick, along with the warning.
+    for (auto index = 0; index < 20; ++index) {
+      profiler.diagnostic(
+        diagnostic{severity::error, fmt::format("failed {}", index)}, sources);
+    }
+    co_await folly::coro::sleep(std::chrono::milliseconds{1500});
+    CHECK_EQUAL(sent->batches.size(), before + 1);
+    if (sent->batches.size() == before + 1) {
+      CHECK_EQUAL(sent->batches.back().diagnostics.size(), 21u);
+    }
+    stop.request();
+  };
+  folly::coro::blockingWait(
+    folly::coro::collectAll(reporter.run(stop), failing()));
 }
 
 } // namespace tenzir
