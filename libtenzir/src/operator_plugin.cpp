@@ -1102,7 +1102,7 @@ auto OperatorPlugin::describe_shared() const
   std::call_once(desc_init_flag_, [this] {
     auto desc = std::make_shared<Description>(describe());
     if (desc->name.empty()) {
-      desc->name = name();
+      desc->name = operator_name();
     }
     if (desc->docs.empty()) {
       // Names are flat because modules are reserved for packages, so the name

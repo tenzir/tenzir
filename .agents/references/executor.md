@@ -133,57 +133,49 @@ each input item. Guard `duration::max()` sentinels before time arithmetic.
 
 ### Metering
 
-A pipeline is metered where data enters and leaves it. An operator makes a
-`Meter` per kind of traffic with `ctx.make_meter(kind)` in `start`, keeps it as
-a member, and calls `meter.add(value)` where it measures. Every meter counts under the name of the
-operator that made it, so several readers or writers on one path each count
-what they handle. The types are in `<tenzir/pipeline_meters.hpp>`.
+The deployment meters the data that enters and leaves a pipeline. An operator
+whose input and output types differ meters, unless a subpipeline does it for
+the operator or the operator takes in no data from outside. Operators that keep
+their type, such as `where` or `compress_gzip`, do not meter. Neither do
+operators that the deployment does not offer, as listed in
+`deployment/src/operators/removed.cpp`.
 
-| `MeterKind`           | Meaning                                                 |
-| --------------------- | ------------------------------------------------------- |
-| `transport_bytes_in`  | Payload a source accepted, before decompressing it      |
-| `transport_bytes_out` | Bytes a sink handed on, after printing and compressing  |
-| `ingress_bytes`       | Bytes that external events were parsed from             |
-| `ingress_events`      | Events that came from outside the deployment            |
-| `egress_bytes`        | Bytes that events were printed as to leave              |
-| `egress_events`       | Events that left the deployment                         |
-| `internal_bytes_in`   | Bytes of events from within the deployment              |
-| `internal_events_in`  | Events from within the deployment, such as `subscribe`  |
-| `internal_bytes_out`  | Bytes of events that stay within the deployment         |
-| `internal_events_out` | Events that stay within, such as `publish`, `discard`   |
+| Operator                                             | Meters                                             |
+| ---------------------------------------------------- | -------------------------------------------------- |
+| Reader, such as `read_json`                          | `ingress_bytes` on input, `ingress_events` on push |
+| Writer, such as `write_json`                         | `egress_events` and `egress_bytes` on push         |
+| Transport, such as `from_s3`, `to_s3`, `from_http`   | `transport_bytes_in` or `transport_bytes_out`      |
+| Direct source or sink, such as `from_kafka`          | ingress or egress bytes and events, and transport  |
+| Local source without a wire, such as `files`         | `ingress_bytes` and `ingress_events`               |
+| Internal source or sink, such as `publish`           | the `internal_*` kinds                             |
+| Delegating operator, such as `each`, `read_auto`     | nothing, because its subpipeline meters            |
+| Operator that derives its output, such as `measure`  | nothing; state why in a comment                    |
 
-| Operator                              | Meters                                             |
-| ------------------------------------- | -------------------------------------------------- |
-| Reader, such as `read_json`           | `ingress_bytes` on input, `ingress_events` on push |
-| Writer, such as `write_json`          | `egress_events` and `egress_bytes` on push         |
-| Transport, such as `from_s3`, `to_s3` | `transport_bytes_in` or `transport_bytes_out`      |
-| Direct source or sink, `from_kafka`   | ingress or egress bytes and events, and the        |
-|                                       | transport bytes                                    |
-| Internal source or sink, `publish`    | the `internal_*` kinds                             |
+`MeterKind` in `<tenzir/pipeline_meters.hpp>` documents each kind.
 
-- A transport is an operator that moves bytes and leaves parsing or printing
-  to a subpipeline or to the operators next to it. It never meters ingress or
-  egress.
-- A direct source or sink parses or prints itself. It makes both an
-  `ingress_bytes` and a `transport_bytes_in` meter, or an `egress_bytes` and a
-  `transport_bytes_out` meter. Transport is the payload as it went over the
-  wire, such as before decompression, and equals the ingress or egress bytes
-  where the operator knows no other size. Internal traffic has no transport.
-- Count only data. Transport leaves out control, auth, and planning traffic,
-  acks, and rejected or failed requests and responses. Ingress leaves out
-  data that failed to parse or that a restore skips. Count after the push or
-  once the destination accepted the data; a sink's bytes are the messages it
-  sends, with the framing the destination expects. A source that can receive
-  the same data again counts the bytes of a batch after its push too, so that
-  the second delivery counts them once. Such data comes from a broker that
-  delivers unacknowledged messages again, as for `from_kafka` or
-  `from_amqp`, from a client that sends an unacknowledged batch again, as for
-  `accept_wef`, or from a restore that reads from a checkpoint again, as for
-  `from_amazon_kinesis`. A reader counts its input as it arrives, because
-  nothing sends that input again.
+- Make one `Meter` per kind with `ctx.make_meter(kind)` in `start`, or where
+  `start` sets up a helper that measures, and keep it as a member. Never make
+  one per measurement, and do not snapshot it. A `Meter` is cheap to copy and
+  thread-safe, so a library callback, a detached task, or a file read on
+  another thread captures a copy and adds to it directly.
+- Every meter counts under the name of the operator that made it, so several
+  readers or writers on one path each count what they handle.
+- A transport moves bytes and leaves parsing or printing to a subpipeline or to
+  the operators next to it. It never meters ingress or egress.
+- Transport bytes are the payload as it went over the wire: before
+  decompression for a source, and after printing and compression, with the
+  framing the destination expects, for a sink. A direct source or sink counts
+  its ingress or egress bytes as transport where it knows no other size.
+  Internal traffic and local sources have no transport.
+- Count only data that got through. Leave out control, auth, and planning
+  traffic, acks, rejected or failed requests and responses, and data that
+  failed to parse. A source counts after its push, and a sink once the
+  destination accepted the data. A source that can receive the same data
+  again, from a broker, a retrying client, or a restore, thereby counts it
+  once. A reader counts its input as it arrives.
 - Readers and writers wrap the push they are given in `IngressPush` or
-  `EgressPush` from `<tenzir/metered_push.hpp>`, so that every place that
-  pushes reports:
+  `EgressPush` from `<tenzir/metered_push.hpp>`, in every method that pushes,
+  including `process_task`, `finalize`, and `prepare_snapshot`:
 
   ```cpp
   auto start(OpCtx& ctx) -> Task<void> override {
@@ -200,25 +192,17 @@ what they handle. The types are in `<tenzir/pipeline_meters.hpp>`.
   }
   ```
 
-  Wrap in every method that pushes, including `process_task`, `finalize`,
-  and `prepare_snapshot`.
-
 - A reader of a `FileHandle` counts the bytes it reads by wrapping the file in
   `CountingFile` from `<tenzir/counting_file.hpp>`.
-- Use the real payload size where the operator has one. Where a client
-  library hides it, use `nova::estimate_bytes()` from
-  `<tenzir/nova/estimate.hpp>`. Do not use the `approx_*` functions, which
-  measure memory and depend on how the data is stored.
-- Make meters in `start`, or where `start` sets up a helper that measures,
-  never per measurement. Do not snapshot them. A `Meter` is cheap to copy and
-  thread-safe, so a library callback, a detached task, or a file read on
-  another thread captures a copy and adds to it directly.
-- Labels further identify a measurement. Pass a label of the operator, such
-  as a topic, to `make_meter`, where it replaces a label with the same key.
-  Pass labels that apply to a whole subpipeline, such as the peer of
-  a connection, to `spawn_sub` or `plan_and_spawn_sub`. Label only by values
-  with few distinct values per pipeline; label sets beyond a fixed number per
-  connector count unlabelled.
+- Use the real payload size where the operator has one. Where a client library
+  hides it, use `nova::estimate_bytes()` from `<tenzir/nova/estimate.hpp>`,
+  never the `approx_*` functions, which measure memory.
+- Labels further identify a measurement. Pass a label of the operator, such as
+  a topic, to `make_meter`, where it replaces a label with the same key. Pass
+  labels of a whole subpipeline, such as the peer of a connection, to
+  `spawn_sub` or `plan_and_spawn_sub`. Label only by values with few distinct
+  values per pipeline; label sets beyond a fixed number per operator count
+  unlabelled.
 
 ### Legacy counters
 

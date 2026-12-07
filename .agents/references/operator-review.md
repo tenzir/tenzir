@@ -10,18 +10,21 @@ Review TQL operators for correctness, resource handling, and executor behavior.
 - Is backpressure bounded and explicit?
 - Is snapshot state complete and bounded?
 - Are argument validation errors located at the right source span?
+- If the input and output types differ, does the operator meter, delegate
+  metering to a subpipeline, or state why it does not meter? See Metering in
+  `executor.md`.
 
 ## Shutdown behavior
 
 - What happens when the source reaches end-of-stream?
 - What happens when downstream completes early?
-- What happens on cancellation, such as CTRL-C?
+- What happens on cancellation, e.g when the pipeline is stopped?
 - Which object owns each resource, and where is it released?
 
 ## Source operators
 
-- In high-traffic mode, are buffers bounded?
-- In low-traffic mode, can a single event wait unnecessarily long before
+- In high-traffic scenarios, are buffers bounded?
+- In low-traffic scenarios, can a single event wait unnecessarily long before
   delivery?
 - Are external callbacks or helper tasks coordinated through queues or channels
   rather than mutating operator state directly?

@@ -1027,8 +1027,8 @@ public:
 
   /// Sets the operator name used in usage strings and diagnostics.
   ///
-  /// `OperatorPlugin` derives the name from the plugin name, so this is only
-  /// needed in combination with `OperatorArguments`.
+  /// `OperatorPlugin` derives the name from its `operator_name()`, so this is
+  /// only needed in combination with `OperatorArguments`.
   auto name(std::string name) -> void {
     desc_.name = std::move(name);
   }

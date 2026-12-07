@@ -4,7 +4,7 @@
 ╎
 ● dns_lookup
 ║
-● context::enrich
+● context_enrich
 ║
 ● python
 ║
