@@ -11,6 +11,7 @@
 #include "tenzir/box.hpp"
 #include "tenzir/option.hpp"
 #include "tenzir/proxy_settings.hpp"
+#include "tenzir/ref.hpp"
 
 #include <folly/coro/Task.h>
 #include <proxygen/lib/http/coro/HTTPSourceHolder.h>
@@ -18,11 +19,13 @@
 #include <proxygen/lib/http/coro/client/HTTPCoroConnector.h>
 
 #include <chrono>
+#include <memory>
 #include <string>
 #include <string_view>
 
 namespace folly {
 class EventBase;
+class SSLContext;
 } // namespace folly
 
 namespace proxygen {
@@ -41,6 +44,31 @@ struct HttpProxyRequestContext {
   HttpRequestTargetForm target_form = HttpRequestTargetForm::origin;
   Option<proxy_url> proxy = None{};
 };
+
+/// A session to a target, either direct or through a proxy, and how to send
+/// requests over it.
+struct HttpProxySession {
+  Ref<proxygen::coro::HTTPCoroSession> session;
+  HttpProxyRequestContext context;
+};
+
+/// Opens a session to `(host, port)` through `proxy`, or directly without one.
+///
+/// Unlike `make_http_proxy_request`, this takes the proxy from the caller
+/// rather than from the process-wide proxy settings, so the caller also
+/// decides what bypasses it. `proxy_ssl_context` is the TLS context for an
+/// `https://` proxy, and must expect the proxy's name; `nullptr` selects
+/// Proxygen's default context. The session is the caller's to drain.
+///
+/// See `make_http_proxy_request` for how the proxy is used.
+auto open_http_proxy_session(
+  folly::EventBase& evb, std::string host, uint16_t port,
+  Option<proxy_url> proxy,
+  std::shared_ptr<folly::SSLContext const> proxy_ssl_context,
+  proxygen::coro::HTTPCoroConnector::ConnectionParams direct_conn_params,
+  proxygen::coro::HTTPCoroConnector::SessionParams session_params,
+  std::chrono::milliseconds connect_timeout, bool target_is_secure)
+  -> folly::coro::Task<HttpProxySession>;
 
 class HttpProxyRequest {
 public:

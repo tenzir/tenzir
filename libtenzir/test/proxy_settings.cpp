@@ -338,3 +338,19 @@ TEST("invalid slash entries do not match as hostnames") {
   REQUIRE_EQUAL(initialize_proxy_settings(settings), caf::error{});
   CHECK(not bypass_proxy("internal/name"));
 }
+
+TEST("explicit no-proxy lists ignore the process-wide one") {
+  auto settings = caf::settings{};
+  caf::put(settings, "tenzir.no-proxy", std::string{"process.example"});
+  REQUIRE_EQUAL(initialize_proxy_settings(settings), caf::error{});
+  CHECK(not bypass_proxy("process.example", ""));
+  CHECK(bypass_proxy("platform.example", "platform.example,10.0.0.0/8"));
+  CHECK(bypass_proxy("api.platform.example", ".platform.example"));
+  CHECK(bypass_proxy("10.1.2.3", "platform.example,10.0.0.0/8"));
+  CHECK(not bypass_proxy("11.1.2.3", "platform.example,10.0.0.0/8"));
+  CHECK(bypass_proxy("anything.example", "*"));
+  // The loopback addresses bypass any proxy.
+  CHECK(bypass_proxy("localhost", ""));
+  CHECK(bypass_proxy("127.0.0.1", ""));
+  CHECK(bypass_proxy("[::1]", ""));
+}

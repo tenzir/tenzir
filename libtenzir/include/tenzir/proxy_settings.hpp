@@ -106,6 +106,10 @@ auto effective_no_proxy_for_target(std::string_view host) -> std::string;
 /// are stripped before comparison.
 auto bypass_proxy(std::string_view host) -> bool;
 
+/// Like `bypass_proxy` above, but matches `host` against `no_proxy` instead of
+/// the process-wide list. The loopback addresses always bypass.
+auto bypass_proxy(std::string_view host, std::string_view no_proxy) -> bool;
+
 /// Returns the resolved proxy URL when one is configured for `target_scheme`
 /// and `host` is not on the bypass list. `target_scheme` is the scheme of the
 /// outbound request, not the scheme of the proxy URL.

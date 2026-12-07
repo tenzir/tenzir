@@ -392,13 +392,15 @@ auto parse_no_proxy_entry(std::string_view entry) -> std::string_view {
 } // namespace
 
 auto bypass_proxy(std::string_view host) -> bool {
-  auto const& ps = get_proxy_settings();
+  return bypass_proxy(host, effective_no_proxy(get_proxy_settings()));
+}
+
+auto bypass_proxy(std::string_view host, std::string_view no_proxy) -> bool {
   auto normalized = canonicalize_host(host);
   if (is_loopback(normalized)) {
     return true;
   }
   auto host_address = to<ip>(normalized);
-  auto no_proxy = effective_no_proxy(ps);
   for (auto part : std::views::split(no_proxy, ',')) {
     auto raw = std::string_view{part.begin(), part.end()};
     auto entry = parse_no_proxy_entry(raw);

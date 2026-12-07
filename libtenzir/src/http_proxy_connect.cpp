@@ -10,7 +10,6 @@
 
 #include "tenzir/concept/parseable/tenzir/ip.hpp"
 #include "tenzir/concept/parseable/to.hpp"
-#include "tenzir/detail/assert.hpp"
 #include "tenzir/detail/base64.hpp"
 #include "tenzir/http.hpp"
 #include "tenzir/http_pool.hpp"
@@ -68,18 +67,16 @@ auto format_authority(std::string_view host, uint16_t port) -> std::string {
   return fmt::format("{}:{}", unbracketed_host, port);
 }
 
-struct HttpProxySession {
-  Option<Ref<proxygen::coro::HTTPCoroSession>> session = None{};
-  HttpProxyRequestContext context;
-};
+} // namespace
 
 auto open_http_proxy_session(
   folly::EventBase& evb, std::string host, uint16_t port,
+  Option<proxy_url> proxy,
+  std::shared_ptr<folly::SSLContext const> proxy_ssl_context,
   proxygen::coro::HTTPCoroConnector::ConnectionParams direct_conn_params,
   proxygen::coro::HTTPCoroConnector::SessionParams session_params,
   std::chrono::milliseconds connect_timeout, bool target_is_secure)
   -> folly::coro::Task<HttpProxySession> {
-  auto proxy = proxy_for_target(target_is_secure ? "https" : "http", host);
   if (not proxy) {
     // Direct path: resolve the target host and connect to it.
     auto addresses = co_await proxygen::coro::CoroDNSResolver::resolveHost(
@@ -102,7 +99,8 @@ auto open_http_proxy_session(
   // before any CONNECT request is sent. The CONNECT tunnel then
   // double-wraps with the target's own TLS if `direct_conn_params`
   // requested it.
-  auto proxy_secure = proxy->scheme == "https"
+  // With a context of the caller's, Proxygen's default one is not built.
+  auto proxy_secure = proxy->scheme == "https" and not proxy_ssl_context
                         ? proxygen::coro::HTTPClient::SecureTransportImpl::TLS
                         : proxygen::coro::HTTPClient::SecureTransportImpl::NONE;
   if (proxy_secure == proxygen::coro::HTTPClient::SecureTransportImpl::TLS) {
@@ -114,20 +112,27 @@ auto open_http_proxy_session(
   proxy_addr.setPort(proxy->port);
   auto proxy_conn_params
     = proxygen::coro::HTTPClient::getConnParams(proxy_secure, proxy->host);
-  if (proxy_conn_params.sslContext
-      and not set_expected_peer_name(*proxy_conn_params.sslContext,
-                                     proxy->host)) {
-    co_yield folly::coro::co_error(std::runtime_error{
-      fmt::format("invalid TLS server name `{}`", proxy->host)});
-  }
-  if (proxy_conn_params.sslContext) {
+  if (proxy->scheme == "https" and proxy_ssl_context) {
+    // The caller's context, which expects the proxy's name already.
+    proxy_conn_params.sslContext = std::move(proxy_ssl_context);
+    proxy_conn_params.serverName = proxy->host;
+  } else if (proxy_conn_params.sslContext) {
+    if (not set_expected_peer_name(*proxy_conn_params.sslContext,
+                                   proxy->host)) {
+      co_yield folly::coro::co_error(std::runtime_error{
+        fmt::format("invalid TLS server name `{}`", proxy->host)});
+    }
     record_peer_verification(*proxy_conn_params.sslContext, TlsPeer::proxy);
   }
+  // Without a tunnel, the requests go over the session to the proxy, so it
+  // takes the caller's session parameters.
   auto connected = co_await folly::coro::co_awaitTry(
     proxygen::coro::HTTPCoroConnector::connect(
       &evb, std::move(proxy_addr), connect_timeout,
       std::move(proxy_conn_params),
-      proxygen::coro::HTTPCoroConnector::defaultSessionParams()));
+      target_is_secure
+        ? proxygen::coro::HTTPCoroConnector::defaultSessionParams()
+        : session_params));
   if (connected.hasException()) {
     // Name the proxy certificate that failed verification instead of
     // reporting a generic connection failure that callers would retry.
@@ -170,8 +175,6 @@ auto open_http_proxy_session(
     },
   };
 }
-
-} // namespace
 
 struct HttpProxyRequest::State {
   State(proxygen::coro::HTTPCoroSession& session,
@@ -226,11 +229,12 @@ auto make_http_proxy_request(
   proxygen::coro::HTTPCoroConnector::SessionParams session_params,
   std::chrono::milliseconds connect_timeout, bool target_is_secure)
   -> folly::coro::Task<HttpProxyRequest> {
+  auto proxy = proxy_for_target(target_is_secure ? "https" : "http", host);
   auto connection = co_await open_http_proxy_session(
-    evb, std::move(host), port, std::move(direct_conn_params),
-    std::move(session_params), connect_timeout, target_is_secure);
-  TENZIR_ASSERT(connection.session);
-  auto& session = connection.session->get();
+    evb, std::move(host), port, std::move(proxy), nullptr,
+    std::move(direct_conn_params), std::move(session_params), connect_timeout,
+    target_is_secure);
+  auto& session = connection.session.get();
   auto holder = session.acquireKeepAlive();
   auto moved_to_request = false;
   SCOPE_EXIT {
