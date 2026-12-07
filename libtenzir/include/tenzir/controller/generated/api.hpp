@@ -2662,14 +2662,19 @@ public:
 /// it in the endpoint's region.
 class IngestUnavailableError {
 public:
-  IngestUnavailableError(std::string message, std::string region)
-    : message{std::move(message)}, region{std::move(region)} {
+  IngestUnavailableError(std::string message, std::string region,
+                         Option<std::string> cloud)
+    : message{std::move(message)},
+      region{std::move(region)},
+      cloud{std::move(cloud)} {
   }
 
   static constexpr auto status = std::uint16_t{400};
 
   std::string message;
   std::string region;
+  /// `cloud`, may be absent.
+  Option<std::string> cloud;
 };
 
 class InvalidConfiguration {

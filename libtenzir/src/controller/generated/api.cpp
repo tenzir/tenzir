@@ -313,16 +313,39 @@ auto parse_ingest_unavailable_error(simdjson::dom::element value)
   TRY(auto region_raw, api::field(object, "region", "IngestUnavailableError"));
   TRY(auto region, api::string_of(region_raw, "IngestUnavailableError.region"));
 
-  return IngestUnavailableError{std::move(message), std::move(region)};
+  auto cloud = Option<std::string>{None{}};
+  if (auto cloud_raw = api::optional_field(object, "cloud")) {
+    TRY(auto cloud_present,
+        api::string_of(*cloud_raw, "IngestUnavailableError.cloud"));
+    cloud = std::move(cloud_present);
+  }
+
+  return IngestUnavailableError{std::move(message), std::move(region),
+                                std::move(cloud)};
 }
 
 auto write_json(IngestUnavailableError const& value, std::string& out) -> void {
   out += '{';
   out += "\"_tag\":\"IngestUnavailable\"";
-  out += ",\"message\":";
+  auto field_separator = ",";
+  out += field_separator;
+  field_separator = ",";
+  out += "\"message\":";
   api::write_string(value.message, out);
-  out += ",\"region\":";
+  out += field_separator;
+  field_separator = ",";
+  out += "\"region\":";
   api::write_string(value.region, out);
+  if (value.cloud) {
+    out += field_separator;
+    field_separator = ",";
+    out += "\"cloud\":";
+    if (value.cloud) {
+      api::write_string(*value.cloud, out);
+    } else {
+      out += "null";
+    }
+  }
   out += '}';
 }
 

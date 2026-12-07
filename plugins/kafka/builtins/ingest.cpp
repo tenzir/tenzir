@@ -295,13 +295,18 @@ private:
       if (auto const* declared = try_as<AttachIngestEndpointError>(&error)) {
         if (auto const* unavailable
             = try_as<IngestUnavailableError>(declared)) {
+          // The cloud as well where the platform names it, as region names
+          // repeat across clouds.
+          auto location = unavailable->cloud
+                            ? fmt::format("`{}` in `{}`", unavailable->region,
+                                          *unavailable->cloud)
+                            : fmt::format("`{}`", unavailable->region);
           diagnostic::error("ingest endpoints are only available on "
                             "deployments that Tenzir hosts")
             .primary(args_.name)
-            .note("this deployment is self-hosted or runs outside `{}`",
-                  unavailable->region)
-            .hint("run the pipeline on a Tenzir-hosted deployment in `{}`",
-                  unavailable->region)
+            .note("this deployment is self-hosted or runs outside {}", location)
+            .hint("run the pipeline on a Tenzir-hosted deployment in {}",
+                  location)
             .docs("https://tenzir.com/docs/explanations/ingest-endpoints")
             .emit(ctx);
           co_return failure::promise();
