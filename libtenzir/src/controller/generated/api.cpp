@@ -1534,7 +1534,7 @@ auto IngestEndpointGroupName::make(std::string value)
                           "must be at most 255 characters long"}};
   }
   static constexpr auto source = std::string_view{
-    R"(^[A-Za-z0-9_-][A-Za-z0-9._-]*(\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$)"};
+    R"(^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[A-Za-z0-9_-][A-Za-z0-9._-]*(\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$)"};
   static auto const pattern = std::regex{source.begin(), source.end()};
   if (not std::regex_match(value, pattern)) {
     return Err{ParseError{"IngestEndpointGroupName",
@@ -1554,11 +1554,8 @@ auto parse_attach_ingest_endpoint_query(simdjson::dom::element value)
   -> Result<AttachIngestEndpointQuery, ParseError> {
   TRY(auto object, api::object_of(value, "AttachIngestEndpointQuery"));
 
-  auto group = Option<IngestEndpointGroupName>{None{}};
-  if (auto group_raw = api::optional_field(object, "group")) {
-    TRY(auto group_present, parse_ingest_endpoint_group_name(*group_raw));
-    group = std::move(group_present);
-  }
+  TRY(auto group_raw, api::field(object, "group", "AttachIngestEndpointQuery"));
+  TRY(auto group, parse_ingest_endpoint_group_name(group_raw));
 
   return AttachIngestEndpointQuery{std::move(group)};
 }
@@ -3172,17 +3169,8 @@ auto write_json(IngestEndpointGroupName const& value, std::string& out)
 auto write_json(AttachIngestEndpointQuery const& value, std::string& out)
   -> void {
   out += '{';
-  auto field_separator = "";
-  if (value.group) {
-    out += field_separator;
-    field_separator = ",";
-    out += "\"group\":";
-    if (value.group) {
-      write_json(*value.group, out);
-    } else {
-      out += "null";
-    }
-  }
+  out += "\"group\":";
+  write_json(value.group, out);
   out += '}';
 }
 
@@ -4290,11 +4278,9 @@ auto call(Transport& transport, AttachIngestEndpoint request)
                           api::encode_segment(request.path.workspace),
                           api::encode_segment(request.path.deployment_id),
                           api::encode_segment(request.path.name.to_string()));
-  if (request.query.group) {
-    path += path.contains('?') ? '&' : '?';
-    path += "group=";
-    path += api::encode_segment((*request.query.group).to_string());
-  }
+  path += path.contains('?') ? '&' : '?';
+  path += "group=";
+  path += api::encode_segment(request.query.group.to_string());
   auto body = std::string{};
   CO_TRY(auto response, (co_await transport.request(HttpRequest{
                            "POST", std::move(path), std::move(body)}))
@@ -4354,21 +4340,21 @@ auto call(Transport& transport, AttachIngestEndpoint request)
                  .map_err(as_response_error(response.status, response_body)));
         co_return Err{std::move(error)};
       }
-      if (tag == "CredentialConflict") {
-        CO_TRY(auto document,
-               api::Document::parse(response_body, "CredentialConflict")
-                 .map_err(as_response_error(response.status, response_body)));
-        CO_TRY(auto error,
-               parse_credential_conflict(document.root())
-                 .map_err(as_response_error(response.status, response_body)));
-        co_return Err{std::move(error)};
-      }
       if (tag == "Validation") {
         CO_TRY(auto document,
                api::Document::parse(response_body, "Validation")
                  .map_err(as_response_error(response.status, response_body)));
         CO_TRY(auto error,
                parse_validation(document.root())
+                 .map_err(as_response_error(response.status, response_body)));
+        co_return Err{std::move(error)};
+      }
+      if (tag == "CredentialConflict") {
+        CO_TRY(auto document,
+               api::Document::parse(response_body, "CredentialConflict")
+                 .map_err(as_response_error(response.status, response_body)));
+        CO_TRY(auto error,
+               parse_credential_conflict(document.root())
                  .map_err(as_response_error(response.status, response_body)));
         co_return Err{std::move(error)};
       }

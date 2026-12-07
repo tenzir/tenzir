@@ -269,21 +269,24 @@ private:
     TENZIR_ASSERT(name.is_ok());
     // Each pipeline reads in a group of its own, so that the pipelines of a
     // deployment do not split the events between them.
-    auto group = Option<IngestEndpointGroupName>{};
-    if (auto pipeline = ctx.pipeline()) {
-      auto made = IngestEndpointGroupName::make(
-        fmt::format("{}/{}", deployment.deployment_id, pipeline->id));
-      if (made.is_err()) {
-        diagnostic::error("cannot derive a consumer group from pipeline "
-                          "`{}`: {}",
-                          pipeline->id, std::move(made).unwrap_err().reason)
-          .primary(args_.name)
-          .hint("give the pipeline a shorter path")
-          .emit(ctx);
-        co_return failure::promise();
-      }
-      group = std::move(made).unwrap();
+    auto pipeline = ctx.pipeline();
+    if (not pipeline) {
+      diagnostic::error("`ingest` requires a pipeline that the deployment runs")
+        .primary(args_.name)
+        .emit(ctx);
+      co_return failure::promise();
     }
+    auto made = IngestEndpointGroupName::make(
+      fmt::format("{}/{}", deployment.deployment_id, pipeline->id));
+    if (made.is_err()) {
+      diagnostic::error("cannot derive a consumer group from pipeline `{}`: {}",
+                        pipeline->id, std::move(made).unwrap_err().reason)
+        .primary(args_.name)
+        .hint("give the pipeline a shorter path")
+        .emit(ctx);
+      co_return failure::promise();
+    }
+    auto group = std::move(made).unwrap();
     auto attached = co_await call(
       *api, AttachIngestEndpoint{
               AttachIngestEndpointPath{

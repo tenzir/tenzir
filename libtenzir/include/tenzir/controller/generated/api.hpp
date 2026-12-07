@@ -1281,9 +1281,10 @@ struct std::hash<tenzir::AttachIngestEndpointPath> {
 
 namespace tenzir {
 
-/// A consumer group that readers of an endpoint share, so that each event
-/// reaches only one of them Values must match
-/// `^[A-Za-z0-9_-][A-Za-z0-9._-]*(\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$`.
+/// The consumer group a pipeline reads an endpoint in: the id of the deployment
+/// that runs it, a slash, and the id of the pipeline, so that every pipeline
+/// sees every event Values must match
+/// `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[A-Za-z0-9_-][A-Za-z0-9._-]*(\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$`.
 class IngestEndpointGroupName {
 public:
   static auto make(std::string value)
@@ -1329,12 +1330,11 @@ namespace tenzir {
 
 class AttachIngestEndpointQuery {
 public:
-  explicit AttachIngestEndpointQuery(Option<IngestEndpointGroupName> group)
+  explicit AttachIngestEndpointQuery(IngestEndpointGroupName group)
     : group{std::move(group)} {
   }
 
-  /// `group`, may be absent.
-  Option<IngestEndpointGroupName> group;
+  IngestEndpointGroupName group;
 
   friend auto
   operator==(AttachIngestEndpointQuery const&, AttachIngestEndpointQuery const&)
@@ -2957,12 +2957,12 @@ auto call(Transport& transport, ReadTelemetrySettings request) -> Task<
 /// an eligible ingest endpoint in its organization. Requires
 /// IngestEndpointAttachment.attach on the named deployment/endpoint pair. The
 /// credentials may read only that topic in the endpoint's consumer groups.
-/// Attaching again replaces only the named deployment's password. Without
-/// `group`, the deployment reads in a group of its own and sees every event;
-/// deployments that name the same group share it, and each event reaches one of
-/// them. Returns 400 `IngestUnavailable` if Tenzir does not host the target
-/// deployment in the endpoint's region. Missing or unreadable endpoints return
-/// 404.
+/// Attaching again replaces only the named deployment's password. Each pipeline
+/// reads in a `group` of its own, the id of the deployment, a slash, and the id
+/// of the pipeline, so that every pipeline sees every event; a group of another
+/// deployment returns 400. Returns 400 `IngestUnavailable` if Tenzir does not
+/// host the target deployment in the endpoint's region. Missing or unreadable
+/// endpoints return 404.
 class AttachIngestEndpoint {
 public:
   AttachIngestEndpoint(AttachIngestEndpointPath path,
@@ -2976,8 +2976,8 @@ public:
 
 using AttachIngestEndpointError
   = variant<InternalServerError, NotFound, ServiceUnavailable, Unauthorized,
-            IngestUnavailableError, Unauthenticated, CredentialConflict,
-            Validation>;
+            IngestUnavailableError, Validation, Unauthenticated,
+            CredentialConflict>;
 
 auto call(Transport& transport, AttachIngestEndpoint request)
   -> Task<Result<IngestEndpointAttachment,
