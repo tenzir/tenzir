@@ -1,0 +1,5 @@
+from {metadata: {version: "1.5.0"}, class_uid: 1007,
+      process: {pid: 42, cmd_line: true},
+      actor: {process: {pid: 1.25, cmd_line: ""}}}
+this = ocsf_populate_observables(this, ["Process ID", "Command Line"])
+select observables

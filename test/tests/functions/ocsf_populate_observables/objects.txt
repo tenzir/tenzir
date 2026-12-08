@@ -1,0 +1,17 @@
+{
+  event: {
+    observables: [
+      {
+        name: "process",
+        type_id: 25,
+        note: "keep",
+      },
+      {
+        name: "process.cmd_line",
+        type_id: 13,
+        value: "example",
+        type: "Command Line",
+      },
+    ],
+  },
+}

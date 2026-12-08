@@ -1,0 +1,9 @@
+from {event: {
+  metadata: {version: "1.9.0"},
+  class_uid: 1009,
+  device: {ip: "192.0.2.1"},
+  script: {script_content: {value: "echo hi"}},
+}}
+ip = event.ocsf_populate_observables(["IP Address"]).observables
+script = event.ocsf_populate_observables(["Script Content"]).observables
+select ip, script

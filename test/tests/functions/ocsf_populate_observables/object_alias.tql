@@ -1,0 +1,5 @@
+---
+error: true
+---
+from {}
+this = ocsf_populate_observables(this, ["email_object"])

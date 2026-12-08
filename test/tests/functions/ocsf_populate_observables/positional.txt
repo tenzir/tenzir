@@ -1,0 +1,10 @@
+{
+  observables: [
+    {
+      name: "process.pid",
+      type_id: 15,
+      value: "42",
+      type: "Process ID",
+    },
+  ],
+}

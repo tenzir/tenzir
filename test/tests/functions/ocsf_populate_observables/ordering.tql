@@ -1,0 +1,8 @@
+from {metadata: {version: "1.5.0"}, class_uid: 4001,
+      src_endpoint: {ip: "192.0.2.1", hostname: "a.example"},
+      dst_endpoint: {hostname: "b.example", ip: "192.0.2.2"}},
+     {class_uid: 4001, metadata: {version: "1.5.0"},
+      dst_endpoint: {ip: "192.0.2.2", hostname: "b.example"},
+      src_endpoint: {hostname: "a.example", ip: "192.0.2.1"}}
+this = ocsf_populate_observables(this)
+select observables

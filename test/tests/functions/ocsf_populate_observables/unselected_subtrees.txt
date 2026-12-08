@@ -1,0 +1,20 @@
+{
+  observables: [
+    {
+      name: "src_endpoint.ip",
+      type_id: 2,
+      value: "192.0.2.1",
+      type: "IP Address",
+    },
+  ],
+  src_endpoint: {
+    ip: 192.0.2.1,
+    os: 42,
+    port: {
+      unexpected: "record",
+    },
+    owner: {
+      email_addr: "alice@example.org",
+    },
+  },
+}

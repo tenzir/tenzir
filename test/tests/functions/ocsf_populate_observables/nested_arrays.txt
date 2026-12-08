@@ -1,0 +1,40 @@
+{
+  observables: [
+    {
+      name: "malware[0].files[0].hashes[0].value",
+      type_id: 8,
+      value: "abc",
+      type: "Hash",
+    },
+    {
+      name: "malware[0].files[0].hashes[1].value",
+      type_id: 8,
+      value: "def",
+      type: "Hash",
+    },
+    {
+      name: "malware[0].files[1].hashes[0].value",
+      type_id: 8,
+      value: "ghi",
+      type: "Hash",
+    },
+    {
+      name: "osint[0].email.to[0]",
+      type_id: 5,
+      value: "a@example.org",
+      type: "Email Address",
+    },
+    {
+      name: "osint[0].email.to[1]",
+      type_id: 5,
+      value: "b@example.org",
+      type: "Email Address",
+    },
+    {
+      name: "osint[1].email.to[0]",
+      type_id: 5,
+      value: "c@example.org",
+      type: "Email Address",
+    },
+  ],
+}

@@ -204,7 +204,7 @@ type _ocsf.v1_1_0.object.container = record{
   size: int64 #recommended,
   tag: string #optional,
   uid: string #recommended,
-} #at_least_one=uid|name
+} #observable=27 #at_least_one=uid|name
 
 // The Common Vulnerabilities and Exposures (CVE) object represents publicly
 // disclosed cybersecurity vulnerabilities defined in CVE Program catalog (<a
@@ -216,7 +216,7 @@ type _ocsf.v1_1_0.object.cve = record{
   cvss: list<_ocsf.v1_1_0.object.cvss> #recommended,
   cwe: _ocsf.v1_1_0.object.cwe #optional,
   cwe_uid: string #optional,
-  cwe_url: string #optional,
+  cwe_url: string #optional #observable=6,
   desc: string #optional,
   epss: _ocsf.v1_1_0.object.epss #optional,
   modified_time: time #epochtime #optional,
@@ -248,7 +248,7 @@ type _ocsf.v1_1_0.object.cvss = record{
 // Enumeration (CWE)</a> catalog.
 type _ocsf.v1_1_0.object.cwe = record{
   caption: string #optional,
-  src_url: string #optional,
+  src_url: string #optional #observable=6,
   uid: string #required,
 }
 
@@ -313,7 +313,7 @@ type _ocsf.v1_1_0.object.device = record{
   first_seen_time: time #epochtime #optional,
   first_seen_time_dt: time #optional #profile=datetime,
   groups: list<_ocsf.v1_1_0.object.group> #optional,
-  hostname: string #recommended,
+  hostname: string #recommended #observable=1,
   hw_info: _ocsf.v1_1_0.object.device_hw_info #optional,
   hypervisor: string #optional,
   image: _ocsf.v1_1_0.object.image #optional,
@@ -321,7 +321,7 @@ type _ocsf.v1_1_0.object.device = record{
   instance_uid: string #recommended,
   interface_name: string #recommended,
   interface_uid: string #recommended,
-  ip: ip #recommended,
+  ip: ip #recommended #observable=2,
   is_compliant: bool #optional,
   is_managed: bool #optional,
   is_personal: bool #optional,
@@ -329,7 +329,7 @@ type _ocsf.v1_1_0.object.device = record{
   last_seen_time: time #epochtime #optional,
   last_seen_time_dt: time #optional #profile=datetime,
   location: _ocsf.v1_1_0.object.location #optional,
-  mac: string #optional,
+  mac: string #optional #observable=3,
   modified_time: time #epochtime #optional,
   modified_time_dt: time #optional #profile=datetime,
   name: string #recommended,
@@ -350,7 +350,7 @@ type _ocsf.v1_1_0.object.device = record{
   vlan_uid: string #optional,
   vpc_uid: string #optional,
   zone: string #optional,
-} #at_least_one=ip|uid|name|hostname|instance_uid|interface_uid|interface_name
+} #observable=20 #at_least_one=ip|uid|name|hostname|instance_uid|interface_uid|interface_name
 
 // The Device Hardware Information object contains details and specifications of
 // the physical components that make up a device. This information provides an
@@ -417,7 +417,7 @@ type _ocsf.v1_1_0.object.dns_answer = record{
 // act/d3f:DNSLookup/'>d3f:DNSLookup</a>.
 type _ocsf.v1_1_0.object.dns_query = record{
   class: string #recommended,
-  hostname: string #required,
+  hostname: string #required #observable=1,
   opcode: string #optional,
   opcode_id: int64 #recommended,
   packet_uid: int64 #recommended,
@@ -428,20 +428,20 @@ type _ocsf.v1_1_0.object.dns_query = record{
 // direction. Defined by D3FEND <a target='_blank'
 // href='https://d3fend.mitre.org/dao/artifact/d3f:Email/'>d3f:Email</a>.
 type _ocsf.v1_1_0.object.email = record{
-  cc: list<string> #optional,
-  delivered_to: string #optional,
-  from: string #required,
+  cc: list<string> #optional #observable=5,
+  delivered_to: string #optional #observable=5,
+  from: string #required #observable=5,
   message_uid: string #recommended,
   raw_header: string #optional,
-  reply_to: string #recommended,
+  reply_to: string #recommended #observable=5,
   size: int64 #recommended,
-  smtp_from: string #recommended,
-  smtp_to: list<string> #recommended,
+  smtp_from: string #recommended #observable=5,
+  smtp_to: list<string> #recommended #observable=5,
   subject: string #optional,
-  to: list<string> #required,
+  to: list<string> #required #observable=5,
   uid: string #recommended,
-  x_originating_ip: list<ip> #optional,
-}
+  x_originating_ip: list<ip> #optional #observable=2,
+} #observable=22
 
 // The Email Authentication object describes the Sender Policy Framework (SPF),
 // DomainKeys Identified Mail (DKIM) and Domain-based Message Authentication,
@@ -465,14 +465,14 @@ type _ocsf.v1_1_0.object.email_auth = record{
 type _ocsf.v1_1_0.object.endpoint = record{
   container: _ocsf.v1_1_0.object.container #recommended #profile=container,
   domain: string #optional,
-  hostname: string #recommended,
+  hostname: string #recommended #observable=1,
   hw_info: _ocsf.v1_1_0.object.device_hw_info #optional,
   instance_uid: string #recommended,
   interface_name: string #recommended,
   interface_uid: string #recommended,
-  ip: ip #recommended,
+  ip: ip #recommended #observable=2,
   location: _ocsf.v1_1_0.object.location #optional,
-  mac: string #optional,
+  mac: string #optional #observable=3,
   name: string #recommended,
   namespace_pid: int64 #recommended #profile=container,
   os: _ocsf.v1_1_0.object.os #optional,
@@ -483,7 +483,7 @@ type _ocsf.v1_1_0.object.endpoint = record{
   vlan_uid: string #optional,
   vpc_uid: string #optional,
   zone: string #optional,
-} #at_least_one=ip|uid|name|hostname|instance_uid|interface_uid|interface_name
+} #observable=20 #at_least_one=ip|uid|name|hostname|instance_uid|interface_uid|interface_name
 
 // The Endpoint Connection object contains information detailing a connection
 // attempt to an endpoint.
@@ -574,7 +574,7 @@ type _ocsf.v1_1_0.object.file = record{
   modified_time: time #epochtime #optional,
   modified_time_dt: time #optional #profile=datetime,
   modifier: _ocsf.v1_1_0.object.user #optional,
-  name: string #required,
+  name: string #required #observable=7,
   owner: _ocsf.v1_1_0.object.user #optional,
   parent_folder: string #optional,
   path: string #recommended,
@@ -587,7 +587,7 @@ type _ocsf.v1_1_0.object.file = record{
   uid: string #optional,
   version: string #optional,
   xattributes: null #variant #must_be_record #optional,
-}
+} #observable=24
 
 // The Finding object describes metadata related to a security finding generated
 // by a security tool or system.
@@ -604,7 +604,7 @@ type _ocsf.v1_1_0.object.finding = record{
   product_uid: string #optional,
   related_events: list<_ocsf.v1_1_0.object.related_event> #optional,
   remediation: _ocsf.v1_1_0.object.remediation #optional,
-  src_url: string #optional,
+  src_url: string #optional #observable=6,
   supporting_data: null #variant #optional,
   title: string #required,
   types: list<string> #optional,
@@ -630,7 +630,7 @@ type _ocsf.v1_1_0.object.finding_info = record{
   product_uid: string #optional,
   related_analytics: list<_ocsf.v1_1_0.object.analytic> #optional,
   related_events: list<_ocsf.v1_1_0.object.related_event> #optional,
-  src_url: string #optional,
+  src_url: string #optional #observable=6,
   title: string #required,
   types: list<string> #optional,
   uid: string #required,
@@ -644,8 +644,8 @@ type _ocsf.v1_1_0.object.finding_info = record{
 type _ocsf.v1_1_0.object.fingerprint = record{
   algorithm: string #optional,
   algorithm_id: int64 #required #enum=4843b192 #sibling=algorithm,
-  value: string #required,
-}
+  value: string #required #observable=8,
+} #observable=30
 
 // The Firewall Rule object represents a specific rule within a firewall policy
 // or event. It contains information about a rule's configuration, properties,
@@ -731,7 +731,7 @@ type _ocsf.v1_1_0.object.http_request = record{
   url: _ocsf.v1_1_0.object.url #recommended,
   user_agent: string #recommended,
   version: string #recommended,
-  x_forwarded_for: list<ip> #optional,
+  x_forwarded_for: list<ip> #optional #observable=2,
 }
 
 // The HTTP Response object contains detailed information about the response
@@ -800,7 +800,7 @@ type _ocsf.v1_1_0.object.kb_article = record{
   product: _ocsf.v1_1_0.object.product #optional,
   severity: string #recommended,
   size: int64 #optional,
-  src_url: string #optional,
+  src_url: string #optional #observable=6,
   title: string #recommended,
   uid: string #required,
 }
@@ -856,7 +856,7 @@ type _ocsf.v1_1_0.object.ldap_person_nonrecursive = record{
   created_time_dt: time #optional #profile=datetime,
   deleted_time: time #epochtime #optional,
   deleted_time_dt: time #optional #profile=datetime,
-  email_addrs: list<string> #optional,
+  email_addrs: list<string> #optional #observable=5,
   employee_uid: string #optional,
   given_name: string #optional,
   hire_time: time #epochtime #optional,
@@ -883,7 +883,7 @@ type _ocsf.v1_1_0.object.ldap_person = record{
   created_time_dt: time #optional #profile=datetime,
   deleted_time: time #epochtime #optional,
   deleted_time_dt: time #optional #profile=datetime,
-  email_addrs: list<string> #optional,
+  email_addrs: list<string> #optional #observable=5,
   employee_uid: string #optional,
   given_name: string #optional,
   hire_time: time #epochtime #optional,
@@ -934,7 +934,7 @@ type _ocsf.v1_1_0.object.location = record{
   postal_code: string #optional,
   provider: string #optional,
   region: string #optional,
-} #at_least_one=coordinates|city|country|postal_code|region
+} #observable=26 #at_least_one=coordinates|city|country|postal_code|region
 
 // The Logger object represents the device and product where events are stored
 // with times for receipt and transmission.  This may be at the source device
@@ -1047,15 +1047,15 @@ type _ocsf.v1_1_0.object.network_connection_info = record{
 type _ocsf.v1_1_0.object.network_endpoint = record{
   container: _ocsf.v1_1_0.object.container #recommended #profile=container,
   domain: string #optional,
-  hostname: string #recommended,
+  hostname: string #recommended #observable=1,
   hw_info: _ocsf.v1_1_0.object.device_hw_info #optional,
   instance_uid: string #recommended,
   interface_name: string #recommended,
   interface_uid: string #recommended,
-  intermediate_ips: list<ip> #optional,
-  ip: ip #recommended,
+  intermediate_ips: list<ip> #optional #observable=2,
+  ip: ip #recommended #observable=2,
   location: _ocsf.v1_1_0.object.location #optional,
-  mac: string #optional,
+  mac: string #optional #observable=3,
   name: string #recommended,
   namespace_pid: int64 #recommended #profile=container,
   os: _ocsf.v1_1_0.object.os #optional,
@@ -1069,14 +1069,14 @@ type _ocsf.v1_1_0.object.network_endpoint = record{
   vlan_uid: string #optional,
   vpc_uid: string #optional,
   zone: string #optional,
-} #at_least_one=ip|uid|name|hostname|svc_name|instance_uid|interface_uid|interface_name
+} #observable=20 #at_least_one=ip|uid|name|hostname|svc_name|instance_uid|interface_uid|interface_name
 
 // The Network Interface object describes the type and associated attributes of
 // a network interface.
 type _ocsf.v1_1_0.object.network_interface = record{
-  hostname: string #recommended,
-  ip: ip #recommended,
-  mac: string #recommended,
+  hostname: string #recommended #observable=1,
+  ip: ip #recommended #observable=2,
+  mac: string #recommended #observable=3,
   name: string #recommended,
   namespace: string #optional,
   subnet_prefix: int64 #optional,
@@ -1092,15 +1092,15 @@ type _ocsf.v1_1_0.object.network_interface = record{
 type _ocsf.v1_1_0.object.network_proxy_nonrecursive = record{
   container: _ocsf.v1_1_0.object.container #recommended #profile=container,
   domain: string #optional,
-  hostname: string #recommended,
+  hostname: string #recommended #observable=1,
   hw_info: _ocsf.v1_1_0.object.device_hw_info #optional,
   instance_uid: string #recommended,
   interface_name: string #recommended,
   interface_uid: string #recommended,
-  intermediate_ips: list<ip> #optional,
-  ip: ip #recommended,
+  intermediate_ips: list<ip> #optional #observable=2,
+  ip: ip #recommended #observable=2,
   location: _ocsf.v1_1_0.object.location #optional,
-  mac: string #optional,
+  mac: string #optional #observable=3,
   name: string #recommended,
   namespace_pid: int64 #recommended #profile=container,
   os: _ocsf.v1_1_0.object.os #optional,
@@ -1113,7 +1113,7 @@ type _ocsf.v1_1_0.object.network_proxy_nonrecursive = record{
   vlan_uid: string #optional,
   vpc_uid: string #optional,
   zone: string #optional,
-} #at_least_one=ip|uid|name|hostname|svc_name|instance_uid|interface_uid|interface_name
+} #observable=20 #at_least_one=ip|uid|name|hostname|svc_name|instance_uid|interface_uid|interface_name
 
 // The network proxy endpoint object describes a proxy server, which acts as an
 // intermediary between a client requesting a resource and the server providing
@@ -1122,15 +1122,15 @@ type _ocsf.v1_1_0.object.network_proxy_nonrecursive = record{
 type _ocsf.v1_1_0.object.network_proxy = record{
   container: _ocsf.v1_1_0.object.container #recommended #profile=container,
   domain: string #optional,
-  hostname: string #recommended,
+  hostname: string #recommended #observable=1,
   hw_info: _ocsf.v1_1_0.object.device_hw_info #optional,
   instance_uid: string #recommended,
   interface_name: string #recommended,
   interface_uid: string #recommended,
-  intermediate_ips: list<ip> #optional,
-  ip: ip #recommended,
+  intermediate_ips: list<ip> #optional #observable=2,
+  ip: ip #recommended #observable=2,
   location: _ocsf.v1_1_0.object.location #optional,
-  mac: string #optional,
+  mac: string #optional #observable=3,
   name: string #recommended,
   namespace_pid: int64 #recommended #profile=container,
   os: _ocsf.v1_1_0.object.os #optional,
@@ -1144,7 +1144,7 @@ type _ocsf.v1_1_0.object.network_proxy = record{
   vlan_uid: string #optional,
   vpc_uid: string #optional,
   zone: string #optional,
-} #at_least_one=ip|uid|name|hostname|svc_name|instance_uid|interface_uid|interface_name
+} #observable=20 #at_least_one=ip|uid|name|hostname|svc_name|instance_uid|interface_uid|interface_name
 
 // The Network Traffic object describes characteristics of network traffic.
 // Network traffic refers to data moving across a network at a given point of
@@ -1258,7 +1258,7 @@ type _ocsf.v1_1_0.object.process_nonrecursive = record{
   integrity_id: int64 #optional #enum=18f0f537 #sibling=integrity,
   lineage: list<string> #optional,
   loaded_modules: list<string> #optional,
-  name: string #recommended,
+  name: string #recommended #observable=9,
   namespace_pid: int64 #recommended #profile=container,
   pid: int64 #recommended,
   sandbox: string #optional,
@@ -1269,7 +1269,7 @@ type _ocsf.v1_1_0.object.process_nonrecursive = record{
   uid: string #recommended,
   user: _ocsf.v1_1_0.object.user #recommended,
   xattributes: null #variant #must_be_record #optional,
-} #at_least_one=pid|uid
+} #observable=25 #at_least_one=pid|uid
 
 // The Process object describes a running instance of a launched program.
 // Defined by D3FEND <a target='_blank'
@@ -1288,7 +1288,7 @@ type _ocsf.v1_1_0.object.process = record{
   integrity_id: int64 #optional #enum=18f0f537 #sibling=integrity,
   lineage: list<string> #optional,
   loaded_modules: list<string> #optional,
-  name: string #recommended,
+  name: string #recommended #observable=9,
   namespace_pid: int64 #recommended #profile=container,
   parent_process: _ocsf.v1_1_0.object.process_nonrecursive #recommended,
   pid: int64 #recommended,
@@ -1300,7 +1300,7 @@ type _ocsf.v1_1_0.object.process = record{
   uid: string #recommended,
   user: _ocsf.v1_1_0.object.user #recommended,
   xattributes: null #variant #must_be_record #optional,
-} #at_least_one=pid|uid
+} #observable=25 #at_least_one=pid|uid
 
 // The Product object describes characteristics of a software product.
 type _ocsf.v1_1_0.object.product = record{
@@ -1310,7 +1310,7 @@ type _ocsf.v1_1_0.object.product = record{
   name: string #recommended,
   path: string #optional,
   uid: string #recommended,
-  url_string: string #optional,
+  url_string: string #optional #observable=6,
   vendor_name: string #required,
   version: string #recommended,
 } #at_least_one=name|uid
@@ -1472,7 +1472,7 @@ type _ocsf.v1_1_0.object.session = record{
 // Matrix<sup>TM</sup></a>.
 type _ocsf.v1_1_0.object.sub_technique = record{
   name: string #optional,
-  src_url: string #optional,
+  src_url: string #optional #observable=6,
   uid: string #recommended,
 } #at_least_one=name|uid
 
@@ -1497,7 +1497,7 @@ type _ocsf.v1_1_0.object.table = record{
 // Matrix<sup>TM</sup></a>.
 type _ocsf.v1_1_0.object.tactic = record{
   name: string #optional,
-  src_url: string #optional,
+  src_url: string #optional #observable=6,
   uid: string #recommended,
 } #at_least_one=name|uid
 
@@ -1507,7 +1507,7 @@ type _ocsf.v1_1_0.object.tactic = record{
 // Matrix<sup>TM</sup></a>.
 type _ocsf.v1_1_0.object.technique = record{
   name: string #recommended,
-  src_url: string #optional,
+  src_url: string #optional #observable=6,
   uid: string #recommended,
 } #at_least_one=name|uid
 
@@ -1547,15 +1547,15 @@ type _ocsf.v1_1_0.object.tls_extension = record{
 type _ocsf.v1_1_0.object.url = record{
   categories: list<string> #optional,
   category_ids: list<int64> #recommended #enum=3c5e72ff #sibling=categories,
-  hostname: string #recommended,
+  hostname: string #recommended #observable=1,
   path: string #recommended,
   port: int64 #recommended,
   query_string: string #recommended,
   resource_type: string #optional,
   scheme: string #recommended,
   subdomain: string #optional,
-  url_string: string #recommended,
-} #at_least_one=url_string|path
+  url_string: string #recommended #observable=6,
+} #observable=23 #at_least_one=url_string|path
 
 // The User object describes the characteristics of a user/person or a security
 // principal. Defined by D3FEND <a target='_blank' href='https://d3fend.mitre.or
@@ -1564,16 +1564,16 @@ type _ocsf.v1_1_0.object.user_nonrecursive = record{
   account: _ocsf.v1_1_0.object.account #optional,
   credential_uid: string #optional,
   domain: string #optional,
-  email_addr: string #optional,
+  email_addr: string #optional #observable=5,
   full_name: string #optional,
   groups: list<_ocsf.v1_1_0.object.group> #optional,
-  name: string #recommended,
+  name: string #recommended #observable=4,
   org: _ocsf.v1_1_0.object.organization #optional,
   type: string #optional,
   type_id: int64 #recommended #enum=43c02ae7 #sibling=type,
   uid: string #recommended,
   uid_alt: string #optional,
-} #at_least_one=account|name|uid
+} #observable=21 #at_least_one=account|name|uid
 
 // The User object describes the characteristics of a user/person or a security
 // principal. Defined by D3FEND <a target='_blank' href='https://d3fend.mitre.or
@@ -1582,17 +1582,17 @@ type _ocsf.v1_1_0.object.user = record{
   account: _ocsf.v1_1_0.object.account #optional,
   credential_uid: string #optional,
   domain: string #optional,
-  email_addr: string #optional,
+  email_addr: string #optional #observable=5,
   full_name: string #optional,
   groups: list<_ocsf.v1_1_0.object.group> #optional,
   ldap_person: _ocsf.v1_1_0.object.ldap_person_nonrecursive #optional,
-  name: string #recommended,
+  name: string #recommended #observable=4,
   org: _ocsf.v1_1_0.object.organization #optional,
   type: string #optional,
   type_id: int64 #recommended #enum=43c02ae7 #sibling=type,
   uid: string #recommended,
   uid_alt: string #optional,
-} #at_least_one=account|name|uid
+} #observable=21 #at_least_one=account|name|uid
 
 // The vulnerability is an unintended characteristic of a computing component or
 // system configuration that multiplies the risk of an adverse event or a loss
@@ -1631,7 +1631,7 @@ type _ocsf.v1_1_0.object.web_resource = record{
   name: string #optional,
   type: string #optional,
   uid: string #optional,
-  url_string: string #recommended,
+  url_string: string #recommended #observable=6,
 } #at_least_one=name|uid
 
 // The registry key object describes a Windows registry key. Defined by D3FEND
@@ -1643,7 +1643,7 @@ type _ocsf.v1_1_0.object.reg_key = record{
   modified_time_dt: time #optional #profile=datetime,
   path: string #required,
   security_descriptor: string #optional,
-} #extension=win
+} #extension=win #observable=28
 
 // The registry value object describes a Windows registry value.
 type _ocsf.v1_1_0.object.reg_value = record{
@@ -1656,7 +1656,7 @@ type _ocsf.v1_1_0.object.reg_value = record{
   path: string #required,
   type: string #optional,
   type_id: int64 #recommended #enum=26da3938 #sibling=type,
-} #extension=win
+} #extension=win #observable=29
 
 // The Windows resource object describes a resource object managed by Windows,
 // such as mutant or timer.
@@ -2798,7 +2798,7 @@ type _ocsf.v1_1_0.incident_finding = record{
   raw_data: string #optional,
   severity: string #optional,
   severity_id: int64 #required #enum=acf27835 #sibling=severity,
-  src_url: string #recommended,
+  src_url: string #recommended #observable=6,
   start_time: time #epochtime #optional,
   start_time_dt: time #optional #profile=datetime,
   status: string #optional,

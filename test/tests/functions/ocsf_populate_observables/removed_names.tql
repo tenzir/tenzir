@@ -1,0 +1,18 @@
+// Existing entries whose `name` was removed do not claim a path, even when
+// their former name matches a generated one.
+from {
+  metadata: {version: "1.9.0"},
+  class_uid: 4001,
+  src_endpoint: {ip: 192.0.2.1},
+  dst_endpoint: {ip: 192.0.2.2},
+  observables: [
+    {name: "src_endpoint.ip", type_id: 2, value: "unnamed"},
+    {name: "dst_endpoint.ip", type_id: 2, value: "kept"},
+  ],
+}
+observables = observables.map(x => {
+  ...x,
+  name: x.name if x.value != "unnamed" else null,
+}.drop_null_fields())
+this = ocsf_populate_observables(this)
+select observables

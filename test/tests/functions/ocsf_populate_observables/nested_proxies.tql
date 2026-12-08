@@ -1,0 +1,17 @@
+from {
+  metadata: {version: "1.9.0"},
+  class_uid: 4001,
+  src_endpoint: {
+    proxy_endpoint: {
+      ip: 192.0.2.1,
+      proxy_endpoint: {
+        ip: 192.0.2.2,
+        proxy_endpoint: {ip: 192.0.2.3},
+      },
+    },
+  },
+}
+this = ocsf_populate_observables(this, ["IP Address"])
+// Run again to verify that no duplicate observables are added.
+this = ocsf_populate_observables(this, ["IP Address"])
+select observables, src_endpoint.proxy_endpoint.proxy_endpoint.proxy_endpoint

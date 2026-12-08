@@ -1,0 +1,70 @@
+warning: leaving observables unchanged: expected a list of records or null
+  --> tests/functions/ocsf_populate_observables/mixed_groups.tql:38:8
+   |
+38 | this = ocsf_populate_observables(this)
+   |        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   |
+{
+  class_uid: 4001,
+  observables: [
+    {
+      name: "custom",
+      type_id: 99,
+      value: "first",
+    },
+    null,
+    {
+      name: "src_endpoint.ip",
+      type_id: 2,
+      value: "192.0.2.1",
+      type: "IP Address",
+    },
+  ],
+}
+{
+  class_uid: 3002,
+  observables: [
+    {
+      name: "user.name",
+      type_id: 4,
+      value: "alice",
+      type: "User Name",
+    },
+  ],
+}
+{
+  class_uid: 4001,
+  observables: [
+    {
+      name: "src_endpoint.ip",
+      type_id: 2,
+      value: "existing",
+    },
+  ],
+}
+{
+  class_uid: 3002,
+  observables: "not a list",
+}
+{
+  class_uid: 4001,
+  observables: [
+    {
+      name: "dst_endpoint.hostname",
+      type_id: 1,
+      value: "example.org",
+      type: "Hostname",
+    },
+  ],
+}
+{
+  class_uid: 3002,
+  observables: [
+    {
+      name: "user.name",
+      type_id: 4,
+      value: "carol",
+      type: "User Name",
+    },
+  ],
+}

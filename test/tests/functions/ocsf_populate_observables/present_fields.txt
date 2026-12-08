@@ -1,0 +1,50 @@
+{
+  example: "absent",
+  observables: [
+    {
+      name: "process.group.name",
+      type_id: 32,
+      value: "ops",
+      type: "Group Object: name",
+    },
+    {
+      name: "process.group.uid",
+      type_id: 33,
+      value: "1000",
+      type: "Group Object: uid",
+    },
+  ],
+}
+{
+  example: "malformed",
+  observables: [
+    {
+      name: "process.group.name",
+      type_id: 32,
+      value: "ops",
+      type: "Group Object: name",
+    },
+    {
+      name: "process.group.uid",
+      type_id: 33,
+      value: "1000",
+      type: "Group Object: uid",
+    },
+  ],
+}
+{
+  example: "unrelated",
+  observables: [
+    {
+      name: "reg_key",
+      type_id: 28,
+      type: "Registry Key",
+    },
+    {
+      name: "reg_key.path",
+      type_id: 46,
+      value: "example",
+      type: "Registry Key Path",
+    },
+  ],
+}

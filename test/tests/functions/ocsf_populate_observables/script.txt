@@ -1,0 +1,9 @@
+{
+  observables: [
+    {
+      name: "script.script_content",
+      type_id: 36,
+      type: "Script Content",
+    },
+  ],
+}

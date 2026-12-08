@@ -1,0 +1,7 @@
+from {metadata: {version: "1.5.0"}, class_uid: 1007,
+      process: {container: {name: "without profile", image: {name: "without profile"}}}},
+     {metadata: {version: "1.5.0", profiles: ["container"]}, class_uid: 1007,
+      process: {container: {name: "with profile", image: {name: "with profile"}}}},
+     {metadata: {version: "1.5.0", profiles: "malformed"}, class_uid: 1007,
+      process: {cmd_line: "present command"}}
+this = ocsf_populate_observables(this, ["Container", "Command Line"])

@@ -1,0 +1,3 @@
+tenzir:
+  nova: true
+  schema-dirs: [tests/functions/ocsf_populate_observables/schema_metadata/schemas]

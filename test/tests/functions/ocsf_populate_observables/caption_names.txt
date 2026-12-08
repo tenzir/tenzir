@@ -1,0 +1,40 @@
+{
+  observables: [
+    {
+      name: "actor.iam_role.name",
+      type_id: 49,
+      value: "Security Reader",
+      type: "IAM Role Object: name",
+    },
+    {
+      name: "actor.iam_role.uid",
+      type_id: 50,
+      value: "role-1",
+      type: "IAM Role Object: uid",
+    },
+    {
+      name: "actor.process.uid",
+      type_id: 39,
+      value: "process-1",
+      type: "Process Entity Object: uid",
+    },
+    {
+      name: "actor.user.uid",
+      type_id: 31,
+      value: "user-1",
+      type: "User Object: uid",
+    },
+    {
+      name: "device.uid",
+      type_id: 47,
+      value: "device-1",
+      type: "Device Object: uid",
+    },
+    {
+      name: "src_endpoint.uid",
+      type_id: 48,
+      value: "endpoint-1",
+      type: "Network Endpoint Object: uid",
+    },
+  ],
+}

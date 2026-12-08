@@ -1,0 +1,26 @@
+{
+  all: [
+    {
+      name: "device",
+      type_id: 20,
+      type: "Endpoint",
+    },
+    {
+      name: "device.ip",
+      type_id: 2,
+      value: "192.0.2.1",
+      type: "IP Address",
+    },
+    {
+      name: "process",
+      type_id: 25,
+      type: "Process",
+    },
+    {
+      name: "process.pid",
+      type_id: 15,
+      value: "42",
+      type: "Process ID",
+    },
+  ],
+}

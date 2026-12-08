@@ -1,0 +1,6 @@
+from {metadata: {version: "1.9.0"}, class_uid: 4001,
+      src_endpoint: {hostname: "host.example", ip: 192.0.2.1}}
+this = ocsf_populate_observables(this, ["IP Address", "IP Address"])
+// Run again to verify that no duplicate observables are added.
+this = ocsf_populate_observables(this, ["IP Address", "IP Address"])
+select observables

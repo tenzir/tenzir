@@ -1,0 +1,11 @@
+from {
+  metadata: {version: "1.9.0"}, class_uid: 4001,
+  anonymous: {address: "192.0.2.10"},
+  anonymous_items: [{address: "192.0.2.11"}, {address: "192.0.2.12"}],
+  anonymous_nested: {child: {address: "https://example.org"}},
+  anonymous_other: {address: "alice@example.org"},
+}
+this = ocsf_populate_observables(this, ["Endpoint", "IP Address", "Email Address", "URL String"])
+// Run again to verify that no duplicate observables are added.
+this = ocsf_populate_observables(this, ["Endpoint", "IP Address", "Email Address", "URL String"])
+select observables

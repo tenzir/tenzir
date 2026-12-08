@@ -22,6 +22,7 @@
 #include "tenzir/nova/materialize.hpp"
 #include "tenzir/nova_json_printer.hpp"
 #include "tenzir/ocsf_enums.hpp"
+#include "tenzir/ocsf_observables.hpp"
 #include "tenzir/operator_plugin.hpp"
 #include "tenzir/pipeline.hpp"
 #include "tenzir/plugin/register.hpp"
@@ -753,30 +754,32 @@ auto find_ocsf_schema(std::string_view version, int64_t class_uid)
 
 auto get_ocsf_schema(Option<std::string_view> version,
                      Option<int64_t> class_uid, location self,
-                     diagnostic_handler& dh) -> Option<ocsf_schema> {
+                     diagnostic_handler& dh,
+                     std::string_view action = "dropping events")
+  -> Option<ocsf_schema> {
   if (not version) {
-    diagnostic::warning("dropping events where `metadata.version` is null")
+    diagnostic::warning("{} where `metadata.version` is null", action)
       .primary(self)
       .emit(dh);
     return {};
   }
   auto parsed_version = parse_ocsf_version(*version);
   if (not parsed_version) {
-    diagnostic::warning("dropping events with unknown OCSF version", *version)
+    diagnostic::warning("{} with unknown OCSF version", action)
       .primary(self)
       .note("found {:?}", *version)
       .emit(dh);
     return {};
   }
   if (not class_uid) {
-    diagnostic::warning("dropping events where `class_uid` is null")
+    diagnostic::warning("{} where `class_uid` is null", action)
       .primary(self)
       .emit(dh);
     return {};
   }
   auto class_name = ocsf_class_name(*parsed_version, *class_uid);
   if (not class_name) {
-    diagnostic::warning("dropping events where `class_uid` is unknown")
+    diagnostic::warning("{} where `class_uid` is unknown", action)
       .primary(self)
       .note("could not find class for value `{}`", *class_uid)
       .emit(dh);
@@ -1710,8 +1713,8 @@ auto read_ocsf_names(Option<RowView<Data>> value, bool extension)
 }
 
 auto groups(Array<Record> const& input, storage::BitMap& active, location self,
-            diagnostic_handler& dh, bool with_profiles = false)
-  -> std::vector<Group> {
+            diagnostic_handler& dh, bool with_profiles = false,
+            std::string_view action = "dropping events") -> std::vector<Group> {
   auto result = std::vector<Group>{};
   auto masks = std::vector<storage::BitMap::Mutable>{};
   auto accepted = storage::BitMap::Mutable{input.length()};
@@ -1720,9 +1723,8 @@ auto groups(Array<Record> const& input, storage::BitMap& active, location self,
     auto meta = field(record, "metadata");
     auto metadata = meta ? try_as<RowView<Record>>(*meta) : nullptr;
     if (not metadata) {
-      diagnostic::warning(
-        "{}", meta ? "dropping events where `metadata` is not a record"
-                   : "dropping events where `metadata` does not exist")
+      diagnostic::warning("{} where `metadata` {}", action,
+                          meta ? "is not a record" : "does not exist")
         .primary(self)
         .emit(dh);
       continue;
@@ -1734,10 +1736,8 @@ auto groups(Array<Record> const& input, storage::BitMap& active, location self,
     if (not version
         or (not is<RowView<Null>>(*version)
             and not is<RowView<String>>(*version))) {
-      diagnostic::warning(
-        "{}", version
-                ? "dropping events where `metadata.version` is not a string"
-                : "dropping events where `metadata.version` does not exist")
+      diagnostic::warning("{} where `metadata.version` {}", action,
+                          version ? "is not a string" : "does not exist")
         .primary(self)
         .emit(dh);
       continue;
@@ -1745,9 +1745,8 @@ auto groups(Array<Record> const& input, storage::BitMap& active, location self,
     if (not class_uid
         or (not is<RowView<Null>>(*class_uid)
             and not is<RowView<Int>>(*class_uid))) {
-      diagnostic::warning(
-        "{}", class_uid ? "dropping events where `class_uid` is not an integer"
-                        : "dropping events where `class_uid` does not exist")
+      diagnostic::warning("{} where `class_uid` {}", action,
+                          class_uid ? "is not an integer" : "does not exist")
         .primary(self)
         .emit(dh);
       continue;
@@ -1811,7 +1810,7 @@ auto groups(Array<Record> const& input, storage::BitMap& active, location self,
       accepted.set(row, true);
       continue;
     }
-    auto schema = get_ocsf_schema(version_value, class_value, self, dh);
+    auto schema = get_ocsf_schema(version_value, class_value, self, dh, action);
     if (not schema) {
       continue;
     }
@@ -2881,6 +2880,25 @@ auto compact(Array<Record> input, storage::BitMap& rows, location self,
   return input;
 }
 
+auto populate_observables(Array<Record> input, storage::BitMap& rows,
+                          tenzir::ocsf::ObservableSelection const& types,
+                          location self, diagnostic_handler& dh)
+  -> Array<Record> {
+  auto found = groups(input, rows, self, dh, false,
+                      "skipping observable generation for events");
+  auto observable_groups = std::vector<tenzir::ocsf::ObservableGroup>{};
+  observable_groups.reserve(found.size());
+  for (auto const& group : found) {
+    observable_groups.push_back({
+      .rows = group.rows,
+      .schema = group.schema.type,
+      .version = group.version,
+    });
+  }
+  return tenzir::ocsf::append_ocsf_observables(
+    std::move(input), observable_groups, types, self, dh);
+}
+
 } // namespace nova_ocsf
 
 auto make_dependency_path(std::initializer_list<std::string_view> names)
@@ -3785,7 +3803,7 @@ public:
 
 } // namespace ocsf_rewrite
 
-enum class NovaTransform { cast, trim, derive, compact };
+enum class NovaTransform { cast, trim, derive, compact, populate_observables };
 
 struct OcsfFunctionArgs {
   nova::ValueArgument x;
@@ -3795,6 +3813,8 @@ struct OcsfFunctionArgs {
   bool drop_optional = true;
   bool drop_recommended = false;
   bool uids = false;
+  Option<nova::ConstantArgument> types;
+  tenzir::ocsf::ObservableSelection selection;
   location call;
 };
 
@@ -3807,8 +3827,10 @@ struct OcsfFunction {
       return "ocsf_trim";
     } else if constexpr (Mode == NovaTransform::derive) {
       return "ocsf_derive";
-    } else {
+    } else if constexpr (Mode == NovaTransform::compact) {
       return "ocsf_compact";
+    } else {
+      return "ocsf_populate_observables";
     }
   }
 
@@ -3825,6 +3847,17 @@ struct OcsfFunction {
       diagnostic::warning("{} expects a record", name())
         .primary(args.x.source)
         .emit(frame);
+    }
+    if constexpr (Mode == NovaTransform::populate_observables) {
+      // Populating only adds to an event, so anything that it cannot populate
+      // keeps its original value.
+      return args.x.data.map_alternative<nova::Record>(
+        [&](nova::MaskedArray<nova::Array<nova::Record>> input)
+          -> nova::Array<nova::Record> {
+          auto rows = frame.mask() & input.present;
+          return nova_ocsf::populate_observables(
+            std::move(input.data), rows, args.selection, args.call, frame.dh());
+        });
     }
     if (not selected.any()) {
       return frame.null();
@@ -3875,6 +3908,14 @@ public:
       d.named_optional("drop_recommended", &OcsfFunctionArgs::drop_recommended);
     } else if constexpr (Mode == NovaTransform::compact) {
       d.named_optional("uids", &OcsfFunctionArgs::uids);
+    } else if constexpr (Mode == NovaTransform::populate_observables) {
+      d.positional("types", &OcsfFunctionArgs::types, "list<string>");
+      d.validate(
+        [](OcsfFunctionArgs& args, diagnostic_handler& dh) -> failure_or<void> {
+          TRY(args.selection,
+              tenzir::ocsf::parse_ocsf_observable_types(args.types, dh));
+          return {};
+        });
     }
     return std::move(d).finish();
   }
@@ -4055,3 +4096,6 @@ TENZIR_REGISTER_PLUGIN(tenzir::plugins::ocsf::OcsfFunctionPlugin<
                        tenzir::plugins::ocsf::NovaTransform::derive>)
 TENZIR_REGISTER_PLUGIN(tenzir::plugins::ocsf::OcsfFunctionPlugin<
                        tenzir::plugins::ocsf::NovaTransform::compact>)
+TENZIR_REGISTER_PLUGIN(
+  tenzir::plugins::ocsf::OcsfFunctionPlugin<
+    tenzir::plugins::ocsf::NovaTransform::populate_observables>)

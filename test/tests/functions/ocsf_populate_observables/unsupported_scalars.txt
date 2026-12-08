@@ -1,0 +1,49 @@
+warning: skipping observable field `process.cmd_line`: unsupported scalar representation
+ --> tests/functions/ocsf_populate_observables/unsupported_scalars.tql:9:8
+  |
+9 | this = ocsf_populate_observables(this, ["Command Line"])
+  |        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  |
+
+warning: skipping observable field `process.cmd_line`: non-finite floating-point value
+ --> tests/functions/ocsf_populate_observables/unsupported_scalars.tql:9:8
+  |
+9 | this = ocsf_populate_observables(this, ["Command Line"])
+  |        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  |
+{
+  metadata: {
+    version: "1.5.0",
+  },
+  class_uid: 1007,
+  process: {
+    cmd_line: 2025-01-01T00:00:00Z,
+  },
+}
+{
+  metadata: {
+    version: "1.5.0",
+  },
+  class_uid: 1007,
+  process: {
+    cmd_line: b"hi",
+  },
+}
+{
+  metadata: {
+    version: "1.5.0",
+  },
+  class_uid: 1007,
+  process: {
+    cmd_line: null,
+  },
+}
+{
+  metadata: {
+    version: "1.5.0",
+  },
+  class_uid: 1007,
+  process: {
+    cmd_line: 1s,
+  },
+}

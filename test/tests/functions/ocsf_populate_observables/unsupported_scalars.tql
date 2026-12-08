@@ -1,0 +1,9 @@
+from {metadata: {version: "1.5.0"}, class_uid: 1007,
+      process: {cmd_line: 2025-01-01T00:00:00Z}},
+     {metadata: {version: "1.5.0"}, class_uid: 1007,
+      process: {cmd_line: decode_hex("6869")}},
+     {metadata: {version: "1.5.0"}, class_uid: 1007,
+      process: {cmd_line: "nan".float()}},
+     {metadata: {version: "1.5.0"}, class_uid: 1007,
+      process: {cmd_line: 1s}}
+this = ocsf_populate_observables(this, ["Command Line"])

@@ -1,0 +1,28 @@
+{
+  observables: [
+    {
+      name: "device.hostname",
+      type_id: 1,
+      value: "bastion-01",
+      type: "Hostname",
+    },
+    {
+      name: "device.ip",
+      type_id: 2,
+      value: "192.0.2.10",
+      type: "IP Address",
+    },
+    {
+      name: "user.email_addr",
+      type_id: 5,
+      value: "alice@example.org",
+      type: "Email Address",
+    },
+    {
+      name: "user.name",
+      type_id: 4,
+      value: "alice",
+      type: "User Name",
+    },
+  ],
+}

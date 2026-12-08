@@ -1,0 +1,13 @@
+from {
+  metadata: {version: "1.9.0"},
+  class_uid: 1007,
+  actor: {user: {ldap_person: {email_addrs: ["a@example.org", null, "b@example.org"]}}},
+}
+repeat 3
+batch 3
+this = ocsf_populate_observables(this, ["Email Address"])
+assert observables[0].name == "actor.user.ldap_person.email_addrs[0]"
+assert observables[0].value == "a@example.org"
+assert observables[1].name == "actor.user.ldap_person.email_addrs[2]"
+assert observables[1].value == "b@example.org"
+summarize events=count(), observables=sum(observables.length())

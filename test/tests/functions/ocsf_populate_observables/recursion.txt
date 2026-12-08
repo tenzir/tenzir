@@ -1,0 +1,44 @@
+{
+  observables: [
+    {
+      name: "actor.process",
+      type_id: 25,
+      type: "Process",
+    },
+    {
+      name: "actor.process.cmd_line",
+      type_id: 13,
+      value: "independent branch",
+      type: "Command Line",
+    },
+    {
+      name: "process",
+      type_id: 25,
+      type: "Process",
+    },
+    {
+      name: "process.cmd_line",
+      type_id: 13,
+      value: "root",
+      type: "Command Line",
+    },
+    {
+      name: "process.parent_process",
+      type_id: 25,
+      type: "Process",
+    },
+    {
+      name: "process.parent_process.cmd_line",
+      type_id: 13,
+      value: "parent",
+      type: "Command Line",
+    },
+  ],
+  process: {
+    parent_process: {
+      parent_process: {
+        cmd_line: "preserved below boundary",
+      },
+    },
+  },
+}

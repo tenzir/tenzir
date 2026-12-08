@@ -1,0 +1,19 @@
+// Keep the first entry at each path, including its shape and extra fields.
+from {
+  metadata: {version: "1.5.0"},
+  class_uid: 4001,
+  src_endpoint: {ip: "192.0.2.1"},
+  dst_endpoint: {ip: "192.0.2.2"},
+  observables: [
+    {name: "src_endpoint.ip", type_id: 2, value: "192.0.2.1", reputation: {base_score: 42}},
+    {name: "src_endpoint.ip", type_id: 2, value: "192.0.2.1", reputation: {base_score: 43}},
+    {name: "src_endpoint.ip", type_id: 2},
+    {name: "src_endpoint.ip", type_id: 2, value: null},
+    {name: "src_endpoint.ip", type_id: 2, value: ""},
+    null,
+  ],
+}
+this = ocsf_populate_observables(this, ["IP Address"])
+// Run again to verify that no duplicate observables are added.
+this = ocsf_populate_observables(this, ["IP Address"])
+select observables

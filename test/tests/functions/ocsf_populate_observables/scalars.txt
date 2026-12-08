@@ -1,0 +1,28 @@
+{
+  observables: [
+    {
+      name: "actor.process.cmd_line",
+      type_id: 13,
+      value: "",
+      type: "Command Line",
+    },
+    {
+      name: "actor.process.pid",
+      type_id: 15,
+      value: "1.25",
+      type: "Process ID",
+    },
+    {
+      name: "process.cmd_line",
+      type_id: 13,
+      value: "true",
+      type: "Command Line",
+    },
+    {
+      name: "process.pid",
+      type_id: 15,
+      value: "42",
+      type: "Process ID",
+    },
+  ],
+}

@@ -1,0 +1,25 @@
+{
+  observables: [
+    {
+      name: "src_endpoint.proxy_endpoint.ip",
+      type_id: 2,
+      value: "192.0.2.1",
+      type: "IP Address",
+    },
+    {
+      name: "src_endpoint.proxy_endpoint.proxy_endpoint.ip",
+      type_id: 2,
+      value: "192.0.2.2",
+      type: "IP Address",
+    },
+  ],
+  src_endpoint: {
+    proxy_endpoint: {
+      proxy_endpoint: {
+        proxy_endpoint: {
+          ip: 192.0.2.3,
+        },
+      },
+    },
+  },
+}

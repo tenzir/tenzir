@@ -1,0 +1,15 @@
+{
+  observables: [
+    {
+      name: "email",
+      type_id: 22,
+      type: "Email",
+    },
+    {
+      name: "email.from",
+      type_id: 5,
+      value: "alice@example.org",
+      type: "Email Address",
+    },
+  ],
+}

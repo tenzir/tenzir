@@ -1,0 +1,8 @@
+error: expected a list of observable type names
+ --> tests/functions/ocsf_populate_observables/invalid_string.tql:5:39
+  |
+5 | this = this.ocsf_populate_observables("IP Address")
+  |                                       ^^^^^^^^^^^^
+  |
+  = usage: ocsf_populate_observables(x:record, [types:list<string>])
+  = docs: https://tenzir.com/docs/reference/functions/ocsf_populate_observables

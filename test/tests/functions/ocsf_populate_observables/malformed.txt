@@ -1,0 +1,72 @@
+warning: leaving observables unchanged: expected a list of records or null
+ --> tests/functions/ocsf_populate_observables/malformed.tql:7:8
+  |
+7 | this = ocsf_populate_observables(this, ["IP Address"])
+  |        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  |
+
+warning: skipping observable field `src_endpoint.ip`: expected a scalar
+ --> tests/functions/ocsf_populate_observables/malformed.tql:7:8
+  |
+7 | this = ocsf_populate_observables(this, ["IP Address"])
+  |        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  |
+
+warning: skipping observable field `src_endpoint`: expected a record
+ --> tests/functions/ocsf_populate_observables/malformed.tql:7:8
+  |
+7 | this = ocsf_populate_observables(this, ["IP Address"])
+  |        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  |
+{
+  metadata: {
+    version: "1.5.0",
+  },
+  class_uid: 4001,
+  src_endpoint: {
+    ip: "192.0.2.1",
+  },
+  observables: [
+    42,
+  ],
+}
+{
+  metadata: {
+    version: "1.5.0",
+  },
+  class_uid: 4001,
+  src_endpoint: {
+    ip: [
+      "unexpected array",
+    ],
+  },
+  dst_endpoint: {
+    ip: "192.0.2.2",
+  },
+  observables: [
+    {
+      name: "dst_endpoint.ip",
+      type_id: 2,
+      value: "192.0.2.2",
+      type: "IP Address",
+    },
+  ],
+}
+{
+  metadata: {
+    version: "1.5.0",
+  },
+  class_uid: 4001,
+  src_endpoint: "unexpected scalar",
+  dst_endpoint: {
+    ip: "192.0.2.3",
+  },
+  observables: [
+    {
+      name: "dst_endpoint.ip",
+      type_id: 2,
+      value: "192.0.2.3",
+      type: "IP Address",
+    },
+  ],
+}

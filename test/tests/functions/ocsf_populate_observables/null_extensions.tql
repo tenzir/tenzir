@@ -1,0 +1,11 @@
+from {metadata: {version: "1.5.0", extensions: [{name: null}]}, class_uid: 4001,
+      src_endpoint: {ip: "192.0.2.1"}},
+     {metadata: {version: "1.5.0", extensions: [null, {name: null}]}, class_uid: 4001,
+      src_endpoint: {ip: "192.0.2.2"}},
+     {metadata: {version: "1.5.0",
+                 extensions: [{name: null}, {name: "win"}, null, {name: null}]},
+      class_uid: 201001, reg_key: {path: "example"}}
+this = ocsf_populate_observables(this, ["IP Address", "Registry Key", "Registry Key Path"])
+// Run again to verify that no duplicate observables are added.
+this = ocsf_populate_observables(this, ["IP Address", "Registry Key", "Registry Key Path"])
+select observables

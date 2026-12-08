@@ -1,0 +1,39 @@
+// One batch mixes OCSF classes and versions with every kind of existing
+// observables: a list with a duplicate and a null entry, null, an unchanged
+// list, an unsupported value, and an empty list.
+from {
+  metadata: {version: "1.9.0"},
+  class_uid: 4001,
+  src_endpoint: {ip: 192.0.2.1},
+  observables: [
+    {name: "custom", type_id: 99, value: "first"},
+    null,
+    {name: "custom", type_id: 99, value: "duplicate"},
+  ],
+}, {
+  metadata: {version: "1.5.0"},
+  class_uid: 3002,
+  user: {name: "alice"},
+  observables: null,
+}, {
+  metadata: {version: "1.9.0"},
+  class_uid: 4001,
+  src_endpoint: {ip: 192.0.2.2},
+  observables: [{name: "src_endpoint.ip", type_id: 2, value: "existing"}],
+}, {
+  metadata: {version: "1.5.0"},
+  class_uid: 3002,
+  user: {name: "bob"},
+  observables: "not a list",
+}, {
+  metadata: {version: "1.9.0"},
+  class_uid: 4001,
+  dst_endpoint: {hostname: "example.org"},
+  observables: [],
+}, {
+  metadata: {version: "1.5.0"},
+  class_uid: 3002,
+  user: {name: "carol"},
+}
+this = ocsf_populate_observables(this)
+select class_uid, observables

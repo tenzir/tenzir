@@ -1,0 +1,18 @@
+{
+  observables: [
+    {
+      name: "src_endpoint.ip",
+      type_id: 1,
+      value: "existing.example",
+      note: "first",
+    },
+    {
+      name: "dst_endpoint.ip",
+    },
+    {
+      name: "device.ip",
+      type_id: null,
+      value: 42,
+    },
+  ],
+}

@@ -1,0 +1,5 @@
+---
+error: true
+---
+from {}
+result = ocsf_populate_observables(this, 42)

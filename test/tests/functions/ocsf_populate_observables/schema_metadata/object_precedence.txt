@@ -1,0 +1,14 @@
+{
+  endpoints: [
+    {
+      name: "direct",
+      type_id: 20,
+      type: "Endpoint",
+    },
+    {
+      name: "items[0]",
+      type_id: 20,
+      type: "Endpoint",
+    },
+  ],
+}

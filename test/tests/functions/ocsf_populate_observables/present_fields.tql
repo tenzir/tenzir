@@ -1,0 +1,13 @@
+from {example: "absent", metadata: {version: "1.9.0"}, class_uid: 1007,
+      process: {group: {name: "ops", uid: "1000"},
+                ignored: {name: "not declared", uid: "not declared"}},
+      unmapped: {group: {name: "not declared", uid: "not declared"}}},
+     {example: "malformed", metadata: {version: "1.9.0", profiles: 42, extensions: "bad"},
+      class_uid: 1007, process: {group: {name: "ops", uid: "1000"}}},
+     {example: "unrelated", metadata: {version: "1.9.0", profiles: ["container"],
+                                      extensions: [{name: "linux"}]},
+      class_uid: 201001, reg_key: {path: "example"}}
+this = ocsf_populate_observables(this, ["Group Object: name", "Group Object: uid", "Registry Key", "Registry Key Path"])
+// Run again to verify that no duplicate observables are added.
+this = ocsf_populate_observables(this, ["Group Object: name", "Group Object: uid", "Registry Key", "Registry Key Path"])
+select example, observables

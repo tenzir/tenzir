@@ -1,0 +1,43 @@
+{
+  observables: [
+    {
+      name: "direct",
+      type_id: 20,
+      type: "Endpoint",
+    },
+    {
+      name: "direct.address",
+      type_id: 2,
+      value: "192.0.2.3",
+      type: "IP Address",
+    },
+    {
+      name: "items[0]",
+      type_id: 20,
+      type: "Endpoint",
+    },
+    {
+      name: "items[0].address",
+      type_id: 2,
+      value: "192.0.2.1",
+      type: "IP Address",
+    },
+    {
+      name: "items[0].custom",
+      type_id: 13,
+      value: "example",
+      type: "Command Line",
+    },
+    {
+      name: "items[1]",
+      type_id: 20,
+      type: "Endpoint",
+    },
+    {
+      name: "items[1].address",
+      type_id: 2,
+      value: "192.0.2.2",
+      type: "IP Address",
+    },
+  ],
+}

@@ -1,0 +1,74 @@
+{
+  metadata: {
+    version: "1.5.0",
+  },
+  class_uid: 201001,
+  reg_key: {
+    path: "example",
+  },
+  observables: [
+    {
+      name: "reg_key",
+      type_id: 28,
+      type: "Registry Key",
+    },
+    {
+      name: "reg_key.path",
+      type_id: 46,
+      value: "example",
+      type: "Registry Key Path",
+    },
+  ],
+}
+{
+  metadata: {
+    version: "1.5.0",
+    extensions: [
+      {
+        name: "win",
+      },
+    ],
+  },
+  class_uid: 201001,
+  reg_key: {
+    path: "example",
+  },
+  observables: [
+    {
+      name: "reg_key",
+      type_id: 28,
+      type: "Registry Key",
+    },
+    {
+      name: "reg_key.path",
+      type_id: 46,
+      value: "example",
+      type: "Registry Key Path",
+    },
+  ],
+}
+{
+  metadata: {
+    version: "1.5.0",
+    extensions: [
+      "win",
+    ],
+  },
+  class_uid: 201001,
+  reg_key: {
+    path: "example",
+  },
+  observables: [
+    {
+      name: "reg_key",
+      type_id: 28,
+      type: "Registry Key",
+    },
+    {
+      name: "reg_key.path",
+      type_id: 46,
+      value: "example",
+      type: "Registry Key Path",
+    },
+  ],
+}

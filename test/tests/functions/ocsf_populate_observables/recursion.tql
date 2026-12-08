@@ -1,0 +1,6 @@
+from {metadata: {version: "1.5.0"}, class_uid: 1007,
+      process: {cmd_line: "root", parent_process: {cmd_line: "parent",
+                parent_process: {cmd_line: "preserved below boundary"}}},
+      actor: {process: {cmd_line: "independent branch"}}}
+this = ocsf_populate_observables(this, ["Process", "Command Line"])
+select observables, process.parent_process.parent_process

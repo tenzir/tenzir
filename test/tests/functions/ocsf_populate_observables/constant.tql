@@ -1,0 +1,5 @@
+let $event = ocsf_populate_observables({metadata: {version: "1.9.0"}, class_uid: 4001,
+                          src_endpoint: {ip: "192.0.2.1"}}, ["IP Address"])
+from {}, {}
+event = ocsf_populate_observables($event, ["IP Address"])
+select event.observables

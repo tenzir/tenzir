@@ -1,0 +1,19 @@
+// Synthetic declarations exercise annotation precedence.
+type _ocsf.test.object.leaf = record{
+  address: string #observable=2,
+  custom: string #observable=13,
+} #observable=20
+
+type _ocsf.v1_9_0.network_activity = record{
+  metadata: _ocsf.v1_9_0.object.metadata,
+  class_uid: int64,
+  anonymous: record{address: string #observable=2} #observable=20,
+  anonymous_items: list<record{address: string #observable=2}>,
+  anonymous_nested: record{
+    child: record{address: string #observable=6},
+  },
+  anonymous_other: record{address: string #observable=5},
+  direct: _ocsf.test.object.leaf #observable=24,
+  items: list<_ocsf.test.object.leaf> #observable=24,
+  observables: list<_ocsf.v1_9_0.object.observable>,
+}

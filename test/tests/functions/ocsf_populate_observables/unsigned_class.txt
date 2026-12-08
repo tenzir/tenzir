@@ -1,0 +1,17 @@
+warning: skipping observable generation for events where `class_uid` is not an integer
+ --> tests/functions/ocsf_populate_observables/unsigned_class.tql:3:9
+  |
+3 | event = ocsf_populate_observables(event, ["IP Address"])
+  |         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  |
+{
+  event: {
+    metadata: {
+      version: "1.9.0",
+    },
+    class_uid: 4001,
+    src_endpoint: {
+      ip: "192.0.2.1",
+    },
+  },
+}

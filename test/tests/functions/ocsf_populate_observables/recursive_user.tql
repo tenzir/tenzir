@@ -1,0 +1,17 @@
+from {
+  metadata: {version: "1.9.0"},
+  class_uid: 1007,
+  actor: {
+    user: {
+      email_addr: "alice@example.org",
+      ldap_person: {
+        email_addrs: ["alias@example.org"],
+        manager: {email_addr: "manager@example.org"},
+      },
+    },
+  },
+}
+this = ocsf_populate_observables(this, ["User", "Email Address"])
+// Run again to verify that no duplicate observables are added.
+this = ocsf_populate_observables(this, ["User", "Email Address"])
+select observables, actor.user.ldap_person.manager

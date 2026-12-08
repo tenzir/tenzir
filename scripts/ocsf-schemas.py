@@ -89,6 +89,63 @@ Schema = dict[str, typing.Any]
 TypeMap = dict[str, str]
 
 
+def version_key(version: str):
+    """Order OCSF versions semantically, with prereleases before the release."""
+    release, _, suffix = version.partition("-")
+    return tuple(int(part) for part in release.split(".")), not suffix, suffix
+
+
+def annotate_observables(schema: Schema) -> None:
+    """Resolve declaration precedence before lowering the OCSF logical types.
+
+    Object-level declarations stay on their types. Field declarations retain the
+    most general applicable ID.
+    """
+    dictionary = schema.get("dictionary_attributes")
+    if dictionary is None:
+        dictionary = schema.get("dictionary", {}).get("attributes", {})
+    for kind in ("objects", "classes"):
+        for entity in schema[kind].values():
+            for name, definition in entity["attributes"].items():
+                if name in ("unmapped", "observables"):
+                    continue
+                logical_type = definition.get("type", "")
+                observable = schema["types"].get(logical_type, {}).get("observable")
+                if observable is None:
+                    observable = dictionary.get(name, {}).get("observable")
+                if observable is not None:
+                    definition["observable"] = observable
+
+
+def collect_observable_types(schema: Schema) -> dict[int, str]:
+    enum = schema["objects"]["observable"]["attributes"]["type_id"]["enum"]
+    return {
+        int(key): definition["caption"]
+        for key, definition in enum.items()
+        if int(key) not in (0, 99)
+    }
+
+
+def write_observable_types(sources: dict[str, dict[int, str]], path=None) -> None:
+    """Write the observable type captions, keyed by OCSF version.
+
+    When a caption changes between versions, the newest version wins.
+    """
+    captions = {}
+    for version in sorted(sources, key=version_key):
+        captions.update(sources[version])
+    names = {}
+    for uid, caption in captions.items():
+        if caption in names and names[caption] != uid:
+            raise ValueError(f"ambiguous observable caption {caption!r}")
+        names[caption] = uid
+    path = path or INCLUDE_DIR / "ocsf_observable_types.inc"
+    with path.open("w") as output:
+        output.write(AUTOGEN_HEADER)
+        for uid, caption in sorted(captions.items()):
+            output.write(f"X({json.dumps(caption)}, {uid})\n")
+
+
 log_indent = 0
 
 
@@ -227,10 +284,6 @@ def mangle_version(version: str) -> str:
 
 
 def recursive_fields_for(schema: Schema, entity_name: str) -> dict[str, str]:
-    def version_key(version: str):
-        release, _, suffix = version.partition("-")
-        return tuple(int(part) for part in release.split(".")), not suffix, suffix
-
     result = {}
     for field, target in RECURSIVE_FIELDS.get(entity_name, {}).items():
         if isinstance(target, RecursiveField):
@@ -361,10 +414,14 @@ def _emit_entity(
                 enum = hash_enum(attr_def["enum"])
                 attributes += f" #enum={enum}"
                 attributes += f" #sibling={sibling}"
+        if observable := attr_def.get("observable"):
+            attributes += f" #observable={observable}"
         writer.print(f"{attr_name}: {resolved}{attributes},")
     attributes = ""
     if extension := entity.get("extension"):
         attributes += f" #extension={extension}"
+    if observable := entity.get("observable"):
+        attributes += f" #observable={observable}"
     # Constraints such as `at_least_one` and `just_one` list the fields of
     # which at least or exactly one must be set.
     for constraint, names in sorted(entity.get("constraints", {}).items()):
@@ -572,9 +629,12 @@ def main():
     versions = fetch_versions()
     delete_schemas()
     schemas = []
+    observable_types = {}
     for version in versions:
         with log_section(f"Processing version {version}"):
             schema = load_schema(version)
+            annotate_observables(schema)
+            observable_types[version] = collect_observable_types(schema)
             patch_types(schema)
             with open_schema_file(version) as f:
                 writer = Writer(f)
@@ -587,6 +647,7 @@ def main():
             schemas.append(schema)
     write_versions(schemas)
     write_enums(schemas)
+    write_observable_types(observable_types)
     log("Done")
 
 

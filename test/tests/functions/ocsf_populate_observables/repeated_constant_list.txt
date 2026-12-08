@@ -1,0 +1,4 @@
+{
+  events: 3,
+  observables: 6,
+}

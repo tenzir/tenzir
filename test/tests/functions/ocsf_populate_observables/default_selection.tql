@@ -1,0 +1,21 @@
+from {event: {
+  metadata: {version: "1.9.0"},
+  class_uid: 4001,
+  src_endpoint: {hostname: "host.example", ip: "192.0.2.1", port: 443},
+  actor: {
+    user: {name: "alice", email_addr: "alice@example.org"},
+    process: {
+      pid: 42,
+      cmd_line: "/usr/bin/curl https://example.org/",
+      file: {name: "curl", path: "/usr/bin/curl", hashes: [{value: "abc"}]},
+    },
+  },
+  url: {url_string: "https://example.org/"},
+}}
+defaulted = event.ocsf_populate_observables().observables
+explicit = event.ocsf_populate_observables([
+  "Hostname", "IP Address", "Email Address", "URL String", "Hash",
+  "User Name", "File Path", "Command Line",
+]).observables
+assert defaulted == explicit
+select observables=defaulted

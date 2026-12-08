@@ -1,0 +1,9 @@
+from {metadata: {version: "1.5.0", profiles: ["security_control", "osint"]}, class_uid: 4001,
+      malware: [{files: [{hashes: [{value: "abc"}, {value: "def"}]},
+                         {hashes: [{value: "ghi"}]}]}],
+      osint: [
+        {email: {to: ["a@example.org", "b@example.org"]}},
+        {email: {to: ["c@example.org"]}},
+      ]}
+this = ocsf_populate_observables(this, ["Email Address", "Hash"])
+select observables

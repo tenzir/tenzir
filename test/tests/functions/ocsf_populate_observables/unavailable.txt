@@ -1,0 +1,22 @@
+warning: skipping observable generation: type `Command Line` is unavailable in OCSF 1.0.0
+ --> tests/functions/ocsf_populate_observables/unavailable.tql:4:8
+  |
+4 | this = ocsf_populate_observables(this, ["Hash", "Command Line"])
+  |        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  |
+{
+  metadata: {
+    version: "1.0.0",
+  },
+  class_uid: 1007,
+  process: {
+    cmd_line: "not available in this version",
+    file: {
+      hashes: [
+        {
+          value: "abc",
+        },
+      ],
+    },
+  },
+}

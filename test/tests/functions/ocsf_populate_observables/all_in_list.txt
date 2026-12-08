@@ -1,0 +1,9 @@
+error: unknown observable type name "all"
+ --> tests/functions/ocsf_populate_observables/all_in_list.tql:5:39
+  |
+5 | this = this.ocsf_populate_observables(["all"])
+  |                                       ^^^^^^^ list item 1
+  |
+  = note: available names: "Hostname", "IP Address", "MAC Address", "User Name", "Email Address", "URL String", "File Name", "Hash", "Process Name", "Resource UID", "Port", "Subnet", "Command Line", "Country", "Process ID", "HTTP User-Agent", "CWE Object: uid", "CVE Object: uid", "User Credential ID", "Endpoint", "User", "Email", "Uniform Resource Locator", "File", "Process", "Geo Location", "Container", "Registry Key", "Registry Value", "Fingerprint", "User Object: uid", "Group Object: name", "Group Object: uid", "Account Object: name", "Account Object: uid", "Script Content", "Serial Number", "Resource Details Object: name", "Process Entity Object: uid", "Email Object: subject", "Email Object: uid", "Message UID", "Registry Value Object: name", "Advisory Object: uid", "File Path", "Registry Key Path", "Device Object: uid", "Network Endpoint Object: uid", "IAM Role Object: name", "IAM Role Object: uid"
+  = usage: ocsf_populate_observables(x:record, [types:list<string>])
+  = docs: https://tenzir.com/docs/reference/functions/ocsf_populate_observables

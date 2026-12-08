@@ -1,0 +1,52 @@
+{
+  observables: [
+    {
+      name: "actor.process.cmd_line",
+      type_id: 13,
+      value: "/usr/bin/curl https://example.org/",
+      type: "Command Line",
+    },
+    {
+      name: "actor.process.file.hashes[0].value",
+      type_id: 8,
+      value: "abc",
+      type: "Hash",
+    },
+    {
+      name: "actor.process.file.path",
+      type_id: 45,
+      value: "/usr/bin/curl",
+      type: "File Path",
+    },
+    {
+      name: "actor.user.email_addr",
+      type_id: 5,
+      value: "alice@example.org",
+      type: "Email Address",
+    },
+    {
+      name: "actor.user.name",
+      type_id: 4,
+      value: "alice",
+      type: "User Name",
+    },
+    {
+      name: "src_endpoint.hostname",
+      type_id: 1,
+      value: "host.example",
+      type: "Hostname",
+    },
+    {
+      name: "src_endpoint.ip",
+      type_id: 2,
+      value: "192.0.2.1",
+      type: "IP Address",
+    },
+    {
+      name: "url.url_string",
+      type_id: 6,
+      value: "https://example.org/",
+      type: "URL String",
+    },
+  ],
+}

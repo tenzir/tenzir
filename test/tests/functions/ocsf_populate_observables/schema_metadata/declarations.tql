@@ -1,0 +1,9 @@
+from {
+  metadata: {version: "1.9.0"}, class_uid: 4001,
+  direct: {address: "192.0.2.3"},
+  items: [{address: "192.0.2.1", custom: "example"}, {address: "192.0.2.2"}],
+}
+this = ocsf_populate_observables(this, ["Endpoint", "File", "IP Address", "Hash", "Command Line", "URL String", "Email Address"])
+// Run again to verify that no duplicate observables are added.
+this = ocsf_populate_observables(this, ["Endpoint", "File", "IP Address", "Hash", "Command Line", "URL String", "Email Address"])
+select observables

@@ -1,0 +1,5 @@
+from {keep: false, event: 42},
+     {keep: true, event: {metadata: {version: "1.5.0"}, class_uid: 4001,
+                        src_endpoint: {ip: "192.0.2.1"}}}
+result = ocsf_populate_observables(event, ["IP Address"]) if keep else null
+select result

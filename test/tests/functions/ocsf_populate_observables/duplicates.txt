@@ -1,0 +1,16 @@
+{
+  observables: [
+    {
+      name: "src_endpoint.ip",
+      type_id: 2,
+      value: "192.0.2.1",
+      reputation: {
+        score: 42,
+      },
+    },
+    {},
+    {},
+    null,
+    null,
+  ],
+}

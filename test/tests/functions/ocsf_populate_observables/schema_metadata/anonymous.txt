@@ -1,0 +1,39 @@
+{
+  observables: [
+    {
+      name: "anonymous",
+      type_id: 20,
+      type: "Endpoint",
+    },
+    {
+      name: "anonymous.address",
+      type_id: 2,
+      value: "192.0.2.10",
+      type: "IP Address",
+    },
+    {
+      name: "anonymous_items[0].address",
+      type_id: 2,
+      value: "192.0.2.11",
+      type: "IP Address",
+    },
+    {
+      name: "anonymous_items[1].address",
+      type_id: 2,
+      value: "192.0.2.12",
+      type: "IP Address",
+    },
+    {
+      name: "anonymous_nested.child.address",
+      type_id: 6,
+      value: "https://example.org",
+      type: "URL String",
+    },
+    {
+      name: "anonymous_other.address",
+      type_id: 5,
+      value: "alice@example.org",
+      type: "Email Address",
+    },
+  ],
+}

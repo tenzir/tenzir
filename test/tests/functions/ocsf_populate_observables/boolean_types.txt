@@ -1,0 +1,8 @@
+error: expected a list of observable type names
+ --> tests/functions/ocsf_populate_observables/boolean_types.tql:5:40
+  |
+5 | this = ocsf_populate_observables(this, true)
+  |                                        ^^^^
+  |
+  = usage: ocsf_populate_observables(x:record, [types:list<string>])
+  = docs: https://tenzir.com/docs/reference/functions/ocsf_populate_observables

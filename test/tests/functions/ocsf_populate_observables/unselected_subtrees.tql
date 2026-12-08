@@ -1,0 +1,13 @@
+from {
+  metadata: {version: "1.9.0"},
+  class_uid: 4001,
+  src_endpoint: {
+    ip: 192.0.2.1,
+    os: 42,
+    port: {unexpected: "record"},
+    owner: {email_addr: "alice@example.org"},
+  },
+}
+// Unselected fields and branches do not produce observables or warnings.
+this = ocsf_populate_observables(this, ["IP Address"])
+select observables, src_endpoint

@@ -1,0 +1,35 @@
+{
+  observables: [
+    {
+      name: "src_endpoint.ip",
+      type_id: 2,
+      value: "192.0.2.1",
+      type: "IP Address",
+    },
+  ],
+}
+{
+  observables: [
+    {
+      name: "src_endpoint.ip",
+      type_id: 2,
+      value: "192.0.2.2",
+      type: "IP Address",
+    },
+  ],
+}
+{
+  observables: [
+    {
+      name: "reg_key",
+      type_id: 28,
+      type: "Registry Key",
+    },
+    {
+      name: "reg_key.path",
+      type_id: 46,
+      value: "example",
+      type: "Registry Key Path",
+    },
+  ],
+}

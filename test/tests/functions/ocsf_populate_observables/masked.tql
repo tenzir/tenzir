@@ -1,0 +1,12 @@
+// Function paths are relative to the supplied record; inactive rows stay silent.
+from {keep: false, event: 42},
+     {keep: true, event: {metadata: {version: "1.5.0"}, class_uid: 4001,
+                        src_endpoint: {ip: "192.0.2.1"}}},
+     {keep: false, event: {class_uid: 0}},
+     {keep: true, event: {metadata: {version: "1.6.0"}, class_uid: 4001,
+                        dst_endpoint: {hostname: "server.example"}}}
+where keep
+event = ocsf_populate_observables(event)
+// Run again to verify that no duplicate observables are added.
+event = ocsf_populate_observables(event)
+select event.observables

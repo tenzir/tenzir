@@ -1,0 +1,24 @@
+{
+  event: {
+    observables: [
+      {
+        name: "src_endpoint.ip",
+        type_id: 2,
+        value: "192.0.2.1",
+        type: "IP Address",
+      },
+    ],
+  },
+}
+{
+  event: {
+    observables: [
+      {
+        name: "src_endpoint.ip",
+        type_id: 2,
+        value: "192.0.2.1",
+        type: "IP Address",
+      },
+    ],
+  },
+}

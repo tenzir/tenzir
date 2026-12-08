@@ -1,0 +1,17 @@
+{
+  ip: [
+    {
+      name: "device.ip",
+      type_id: 2,
+      value: "192.0.2.1",
+      type: "IP Address",
+    },
+  ],
+  script: [
+    {
+      name: "script.script_content",
+      type_id: 36,
+      type: "Script Content",
+    },
+  ],
+}

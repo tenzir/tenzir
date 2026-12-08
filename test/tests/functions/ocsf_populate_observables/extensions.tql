@@ -1,0 +1,7 @@
+from {metadata: {version: "1.5.0"}, class_uid: 201001,
+      reg_key: {path: "example"}},
+     {metadata: {version: "1.5.0", extensions: [{name: "win"}]}, class_uid: 201001,
+      reg_key: {path: "example"}},
+     {metadata: {version: "1.5.0", extensions: ["win"]}, class_uid: 201001,
+      reg_key: {path: "example"}}
+this = ocsf_populate_observables(this, ["Registry Key", "Registry Key Path"])

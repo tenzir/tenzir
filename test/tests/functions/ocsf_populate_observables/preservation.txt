@@ -1,0 +1,19 @@
+{
+  observables: [
+    {
+      name: "src_endpoint.ip",
+      type_id: 2,
+      value: "192.0.2.1",
+      reputation: {
+        base_score: 42,
+      },
+    },
+    null,
+    {
+      name: "dst_endpoint.ip",
+      type_id: 2,
+      value: "192.0.2.2",
+      type: "IP Address",
+    },
+  ],
+}

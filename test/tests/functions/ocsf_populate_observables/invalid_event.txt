@@ -1,0 +1,102 @@
+warning: ocsf_populate_observables expects a record
+  --> tests/functions/ocsf_populate_observables/invalid_event.tql:11:36
+   |
+11 | result = ocsf_populate_observables(event, ["IP Address"])
+   |                                    ~~~~~
+   |
+
+warning: skipping observable generation for events where `metadata` does not exist
+  --> tests/functions/ocsf_populate_observables/invalid_event.tql:11:10
+   |
+11 | result = ocsf_populate_observables(event, ["IP Address"])
+   |          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   |
+
+warning: skipping observable generation for events where `class_uid` does not exist
+  --> tests/functions/ocsf_populate_observables/invalid_event.tql:11:10
+   |
+11 | result = ocsf_populate_observables(event, ["IP Address"])
+   |          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   |
+
+warning: skipping observable generation for events with unknown OCSF version
+  --> tests/functions/ocsf_populate_observables/invalid_event.tql:11:10
+   |
+11 | result = ocsf_populate_observables(event, ["IP Address"])
+   |          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   |
+   = note: found "0.0.0"
+
+warning: skipping observable generation for events where `class_uid` is unknown
+  --> tests/functions/ocsf_populate_observables/invalid_event.tql:11:10
+   |
+11 | result = ocsf_populate_observables(event, ["IP Address"])
+   |          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   |
+   = note: could not find class for value `999999`
+{
+  example: "number",
+  result: 42,
+}
+{
+  example: "string",
+  result: "not an OCSF event",
+}
+{
+  example: "boolean",
+  result: false,
+}
+{
+  example: "list",
+  result: [],
+}
+{
+  example: "empty record",
+  result: {},
+}
+{
+  example: "missing class",
+  result: {
+    metadata: {
+      version: "1.9.0",
+    },
+  },
+}
+{
+  example: "unknown version",
+  result: {
+    metadata: {
+      version: "0.0.0",
+    },
+    class_uid: 4001,
+  },
+}
+{
+  example: "unknown class",
+  result: {
+    metadata: {
+      version: "1.9.0",
+    },
+    class_uid: 999999,
+  },
+}
+{
+  example: "valid",
+  result: {
+    metadata: {
+      version: "1.9.0",
+    },
+    class_uid: 4001,
+    src_endpoint: {
+      ip: "192.0.2.1",
+    },
+    observables: [
+      {
+        name: "src_endpoint.ip",
+        type_id: 2,
+        value: "192.0.2.1",
+        type: "IP Address",
+      },
+    ],
+  },
+}

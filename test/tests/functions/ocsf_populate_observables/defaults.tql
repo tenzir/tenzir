@@ -1,0 +1,17 @@
+// Generate declared indicators without casting or expanding the event.
+from {
+  metadata: {version: "1.5.0", profiles: ["host", "security_control"]},
+  class_uid: 4001,
+  dst_endpoint: {ip: 192.0.2.2, hostname: "server.example"},
+  src_endpoint: {ip: "192.0.2.1"},
+  actor: {
+    user: {name: "alice", email_addr: "user@example.org"},
+    process: {cmd_line: "/usr/bin/curl https://example.org/",
+              file: {path: "/usr/bin/curl"}},
+  },
+  url: {url_string: "https://example.org/"},
+  malware: [{files: [{hashes: [{value: "abc"}]}]}],
+  unmapped: {ip: "192.0.2.99"},
+}
+this = ocsf_populate_observables(this)
+select observables, unmapped

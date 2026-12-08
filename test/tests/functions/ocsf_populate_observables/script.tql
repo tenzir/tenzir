@@ -1,0 +1,7 @@
+// Script content is a schema-declared object observable, not a scalar value.
+from {metadata: {version: "1.5.0"}, class_uid: 1009,
+      script: {script_content: {value: "echo hi"}}}
+this = ocsf_populate_observables(this, ["Script Content"])
+// Run again to verify that no duplicate observables are added.
+this = ocsf_populate_observables(this, ["Script Content"])
+select observables

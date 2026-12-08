@@ -1,0 +1,16 @@
+from {event: {
+  metadata: {version: "1.9.0"},
+  class_uid: 4001,
+  device: {uid: "device-1"},
+  src_endpoint: {uid: "endpoint-1"},
+  actor: {
+    process: {uid: "process-1"},
+    user: {uid: "user-1"},
+    iam_role: {name: "Security Reader", uid: "role-1"},
+  },
+}}
+captions = event.ocsf_populate_observables([
+  "Device Object: uid", "Network Endpoint Object: uid", "Process Entity Object: uid",
+  "User Object: uid", "IAM Role Object: name", "IAM Role Object: uid",
+]).observables
+select observables=captions

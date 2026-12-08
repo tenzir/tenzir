@@ -1,0 +1,22 @@
+{
+  observables: [
+    {
+      name: "actor.user.ldap_person.email_addrs[0]",
+      type_id: 5,
+      value: "a@example.org",
+      type: "Email Address",
+    },
+    {
+      name: "actor.user.ldap_person.email_addrs[2]",
+      type_id: 5,
+      value: "a@example.org",
+      type: "Email Address",
+    },
+    {
+      name: "actor.user.ldap_person.email_addrs[3]",
+      type_id: 5,
+      value: "",
+      type: "Email Address",
+    },
+  ],
+}

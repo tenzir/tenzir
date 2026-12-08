@@ -1,0 +1,13 @@
+{
+  observables: [
+    {
+      name: "manual",
+      type_id: 2,
+      value: "first",
+    },
+    {},
+    {},
+    null,
+    null,
+  ],
+}

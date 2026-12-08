@@ -1,0 +1,63 @@
+{
+  metadata: {
+    version: "1.5.0",
+  },
+  class_uid: 1007,
+  process: {
+    container: {
+      name: "without profile",
+      image: {
+        name: "without profile",
+      },
+    },
+  },
+  observables: [
+    {
+      name: "process.container",
+      type_id: 27,
+      type: "Container",
+    },
+  ],
+}
+{
+  metadata: {
+    version: "1.5.0",
+    profiles: [
+      "container",
+    ],
+  },
+  class_uid: 1007,
+  process: {
+    container: {
+      name: "with profile",
+      image: {
+        name: "with profile",
+      },
+    },
+  },
+  observables: [
+    {
+      name: "process.container",
+      type_id: 27,
+      type: "Container",
+    },
+  ],
+}
+{
+  metadata: {
+    version: "1.5.0",
+    profiles: "malformed",
+  },
+  class_uid: 1007,
+  process: {
+    cmd_line: "present command",
+  },
+  observables: [
+    {
+      name: "process.cmd_line",
+      type_id: 13,
+      value: "present command",
+      type: "Command Line",
+    },
+  ],
+}

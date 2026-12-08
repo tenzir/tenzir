@@ -1,0 +1,80 @@
+{
+  metadata: {
+    version: "1.5.0",
+  },
+  class_uid: 4001,
+}
+{
+  metadata: {
+    version: "1.5.0",
+  },
+  class_uid: 4001,
+  observables: null,
+}
+{
+  metadata: {
+    version: "1.5.0",
+  },
+  class_uid: 4001,
+  observables: [],
+}
+{
+  metadata: {
+    version: "1.5.0",
+  },
+  class_uid: 4001,
+  src_endpoint: {
+    ip: null,
+  },
+}
+{
+  metadata: {
+    version: "1.5.0",
+  },
+  class_uid: 4001,
+  src_endpoint: {
+    ip: "",
+  },
+  observables: [
+    {
+      name: "src_endpoint.ip",
+      type_id: 2,
+      value: "",
+      type: "IP Address",
+    },
+  ],
+}
+{
+  metadata: {
+    version: "1.5.0",
+  },
+  class_uid: 4001,
+  src_endpoint: {
+    ip: "192.0.2.1",
+  },
+  observables: [
+    {
+      name: "src_endpoint.ip",
+      type_id: 2,
+      value: "192.0.2.1",
+      type: "IP Address",
+    },
+  ],
+}
+{
+  metadata: {
+    version: "1.5.0",
+  },
+  class_uid: 4001,
+  src_endpoint: {
+    ip: "192.0.2.2",
+  },
+  observables: [
+    {
+      name: "src_endpoint.ip",
+      type_id: 2,
+      value: "192.0.2.2",
+      type: "IP Address",
+    },
+  ],
+}

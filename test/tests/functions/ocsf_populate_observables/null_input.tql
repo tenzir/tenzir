@@ -1,0 +1,4 @@
+from {example: "null", event: null},
+     {example: "missing"}
+result = ocsf_populate_observables(event?)
+select example, result

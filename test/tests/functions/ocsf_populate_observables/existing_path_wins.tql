@@ -1,0 +1,18 @@
+from {
+  metadata: {version: "1.9.0"},
+  class_uid: 4001,
+  src_endpoint: {ip: 192.0.2.1},
+  dst_endpoint: {ip: 192.0.2.1},
+  device: {ip: 2026-01-01T00:00:00Z},
+  observables: [
+    {name: "src_endpoint.ip", type_id: 1, value: "existing.example", note: "first"},
+    {name: "src_endpoint.ip", type_id: 2, value: "192.0.2.1", note: "later"},
+    {name: "dst_endpoint.ip"},
+    {name: "device.ip", type_id: null, value: 42},
+  ],
+}
+// Existing paths win regardless of their type or value. Skip conversion too.
+this = ocsf_populate_observables(this, ["IP Address"])
+// Run again to verify that no duplicate observables are added.
+this = ocsf_populate_observables(this, ["IP Address"])
+select observables
