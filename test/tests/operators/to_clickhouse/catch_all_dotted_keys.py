@@ -52,7 +52,7 @@ from_stdin { read_json }
 to_clickhouse table="dotted_keys",
                host=env("CLICKHOUSE_HOST"), port=int(env("CLICKHOUSE_PORT")),
                password=env("CLICKHOUSE_PASSWORD"), tls=false,
-               mode="append", _jobs=2, max_batch_rows=2
+               _jobs=2, max_batch_rows=2
 """
     result = subprocess.run(
         [*shlex.split(os.environ["TENZIR_BINARY"]), "--nova=true", program],

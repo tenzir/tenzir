@@ -1,0 +1,10 @@
+// Write to a table in another database via its qualified name.
+from {id: 0, v: 42}
+repeat 1000
+batch
+enumerate id
+to_clickhouse table="testdb.test_qualified",
+              host=env("CLICKHOUSE_HOST"),
+              port=int(env("CLICKHOUSE_PORT")),
+              password=env("CLICKHOUSE_PASSWORD"),
+              tls=false

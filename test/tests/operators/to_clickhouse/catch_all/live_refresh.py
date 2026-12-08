@@ -54,7 +54,7 @@ fresh = uint(fresh)
 later = uint(later)
 to_clickhouse table="sa_live", host=env("CLICKHOUSE_HOST"),
   port=int(env("CLICKHOUSE_PORT")), password=env("CLICKHOUSE_PASSWORD"),
-  tls=false, mode="append", max_batch_rows=1, batch_timeout=20ms
+  tls=false, max_batch_rows=1, batch_timeout=20ms
 """
     writer = subprocess.Popen(
         [*shlex.split(os.environ["TENZIR_BINARY"]), "--nova=true", pipeline],

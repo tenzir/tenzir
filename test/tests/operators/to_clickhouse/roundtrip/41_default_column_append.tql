@@ -6,5 +6,4 @@ to_clickhouse table="test_default_col",
               host=env("CLICKHOUSE_HOST"),
               port=int(env("CLICKHOUSE_PORT")),
               password=env("CLICKHOUSE_PASSWORD"),
-              tls=false,
-              mode="append"
+              tls=false

@@ -8,5 +8,5 @@ from {
 select l = x.length_chars() + 1, line = x
 write_lines
 split_bytes 1
-read_syslog octet_counting=true, raw_message=raw, accept_pri_only=true
+read_syslog raw_message=raw, accept_pri_only=true
 parsed = raw.parse_syslog(octet_counting=false, accept_pri_only=true)

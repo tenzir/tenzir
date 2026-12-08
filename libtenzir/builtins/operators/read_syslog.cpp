@@ -8,6 +8,7 @@
 
 #include <tenzir/async/pusher.hpp>
 #include <tenzir/box.hpp>
+#include <tenzir/config.hpp>
 #include <tenzir/detail/string.hpp>
 #include <tenzir/detail/syslog.hpp>
 #include <tenzir/diagnostics.hpp>
@@ -1070,7 +1071,9 @@ public:
 
   auto describe() const -> Description override {
     auto d = Describer<ReadSyslogArgs, ReadSyslog, ReadSyslogEvents>{};
-    d.named("octet_counting", &ReadSyslogArgs::octet_counting);
+    if (version::major < 7) {
+      d.named("octet_counting", &ReadSyslogArgs::octet_counting);
+    }
     d.named("accept_pri_only", &ReadSyslogArgs::accept_pri_only);
     auto raw = d.named("raw_message", &ReadSyslogArgs::raw_message);
     d.operator_location(&ReadSyslogArgs::operator_location);

@@ -7,6 +7,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "tenzir/compile_ctx.hpp"
+#include "tenzir/config.hpp"
 #include "tenzir/detail/scope_guard.hpp"
 #include "tenzir/ir.hpp"
 #include "tenzir/operator_plugin.hpp"
@@ -76,8 +77,12 @@ auto describe_parallel() -> Description {
   auto fuse = d.named("fuse", &ParallelArgs::fuse, "string");
   auto limit_partitions
     = d.named("limit_partitions", &ParallelArgs::limit_partitions, "int");
-  auto legacy_fuse = d.named("_fuse", &ParallelArgs::legacy_fuse, "bool");
-  auto route_by = d.named("route_by", &ParallelArgs::route_by, "field");
+  auto legacy_fuse = Option<Argument<ParallelArgs, located<bool>>>{};
+  auto route_by = Option<Argument<ParallelArgs, ast::expression>>{};
+  if (version::major < 7) {
+    legacy_fuse = d.named("_fuse", &ParallelArgs::legacy_fuse, "bool");
+    route_by = d.named("route_by", &ParallelArgs::route_by, "field");
+  }
   // `ParallelIr::optimize()` optimizes the subpipeline itself because it must
   // also decide whether the operators within may reorder.
   d.pipeline(SubOptimize::off);
@@ -101,7 +106,7 @@ auto describe_parallel() -> Description {
         .primary(*fuse_value)
         .emit(ctx);
     }
-    if (auto value = ctx.get(legacy_fuse)) {
+    if (auto value = legacy_fuse ? ctx.get(*legacy_fuse) : None{}) {
       diagnostic::warning("`_fuse` is deprecated")
         .primary(*value)
         .note("use `fuse=\"{}\"` instead", value->inner ? "parallel" : "none")
@@ -113,7 +118,7 @@ auto describe_parallel() -> Description {
           .emit(ctx);
       }
     }
-    if (auto value = ctx.get(route_by)) {
+    if (auto value = route_by ? ctx.get(*route_by) : None{}) {
       // Accepted so that existing pipelines keep compiling. `parallel` no
       // longer routes events itself; operators that need their input
       // partitioned, such as `summarize` and `deduplicate`, declare their own

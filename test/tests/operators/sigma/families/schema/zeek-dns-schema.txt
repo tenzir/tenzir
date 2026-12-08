@@ -1,21 +1,45 @@
-warning: the `ocsf_cast` operator is deprecated
-  --> tests/operators/sigma/families/schema/zeek-dns-schema.tql:11:1
+warning: required field `category_uid` is missing
+  --> tests/operators/sigma/families/schema/zeek-dns-schema.tql:11:24
    |
-11 | ocsf_cast
-   | ~~~~~~~~~
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
    |
-   = note: the function returns `null` for unresolved events instead of dropping them
-   = note: the function does not assign `@name` and also validates required fields and constraints
-   = hint: use the `ocsf_cast` function instead, preserving any named options
-   = docs: https://tenzir.com/docs/reference/functions/ocsf_cast
+
+warning: `dst_endpoint` needs at least one of `ip`, `uid`, `name`, `hostname`, `svc_name`, `instance_uid`, `interface_uid`, `interface_name`, `domain`, but has none
+  --> tests/operators/sigma/families/schema/zeek-dns-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `severity_id` is missing
+  --> tests/operators/sigma/families/schema/zeek-dns-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `type_uid` is missing
+  --> tests/operators/sigma/families/schema/zeek-dns-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
 
 warning: dropping field which does not exist in schema
-  --> tests/operators/sigma/families/schema/zeek-dns-schema.tql:11:1
+  --> tests/operators/sigma/families/schema/zeek-dns-schema.tql:11:24
    |
-11 | ocsf_cast
-   | ~~~~~~~~~
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
    |
    = note: found `answers`
+
+warning: class "HTTP Activity" needs at least one of `http_request`, `http_response`, but has none
+  --> tests/operators/sigma/families/schema/zeek-dns-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
 {
   events: 6,
 }

@@ -2,7 +2,7 @@
 error: true
 ---
 
-// Without `mode`, the operator appends and does not create missing tables.
+// The operator does not create missing tables.
 from {id: 1}
 to_clickhouse table="test_default_mode_missing",
               host=env("CLICKHOUSE_HOST"),

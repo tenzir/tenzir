@@ -1,29 +1,116 @@
-warning: the `ocsf_cast` operator is deprecated
-  --> tests/operators/sigma/families/schema/windows-process-creation-schema.tql:11:1
-   |
-11 | ocsf_cast
-   | ~~~~~~~~~
-   |
-   = note: the function returns `null` for unresolved events instead of dropping them
-   = note: the function does not assign `@name` and also validates required fields and constraints
-   = hint: use the `ocsf_cast` function instead, preserving any named options
-   = docs: https://tenzir.com/docs/reference/functions/ocsf_cast
-
 warning: dropping events with unknown OCSF version
-  --> tests/operators/sigma/families/schema/windows-process-creation-schema.tql:11:1
+  --> tests/operators/sigma/families/schema/windows-process-creation-schema.tql:11:24
    |
-11 | ocsf_cast
-   | ~~~~~~~~~
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
    |
    = note: found "999.0.0"
 
-warning: dropping field which does not exist in schema
-  --> tests/operators/sigma/families/schema/windows-process-creation-schema.tql:11:1
+warning: required field `actor` is missing
+  --> tests/operators/sigma/families/schema/windows-process-creation-schema.tql:11:24
    |
-11 | ocsf_cast
-   | ~~~~~~~~~
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `category_uid` is missing
+  --> tests/operators/sigma/families/schema/windows-process-creation-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `device.os.name` is missing
+  --> tests/operators/sigma/families/schema/windows-process-creation-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `device.type_id` is missing
+  --> tests/operators/sigma/families/schema/windows-process-creation-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: `device` needs at least one of `ip`, `uid`, `name`, `hostname`, `instance_uid`, `interface_uid`, `interface_name`, but has none
+  --> tests/operators/sigma/families/schema/windows-process-creation-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `device` is missing
+  --> tests/operators/sigma/families/schema/windows-process-creation-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `metadata.product` is missing
+  --> tests/operators/sigma/families/schema/windows-process-creation-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `process.file.name` is missing
+  --> tests/operators/sigma/families/schema/windows-process-creation-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `process.file.type_id` is missing
+  --> tests/operators/sigma/families/schema/windows-process-creation-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: `process.parent_process` needs at least one of `pid`, `uid`, `cpid`, but has none
+  --> tests/operators/sigma/families/schema/windows-process-creation-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: `process` needs at least one of `pid`, `uid`, `cpid`, but has none
+  --> tests/operators/sigma/families/schema/windows-process-creation-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `severity_id` is missing
+  --> tests/operators/sigma/families/schema/windows-process-creation-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `type_uid` is missing
+  --> tests/operators/sigma/families/schema/windows-process-creation-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: dropping field which does not exist in schema
+  --> tests/operators/sigma/families/schema/windows-process-creation-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
    |
    = note: found `process`
+
+warning: class "DNS Activity" needs at least one of `dst_endpoint`, `src_endpoint`, but has none
+  --> tests/operators/sigma/families/schema/windows-process-creation-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
 {
   events: 12,
 }

@@ -7,6 +7,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "tenzir/concept/printable/tenzir/json.hpp"
+#include "tenzir/config.hpp"
 #include "tenzir/nova/array.hpp"
 #include "tenzir/nova/bitmap_iteration.hpp"
 #include "tenzir/nova/broadcast.hpp"
@@ -83,11 +84,12 @@ struct arguments {
     }
     auto diags = std::exchange(dh, {}).collect();
     auto expr = ast::expression{};
-    if (argument_parser2::function(name)
-          .positional("list", args.field, "list")
-          .positional("x", expr, "any")
-          .positional("expr", args.lambda.body, "any")
-          .parse(inv, sp.as_session())) {
+    if (version::major < 7
+        and argument_parser2::function(name)
+              .positional("list", args.field, "list")
+              .positional("x", expr, "any")
+              .positional("expr", args.lambda.body, "any")
+              .parse(inv, sp.as_session())) {
       diagnostic::warning("deprecated; please use a lambda expression instead")
         .primary(expr.get_location().combine(args.lambda.body))
         .hint("instead of `x, y`, provide `x => y`")

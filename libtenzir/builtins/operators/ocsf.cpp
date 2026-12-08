@@ -10,6 +10,7 @@
 
 #include "tenzir/collect.hpp"
 #include "tenzir/concept/printable/tenzir/json2.hpp"
+#include "tenzir/config.hpp"
 #include "tenzir/detail/narrow.hpp"
 #include "tenzir/detail/string.hpp"
 #include "tenzir/modules.hpp"
@@ -4040,9 +4041,11 @@ public:
 } // namespace
 } // namespace tenzir::plugins::ocsf
 
+#if TENZIR_VERSION_MAJOR < 7
 TENZIR_REGISTER_PLUGIN(tenzir::plugins::ocsf::cast_plugin)
 TENZIR_REGISTER_PLUGIN(tenzir::plugins::ocsf::trim_plugin)
 TENZIR_REGISTER_PLUGIN(tenzir::plugins::ocsf::derive_plugin)
+#endif
 TENZIR_REGISTER_PLUGIN(tenzir::plugins::ocsf::ocsf_rewrite::CastFieldPlugin)
 TENZIR_REGISTER_PLUGIN(tenzir::plugins::ocsf::OcsfFunctionPlugin<
                        tenzir::plugins::ocsf::NovaTransform::cast>)

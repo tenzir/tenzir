@@ -7,6 +7,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "tenzir/arrow_utils.hpp"
+#include "tenzir/config.hpp"
 #include "tenzir/detail/enumerate.hpp"
 #include "tenzir/detail/string.hpp"
 #include "tenzir/multi_series.hpp"
@@ -301,4 +302,6 @@ class Plugin final : public nova::FunctionPlugin {
 } // namespace tenzir::plugins::search
 
 TENZIR_REGISTER_PLUGIN(tenzir::plugins::search::Plugin<>)
+#if TENZIR_VERSION_MAJOR < 7
 TENZIR_REGISTER_PLUGIN(tenzir::plugins::search::Plugin<true>)
+#endif

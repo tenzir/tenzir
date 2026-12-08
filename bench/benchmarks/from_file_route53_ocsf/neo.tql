@@ -2,7 +2,7 @@
 bench:
   id: neo
   description: Read Route53 resolver logs from a file, map them to OCSF DNS Activity, and discard the result.
-  min_version: "5.27.0"
+  min_version: "6.20.0"
   tenzir_args:
     - --neo
 ---
@@ -166,5 +166,5 @@ if aws.has("firewall_rule_action") {
 
 this = {...ocsf, unmapped: aws}
 @name = "ocsf.dns_activity"
-ocsf_derive
+this = ocsf_derive(this)
 discard

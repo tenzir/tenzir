@@ -334,8 +334,7 @@ auto easy_client::ensure_transformations_impl(const tenzir::record_type& schema,
     return failure::promise();
   }
   if (args_.mode.inner == mode::append and not table_existed) {
-    diagnostic::error("mode is `append`, but table `{}` does not exist",
-                      table_name)
+    diagnostic::error("table `{}` does not exist", table_name)
       .primary(args_.mode)
       .primary(args_.table)
       .emit(dh_);
@@ -348,8 +347,7 @@ auto easy_client::ensure_transformations_impl(const tenzir::record_type& schema,
     TENZIR_TRACE("database exists: {}", database_existed);
     if (not database_existed) {
       if (args_.mode.inner == mode::append) {
-        diagnostic::error("mode is `append`, but database `{}` does not exist",
-                          *qualified_database)
+        diagnostic::error("database `{}` does not exist", *qualified_database)
           .primary(args_.mode)
           .primary(args_.table)
           .emit(dh_);

@@ -6,6 +6,7 @@
 // SPDX-FileCopyrightText: (c) 2024 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+#include "tenzir/config.hpp"
 #include "tenzir/nova/array_builder.hpp"
 #include "tenzir/nova/bitmap_iteration.hpp"
 #include "tenzir/nova/eval.hpp"
@@ -1087,6 +1088,7 @@ struct ParseTimeIssues {
   bool missing_reference = false;
   bool unsupported_reference = false;
   bool deprecated_missing_reference = false;
+  bool missing_year = false;
   bool timezone_ignored = false;
   /// The type of the first `timezone` that is not a `string`.
   Option<std::string> timezone_type_error;
@@ -1203,6 +1205,10 @@ auto parse_time_row(std::string_view input, std::string const& format,
       }
       case Kind::absent:
         if (needs_year) {
+          if (version::major >= 7) {
+            issues.missing_year = true;
+            return None{};
+          }
           issues.deprecated_missing_reference = true;
           tm.tm_year = 70;
         }
@@ -1305,6 +1311,14 @@ auto emit_parse_time_issues(ParseTimeIssues const& issues, location input,
                         "1970; this is deprecated and will become an error in "
                         "a future release")
       .primary(input)
+      .emit(dh);
+  }
+  if (issues.missing_year) {
+    diagnostic::warning("`parse_time` cannot fill the missing year without "
+                        "`reference`")
+      .primary(input)
+      .secondary(format)
+      .hint("set `reference` to the time to take the year from")
       .emit(dh);
   }
 }

@@ -14,6 +14,7 @@
 #include <tenzir/async/task.hpp>
 #include <tenzir/box.hpp>
 #include <tenzir/compile_ctx.hpp>
+#include <tenzir/config.hpp>
 #include <tenzir/detail/saturating_arithmetic.hpp>
 #include <tenzir/error.hpp>
 #include <tenzir/hash/hash.hpp>
@@ -755,7 +756,7 @@ auto build_config(std::vector<ast::expression> exprs, session ctx)
         config.mode_expr = field->expr;
       } else if (name == "output") {
         config.output_expr = field->expr;
-      } else if (name == "frequency") {
+      } else if (name == "frequency" and version::major < 7) {
         config.legacy_frequency_expr = field->expr;
       } else {
         diagnostic::error("unknown option `{}`", name)
@@ -934,7 +935,8 @@ auto evaluate_options(Config& config, session ctx) -> failure_or<void> {
       diagnostic::error("output `events` currently requires final emission")
         .primary(cadence)
         .secondary(*config.output_expr)
-        .hint("remove the `emit` or `frequency` option")
+        .hint(version::major < 7 ? "remove the `emit` or `frequency` option"
+                                 : "remove the `emit` option")
         .emit(ctx);
       return failure::promise();
     }

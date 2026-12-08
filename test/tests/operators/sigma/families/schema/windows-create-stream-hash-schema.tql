@@ -1,12 +1,11 @@
-// Validate fixture events with the Nova implementation of ocsf_cast.
+// Validate fixture events with the `ocsf_cast` function.
 // Keep schema diagnostics in this suite's baseline.
-// The fixture events must be valid OCSF 1.9: a misspelled path would
+// The fixture events must conform to OCSF 1.9: a misspelled path would
 // otherwise only make a projection absent and silently skip the rule. The
-// baseline records only the warnings that deliberate near-miss negatives
-// (wrong class, unknown version) provoke.
+// baseline records the warnings of deliberate near-miss negatives (wrong
+// class, unknown version) and the required fields that fixtures omit.
 from_file f"{env("TENZIR_INPUTS")}/families/windows-create-stream-hash/events.tql" {
   read_tql
 }
 drop id
-ocsf_cast
-summarize events=count()
+summarize events=count(ocsf_cast(this))

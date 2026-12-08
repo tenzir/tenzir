@@ -45,7 +45,7 @@ from {{id:1, payload:r#"{{"action":"login"}}"#}}
 to_clickhouse table="{table}",
               host=env("CLICKHOUSE_HOST"), port=int(env("CLICKHOUSE_PORT")),
               password=env("CLICKHOUSE_PASSWORD"), tls=false,
-              mode="append", _jobs=1
+              _jobs=1
 """
         result = subprocess.run(
             [*shlex.split(os.environ["TENZIR_BINARY"]), "--nova=true", program],
@@ -72,7 +72,7 @@ from {id:10,payload:r#"{"broken":invalid}"#}
 to_clickhouse table="json_catch_all",
               host=env("CLICKHOUSE_HOST"), port=int(env("CLICKHOUSE_PORT")),
               password=env("CLICKHOUSE_PASSWORD"), tls=false,
-              mode="append", _jobs=1
+              _jobs=1
 """
     result = subprocess.run(
         [*shlex.split(os.environ["TENZIR_BINARY"]), "--nova=true", program],

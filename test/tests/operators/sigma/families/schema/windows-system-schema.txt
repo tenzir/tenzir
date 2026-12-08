@@ -1,13 +1,65 @@
-warning: the `ocsf_cast` operator is deprecated
-  --> tests/operators/sigma/families/schema/windows-system-schema.tql:11:1
+warning: `actor` needs at least one of `process`, `user`, `iam_role`, `invoked_by`, `session`, `application`, `app_name`, `app_uid`, but has none
+  --> tests/operators/sigma/families/schema/windows-system-schema.tql:11:24
    |
-11 | ocsf_cast
-   | ~~~~~~~~~
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
    |
-   = note: the function returns `null` for unresolved events instead of dropping them
-   = note: the function does not assign `@name` and also validates required fields and constraints
-   = hint: use the `ocsf_cast` function instead, preserving any named options
-   = docs: https://tenzir.com/docs/reference/functions/ocsf_cast
+
+warning: required field `actor` is missing
+  --> tests/operators/sigma/families/schema/windows-system-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `category_uid` is missing
+  --> tests/operators/sigma/families/schema/windows-system-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `device.type_id` is missing
+  --> tests/operators/sigma/families/schema/windows-system-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `metadata.extensions[].version` is missing
+  --> tests/operators/sigma/families/schema/windows-system-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `severity_id` is missing
+  --> tests/operators/sigma/families/schema/windows-system-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `type_uid` is missing
+  --> tests/operators/sigma/families/schema/windows-system-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `win_service.service_file.name` is missing
+  --> tests/operators/sigma/families/schema/windows-system-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: `win_service` needs at least one of `cmd_line`, `service_category_id`, `service_dependencies`, `service_error_control_id`, `service_start_name`, `service_start_type_id`, `service_type_id`, but has none
+  --> tests/operators/sigma/families/schema/windows-system-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
 {
   events: 5,
 }

@@ -9,6 +9,7 @@
 #include "tenzir/tql2/resolve.hpp"
 
 #include "tenzir/compile_ctx.hpp"
+#include "tenzir/config.hpp"
 #include "tenzir/detail/assert.hpp"
 #include "tenzir/detail/similarity.hpp"
 #include "tenzir/diagnostics.hpp"
@@ -161,6 +162,9 @@ public:
     // deprecation warning. Package entities take precedence, so this runs only
     // after regular resolution failed.
     const auto relay_deprecated = [&]() -> bool {
+      if (version::major >= 7) {
+        return false;
+      }
       auto flat = flatten_deprecated_path(x.path);
       if (not flat) {
         return false;

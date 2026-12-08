@@ -5240,7 +5240,11 @@ public:
   auto describe() const -> Description override {
     auto d = Describer<SigmaArgs, Sigma, SigmaEvents>{};
     d.parallelizable();
-    auto legacy_path = d.positional("legacy_path", &SigmaArgs::legacy_path);
+    auto legacy_path
+      = Option<decltype(d.positional("legacy_path", &SigmaArgs::legacy_path))>{};
+    if (version::major < 7) {
+      legacy_path = d.positional("legacy_path", &SigmaArgs::legacy_path);
+    }
     auto path = d.named("path", &SigmaArgs::path);
     auto rules = d.named("rules", &SigmaArgs::rules, "string|list");
     auto refresh_interval
@@ -5250,7 +5254,7 @@ public:
     d.operator_location(&SigmaArgs::operator_location);
     d.validate([legacy_path, path, rules, refresh_interval, format,
                 mapping](DescribeCtx& ctx) -> Empty {
-      auto const legacy_value = ctx.get(legacy_path);
+      auto const legacy_value = legacy_path ? ctx.get(*legacy_path) : None{};
       auto const path_value = ctx.get(path);
       auto const rules_expression = ctx.get(rules);
       auto const refresh_value = ctx.get(refresh_interval);

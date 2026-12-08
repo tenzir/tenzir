@@ -53,7 +53,7 @@ def main() -> None:
 to_clickhouse table="{table}", host=env("CLICKHOUSE_HOST"),
               port=int(env("CLICKHOUSE_PORT")),
               password=env("CLICKHOUSE_PASSWORD"), tls=false,
-              mode="append", _jobs=1
+              _jobs=1
 '''
             result = subprocess.run(
                 [*shlex.split(os.environ["TENZIR_BINARY"]), "--nova=true", program],

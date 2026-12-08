@@ -6,6 +6,7 @@
 // SPDX-FileCopyrightText: (c) 2024 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+#include "tenzir/config.hpp"
 #include "tenzir/nova/storage.hpp"
 
 #include <tenzir/arrow_memory_pool.hpp>
@@ -1960,5 +1961,7 @@ TENZIR_REGISTER_PLUGIN(tenzir::plugins::misc::network)
 TENZIR_REGISTER_PLUGIN(tenzir::plugins::misc::select_drop_matching{false})
 TENZIR_REGISTER_PLUGIN(tenzir::plugins::misc::select_drop_matching{true})
 TENZIR_REGISTER_PLUGIN(tenzir::plugins::misc::type_id)
+#if TENZIR_VERSION_MAJOR < 7
 TENZIR_REGISTER_PLUGIN(tenzir::plugins::misc::type_of)
+#endif
 TENZIR_REGISTER_PLUGIN(tenzir::plugins::misc::TypeKindPlugin)

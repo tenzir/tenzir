@@ -554,12 +554,12 @@ TEST("ExprProps covers all 21 AST expression kinds") {
     CHECK(p_root_q.reads_event);
     CHECK(p_root_q.is_tql_infallible());
   }
-  // 5–6. field_access (even `a.?b` warns on non-records) and index_expr.
+  // 5–6. field_access (even `a.b?` warns on non-records) and index_expr.
   {
     auto const p_fa = ir::analyze(parse("a.b"), reg);
     CHECK_EQUAL(p_fa.fallibility, Fallibility::warns);
     CHECK(p_fa.is_plain());
-    auto const p_fa_q = ir::analyze(parse("a?.?b"), reg);
+    auto const p_fa_q = ir::analyze(parse("a?.b?"), reg);
     CHECK_EQUAL(p_fa_q.fallibility, Fallibility::warns);
     CHECK(p_fa_q.is_plain());
     auto const p_idx_const = ir::analyze(parse("x.y[\"z\"]"), reg);

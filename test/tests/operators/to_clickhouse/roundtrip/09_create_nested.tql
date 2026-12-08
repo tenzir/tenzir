@@ -1,0 +1,6 @@
+// Create a table with nested tuple columns.
+from_clickhouse sql="CREATE TABLE test_nested (id Int64, meta Tuple(source Nullable(String), location Tuple(building Nullable(String), floor Nullable(Int64))), reading Nullable(Float64)) ENGINE = MergeTree ORDER BY id",
+                host=env("CLICKHOUSE_HOST"),
+                port=int(env("CLICKHOUSE_PORT")),
+                password=env("CLICKHOUSE_PASSWORD"),
+                tls=false

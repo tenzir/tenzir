@@ -1,13 +1,58 @@
-warning: the `ocsf_cast` operator is deprecated
-  --> tests/operators/sigma/families/schema/windows-windefend-schema.tql:11:1
+warning: required field `actor.process.file.name` is missing
+  --> tests/operators/sigma/families/schema/windows-windefend-schema.tql:11:24
    |
-11 | ocsf_cast
-   | ~~~~~~~~~
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
    |
-   = note: the function returns `null` for unresolved events instead of dropping them
-   = note: the function does not assign `@name` and also validates required fields and constraints
-   = hint: use the `ocsf_cast` function instead, preserving any named options
-   = docs: https://tenzir.com/docs/reference/functions/ocsf_cast
+
+warning: `actor.process` needs at least one of `pid`, `uid`, `cpid`, but has none
+  --> tests/operators/sigma/families/schema/windows-windefend-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `category_uid` is missing
+  --> tests/operators/sigma/families/schema/windows-windefend-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `device.type_id` is missing
+  --> tests/operators/sigma/families/schema/windows-windefend-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `malware[].classification_ids` is missing
+  --> tests/operators/sigma/families/schema/windows-windefend-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `metadata.extensions[].version` is missing
+  --> tests/operators/sigma/families/schema/windows-windefend-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `type_uid` is missing
+  --> tests/operators/sigma/families/schema/windows-windefend-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
+
+warning: required field `severity_id` is missing
+  --> tests/operators/sigma/families/schema/windows-windefend-schema.tql:11:24
+   |
+11 | summarize events=count(ocsf_cast(this))
+   |                        ~~~~~~~~~~~~~~~
+   |
 {
   events: 3,
 }

@@ -34,6 +34,10 @@
 #cmakedefine01 TENZIR_USE_BOOST_STACKTRACE_LINK
 #cmakedefine01 TENZIR_USE_BOOST_STACKTRACE_BACKTRACE
 
+/// The major version of Tenzir, for code that must know it at compile time,
+/// such as plugin registration. Prefer `version::major` elsewhere.
+#define TENZIR_VERSION_MAJOR @Tenzir_VERSION_MAJOR@
+
 namespace tenzir::version {
 
 /// Contains the base version string.

@@ -1,10 +1,3 @@
-warning: `type_of` is deprecated
-  --> tests/operators/from_splunk/decoding.tql:11:10
-   |
-11 |   types: type_of(this).state.fields.map(field => {
-   |          ~~~~~~~~~~~~~
-   |
-   = hint: use `type_kind(x)` instead of `type_of(x).kind`
 {
   schema: "tenzir.splunk",
   event: {
@@ -58,15 +51,15 @@ warning: `type_of` is deprecated
     },
     {
       name: "signed",
-      kind: "int64",
+      kind: "int",
     },
     {
       name: "unsigned",
-      kind: "uint64",
+      kind: "uint",
     },
     {
       name: "real",
-      kind: "double",
+      kind: "float",
     },
     {
       name: "null",
@@ -155,7 +148,7 @@ warning: `type_of` is deprecated
   types: [
     {
       name: "_raw",
-      kind: "int64",
+      kind: "int",
     },
   ],
 }

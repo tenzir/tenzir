@@ -12,5 +12,5 @@ from {
 }
 write_lines
 split_bytes 1
-read_syslog octet_counting=true
+read_syslog
 discard

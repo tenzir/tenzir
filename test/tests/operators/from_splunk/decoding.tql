@@ -8,8 +8,8 @@ from_splunk env("HTTP_FIXTURE_URL") + "/splunk/decoding",
 this = {
   schema: @name,
   event: this,
-  types: type_of(this).state.fields.map(field => {
-    name: field.name,
-    kind: field.type.kind,
+  types: this.entries().map(field => {
+    name: field.key,
+    kind: type_kind(field.value),
   }),
 }

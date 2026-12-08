@@ -1,3 +1,0 @@
-// Legacy frequency maps to timer emission in reset mode.
-from {x: 1}, {x: 2}
-summarize count=count(), options={frequency: 1s}

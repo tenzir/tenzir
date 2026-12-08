@@ -16,5 +16,5 @@ select (
   get_str = xs.get("foo"),
   get_str_fallback = xs.get("foo", -1),
   get_field = xs.foo,
-  get_field_lenient = xs.?foo,
+  get_field_lenient = xs.foo?,
 )

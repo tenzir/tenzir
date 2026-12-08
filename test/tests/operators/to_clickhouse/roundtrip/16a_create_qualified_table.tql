@@ -1,0 +1,6 @@
+// Create a table in the new database.
+from_clickhouse sql="CREATE TABLE testdb.test_qualified (id Int64, v Nullable(Int64)) ENGINE = MergeTree ORDER BY id",
+                host=env("CLICKHOUSE_HOST"),
+                port=int(env("CLICKHOUSE_PORT")),
+                password=env("CLICKHOUSE_PASSWORD"),
+                tls=false

@@ -21,6 +21,7 @@
 #include "tenzir/async/task.hpp"
 #include "tenzir/atomic.hpp"
 #include "tenzir/concept/printable/tenzir/json2.hpp"
+#include "tenzir/config.hpp"
 #include "tenzir/detail/enumerate.hpp"
 #include "tenzir/detail/weak_run_delayed.hpp"
 #include "tenzir/nova/bitmap_iteration.hpp"
@@ -1379,14 +1380,26 @@ public:
     auto password_arg
       = d.named_optional("password", &ToClickhouseArgs::password);
     auto table_arg = d.named("table", &ToClickhouseArgs::table, "string");
-    auto mode_arg = d.named_optional("mode", &ToClickhouseArgs::mode);
-
-    auto primary_arg = d.named("primary", &ToClickhouseArgs::primary, "field");
-    auto json_arg
-      = d.named_optional("json", &ToClickhouseArgs::json, "field|list<field>");
+    // Tenzir v7 removed the table creation and its arguments.
+    auto mode_arg
+      = Option<decltype(d.named_optional("mode", &ToClickhouseArgs::mode))>{};
+    auto primary_arg = Option<decltype(d.named(
+      "primary", &ToClickhouseArgs::primary, "field"))>{};
+    auto json_arg = Option<decltype(d.named_optional(
+      "json", &ToClickhouseArgs::json, "field|list<field>"))>{};
     auto low_cardinality_arg
-      = d.named_optional("low_cardinality", &ToClickhouseArgs::low_cardinality,
-                         "field|list<field>");
+      = Option<decltype(d.named_optional("low_cardinality",
+                                         &ToClickhouseArgs::low_cardinality,
+                                         "field|list<field>"))>{};
+    if (version::major < 7) {
+      mode_arg = d.named_optional("mode", &ToClickhouseArgs::mode);
+      primary_arg = d.named("primary", &ToClickhouseArgs::primary, "field");
+      json_arg = d.named_optional("json", &ToClickhouseArgs::json,
+                                  "field|list<field>");
+      low_cardinality_arg = d.named_optional("low_cardinality",
+                                             &ToClickhouseArgs::low_cardinality,
+                                             "field|list<field>");
+    }
     auto jobs_arg = d.named_optional("_jobs", &ToClickhouseArgs::jobs);
     auto max_batch_rows_arg
       = d.named_optional("max_batch_rows", &ToClickhouseArgs::max_batch_rows);
@@ -1402,6 +1415,12 @@ public:
        batch_timeout_arg,
        tls_validate = std::move(tls_validate)](DescribeCtx& ctx) -> Empty {
         tls_validate(ctx);
+        auto get = [&](auto const& arg) {
+          return arg ? ctx.get(*arg) : None{};
+        };
+        auto get_location = [&](auto const& arg) {
+          return arg ? ctx.get_location(*arg) : None{};
+        };
         auto has_uri = ctx.get(uri_arg).has_value();
         auto has_host = ctx.get(host_arg).has_value();
         auto has_port = ctx.get(port_arg).has_value();
@@ -1422,7 +1441,7 @@ public:
           }
         }
         auto mode_enum = Option<enum mode>{mode::append};
-        if (auto mode_opt = ctx.get(mode_arg)) {
+        if (auto mode_opt = get(mode_arg)) {
           if (auto x = from_string<enum mode>(mode_opt->inner)) {
             mode_enum = x;
           } else {
@@ -1433,8 +1452,7 @@ public:
               .emit(ctx);
           }
         }
-        auto mode_location
-          = ctx.get_location(mode_arg).value_or(location::unknown);
+        auto mode_location = get_location(mode_arg).value_or(location::unknown);
         if (mode_enum and *mode_enum != mode::append) {
           diagnostic::warning("mode `{}` is deprecated", *mode_enum)
             .primary(mode_location)
@@ -1450,7 +1468,7 @@ public:
           if (*jobs > 1 and mode_enum != mode::append) {
             diagnostic::error("can only specify jobs > 1 with `mode` `append`")
               .primary(*ctx.get_location(jobs_arg))
-              .primary(ctx.get_location(mode_arg).value_or(location::unknown))
+              .primary(get_location(mode_arg).value_or(location::unknown))
               .emit(ctx);
           }
         }
@@ -1480,7 +1498,7 @@ public:
             }
           }
         }
-        if (auto primary = ctx.get(primary_arg)) {
+        if (auto primary = get(primary_arg)) {
           auto p = primary->path();
           if (p.size() > 1) {
             diagnostic::error("`primary`, must be a top level field")
@@ -1499,12 +1517,12 @@ public:
               .emit(ctx);
           }
         }
-        if (mode_enum == mode::create and not ctx.get(primary_arg)) {
+        if (mode_enum == mode::create and not get(primary_arg)) {
           diagnostic::error("mode `create` requires `primary` to be set")
-            .primary(ctx.get_location(mode_arg).value_or(location::unknown))
+            .primary(get_location(mode_arg).value_or(location::unknown))
             .emit(ctx);
         }
-        if (auto json = ctx.get(json_arg)) {
+        if (auto json = get(json_arg)) {
           // `json` forces the listed fields (at any nesting depth) to the
           // ClickHouse `JSON` type when creating a table. When appending, the
           // operator takes the column types from the existing table instead.
@@ -1516,7 +1534,7 @@ public:
               .emit(ctx);
           }
           if (auto columns = parse_json_field_argument(*json, ctx)) {
-            if (auto primary = ctx.get(primary_arg)) {
+            if (auto primary = get(primary_arg)) {
               // `primary` is always a top-level field (validated above). Any
               // `json` entry rooted at `primary`, whether an exact match or
               // nested beneath it, would place a `JSON`-typed value inside
@@ -1536,20 +1554,20 @@ public:
             }
           }
         }
-        if (auto low_cardinality = ctx.get(low_cardinality_arg)) {
+        if (auto low_cardinality = get(low_cardinality_arg)) {
           // `low_cardinality` only takes effect when creating a table.
           if (mode_enum == mode::append) {
             diagnostic::error(
               "`low_cardinality` cannot be used with `mode = \"append\"`")
               .primary(low_cardinality->get_location())
-              .primary(ctx.get_location(mode_arg).value_or(location::unknown))
+              .primary(get_location(mode_arg).value_or(location::unknown))
               .note("`low_cardinality` only applies when creating a table")
               .emit(ctx);
           }
           if (auto columns = parse_field_list_argument(*low_cardinality, ctx,
                                                        "low_cardinality")) {
             // A field cannot be both a `JSON` and a `LowCardinality` column.
-            if (auto json = ctx.get(json_arg)) {
+            if (auto json = get(json_arg)) {
               if (auto json_columns = parse_json_field_argument(*json, ctx)) {
                 for (const auto& lc : *columns) {
                   for (const auto& jc : *json_columns) {

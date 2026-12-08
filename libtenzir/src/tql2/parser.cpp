@@ -13,6 +13,7 @@
 #include "tenzir/concept/parseable/tenzir/si.hpp"
 #include "tenzir/concept/parseable/tenzir/subnet.hpp"
 #include "tenzir/concept/parseable/tenzir/time.hpp"
+#include "tenzir/config.hpp"
 #include "tenzir/detail/assert.hpp"
 #include "tenzir/source.hpp"
 #include "tenzir/tql2/ast.hpp"
@@ -594,7 +595,8 @@ public:
     }
     auto expr = parse_primary_expression();
     while (true) {
-      auto dot = accept(tk::dot_question_mark);
+      auto dot
+        = version::major < 7 ? accept(tk::dot_question_mark) : accept_result{};
       auto has_question_mark = static_cast<bool>(dot);
       if (has_question_mark) {
         diagnostic::warning(

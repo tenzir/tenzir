@@ -10,5 +10,4 @@ to_clickhouse table="dyn_" + kind,
               host=env("CLICKHOUSE_HOST"),
               port=int(env("CLICKHOUSE_PORT")),
               password=env("CLICKHOUSE_PASSWORD"),
-              tls=false,
-              mode="append"
+              tls=false

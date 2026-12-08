@@ -204,7 +204,7 @@ auto TableRegistry::fetch(std::string_view table, Connection& connection,
     return failure::promise();
   }
   if (mode.inner == mode::append and not table_existed) {
-    diagnostic::error("mode is `append`, but table `{}` does not exist", table)
+    diagnostic::error("table `{}` does not exist", table)
       .primary(mode)
       .primary(options_.table)
       .emit(dh);
@@ -215,8 +215,7 @@ auto TableRegistry::fetch(std::string_view table, Connection& connection,
         exists(connection, "DATABASE", *split->database, dh));
     if (not database_existed) {
       if (mode.inner == mode::append) {
-        diagnostic::error("mode is `append`, but database `{}` does not exist",
-                          *split->database)
+        diagnostic::error("database `{}` does not exist", *split->database)
           .primary(mode)
           .primary(options_.table)
           .emit(dh);
