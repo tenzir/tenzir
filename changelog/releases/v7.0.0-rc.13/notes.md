@@ -2,6 +2,35 @@ This release candidate rebuilds Tenzir with a new platform and interface, a new 
 
 ## 💥 Breaking changes
 
+### Deprecated features are removed
+
+Tenzir v7 removes the features that earlier versions deprecated. Pipelines that still use them fail to compile. Replace them as follows:
+
+| Removed                                                                      | Replacement                                           |
+| :--------------------------------------------------------------------------- | :---------------------------------------------------- |
+| `str(x)`                                                                     | `string(x)`                                           |
+| `contains(x, y)`                                                             | `search(x, y)`                                        |
+| `type_of(x).kind`                                                            | `type_kind(x)`                                        |
+| `x.?y`                                                                       | `x.y?`                                                |
+| `xs.where(x, x > 1)` and `xs.map(x, x + 1)`                                  | `xs.where(x => x > 1)` and `xs.map(x => x + 1)`       |
+| The `ocsf_cast`, `ocsf_trim`, and `ocsf_derive` operators                    | `this = ocsf_cast(this)` and the like                 |
+| `ocsf::cast`, `package::add`, and other `module::name` spellings of builtins | `ocsf_cast`, `package_add`, and so on                 |
+| `parallel _fuse=true` and `parallel _fuse=false`                             | `parallel fuse="parallel"` and `parallel fuse="none"` |
+| `parallel route_by=…`                                                        | Omit it                                               |
+| `summarize …, options={frequency: …}`                                        | `options={emit: …, mode: "reset"}`                    |
+| `read_syslog octet_counting=…`                                               | Omit it; `read_syslog` detects the framing            |
+| `sigma "path"`                                                               | `sigma path="path"`                                   |
+
+`type_kind` names the numeric kinds `int`, `uint`, and `float`, where `type_of(x).kind` returned `int64`, `uint64`, and `double`. Update comparisons against these names when you switch.
+
+The OCSF functions return `null` for events whose class or version they cannot resolve, where the operators dropped such events.
+
+`to_clickhouse` no longer creates tables or databases. It always appends to an existing table, so its `mode`, `primary`, `json`, and `low_cardinality` arguments are gone. Create the table ahead of time, for example with `from_clickhouse sql="CREATE TABLE …"`.
+
+`parse_time` no longer assumes the year 1970 when the format has no year and no `reference` is set. It returns `null` with a warning instead. Set `reference` to the time to take the year from.
+
+*By @IyeOnline.*
+
 ### Parsers no longer infer types by default
 
 Parsers now keep unparsed values as strings instead of guessing their types. For example, `read_kv` turns `port=443 src=10.0.0.1` into this event:
@@ -739,6 +768,14 @@ summarize kind, events=count()
 Splunk computes the key with `| eval tenzir_column_0=upper('action')` before its `stats`, and KQL with `| extend` before its `summarize`.
 
 *By @mavam.*
+
+### Platform telemetry follows the platform's cadence
+
+Pipelines that report to the platform now sample and send their telemetry as often as the platform asks. Before it sends anything, a deployment or a standalone `tenzir` run with platform credentials asks the platform how often to sample its pipelines and how often to send what it sampled, and asks again whenever it reconnects. An error that a pipeline reports goes out at once rather than with the next batch.
+
+A platform that does not answer the question keeps the previous cadence of one sample and one batch per second.
+
+*By @jachris.*
 
 ### Push more functions and aggregations across remote sources
 
