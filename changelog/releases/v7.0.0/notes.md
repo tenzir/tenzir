@@ -1,4 +1,4 @@
-This release candidate rebuilds Tenzir with a new platform and interface, a new deployment model with configuration management, versioned packages, and live rollout, an MCP server for AI agents, and a built-in assistant. Tenzir Node v6 continues to receive maintenance releases until the migration path is ready.
+This release rebuilds Tenzir with a new platform and interface, a new deployment model with configuration management, versioned packages, and live rollout, an MCP server for AI agents, and a built-in assistant. Tenzir Node v6 continues to receive maintenance releases until the migration path is ready.
 
 ## 💥 Breaking changes
 
@@ -240,6 +240,18 @@ from_iceberg "security.ocsf",
 Tenzir now supports OCSF `1.10.0`, the latest stable release, in addition to all earlier stable versions. It also includes preview support for the upcoming OCSF `1.11.0-dev`.
 
 *By @tenzir-bot.*
+
+### OCSF observable population
+
+The new `ocsf_populate_observables` function populates an OCSF event's `observables` from schema-declared fields:
+
+```tql
+this = this.ocsf_populate_observables()
+```
+
+The default types are hostnames, IP addresses, email addresses, URLs, hashes, user names, file paths, and command lines. Pass a list, such as `this.ocsf_populate_observables(["IP Address", "Email Address"])`, to select types. Names must match the OCSF enum captions exactly, including case, spaces, and punctuation. Observable paths retain array indexes. The function keeps one entry per path. The first existing entry wins, regardless of its type or value, and repeated calls add no duplicates. Input that the function cannot populate, such as an event with an unknown OCSF version or class, produces a warning and stays unchanged. Enum completion remains separate in `ocsf_derive`.
+
+*By @zedoraps.*
 
 ### Query and stream logs from Grafana Loki with `from_loki`
 
@@ -748,6 +760,14 @@ requests a single page:
 Graph may silently ignore filters that it does not support, so `where` becomes `$filter` only for the resources and properties for which Microsoft documents `$filter` support. Use `pushdown=false` to keep every operator in the pipeline with TQL semantics.
 
 *By @mavam.*
+
+### Nix flake installs the release binaries
+
+`nix shell github:tenzir/tenzir` and `nix run github:tenzir/tenzir` now work. The flake in this repository installs the static release binaries instead of building from source, so it includes every plugin and the complete `tenzir` command line, including `tenzir up` and the platform commands. The flake follows the newest release, release candidates included, and supports x86_64 and aarch64 Linux and Apple Silicon macOS. Its development shell provides `tenzir` as well.
+
+To build Tenzir from source, use CMake.
+
+*By @tobim.*
 
 ### Operators after from_velociraptor stay in the pipeline by design
 
