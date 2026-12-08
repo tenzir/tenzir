@@ -12,20 +12,20 @@
     { self, nixpkgs }:
     let
       inherit (nixpkgs) lib;
-      version = "7.0.0-rc.13";
+      version = "7.0.0";
       # The release artifact platform and tarball hash of each system.
       artifacts = {
         x86_64-linux = {
           platform = "x86_64-linux";
-          hash = "sha256-u+PesHQfboITmoMWpVXt12yRzZYlzmqony3H6g5dVQg=";
+          hash = "sha256-GKGOa457YvMwlaRNfEZWntiuzRUaI4lkNYkt6gqTFzE=";
         };
         aarch64-linux = {
           platform = "aarch64-linux";
-          hash = "sha256-Xt6M1V/3i1lD7Wq9mMvbrzEaF1GNMHETL7/zv23W6Eg=";
+          hash = "sha256-Ov9nps3cVPUtRrzxsjeUxtBnTp1ppiWY+C7PFVc1BgY=";
         };
         aarch64-darwin = {
           platform = "arm64-darwin";
-          hash = "sha256-tGIyu4kuc15BtAMB0y6FQ1qY9bhgYhjVlm2Z4S4hbFg=";
+          hash = "sha256-z77Y9nxOrfvze2erJujFhKhf63fKh0veJHbHCohy40M=";
         };
       };
       package =
