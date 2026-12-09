@@ -11,14 +11,18 @@
 #include <tenzir/async/mutex.hpp>
 #include <tenzir/controller/generated/api.hpp>
 #include <tenzir/diagnostics.hpp>
+#include <tenzir/http.hpp>
 #include <tenzir/operator_plugin.hpp>
 #include <tenzir/platform_connection.hpp>
 #include <tenzir/plugin.hpp>
 #include <tenzir/tql2/plugin.hpp>
 
 #include <fmt/format.h>
+#include <folly/coro/Sleep.h>
 #include <librdkafka/rdkafka.h>
 
+#include <algorithm>
+#include <chrono>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -73,6 +77,55 @@ auto describe(variant<AttachIngestEndpointError, CallError> const& error)
         });
     });
 }
+
+/// Whether asking the platform again may attach where this attempt failed,
+/// because the platform or the network was out for a moment rather than
+/// refusing the request.
+auto is_transient(variant<AttachIngestEndpointError, CallError> const& error)
+  -> bool {
+  return match(
+    error,
+    [](AttachIngestEndpointError const& declared) {
+      return is<ServiceUnavailable>(declared)
+             or is<InternalServerError>(declared) or is<RateLimited>(declared);
+    },
+    [](CallError const& failed) {
+      return match(
+        failed,
+        [](RequestError const&) {
+          return true;
+        },
+        [](ResponseError const& response) {
+          // A proxy or load balancer in front of a platform that restarts.
+          return http::is_retryable_http_status(response.status);
+        },
+        [](ParseError const&) {
+          return false;
+        });
+    });
+}
+
+/// How long the platform asked to be left alone, if it throttled the request,
+/// capped so that a wrong value cannot hold the pipeline back for long.
+auto throttled_for(variant<AttachIngestEndpointError, CallError> const& error)
+  -> Option<std::chrono::seconds> {
+  auto const* declared = try_as<AttachIngestEndpointError>(&error);
+  auto const* limited = declared ? try_as<RateLimited>(declared) : nullptr;
+  if (not limited) {
+    return None{};
+  }
+  return std::chrono::seconds{
+    std::clamp(limited->retry_after_seconds, int64_t{0}, int64_t{60})};
+}
+
+/// Why an attempt to attach failed.
+struct AttachFailure {
+  diagnostic error;
+  /// Whether a later attempt may succeed.
+  bool transient;
+  /// How long to wait before the next attempt, if the platform said.
+  Option<std::chrono::seconds> retry_after = None{};
+};
 
 /// The Kafka credentials of this deployment, per endpoint, shared by every
 /// `ingest` in the process.
@@ -236,6 +289,8 @@ public:
   }
 
 private:
+  /// Attaches, asking the platform again while it is out for a moment, so
+  /// that a platform that restarts does not stop the pipeline.
   auto attach(OpCtx& ctx) const -> Task<failure_or<IngestEndpointAttachment>> {
     auto platform = deployment_platform();
     if (not platform) {
@@ -245,30 +300,6 @@ private:
         .emit(ctx);
       co_return failure::promise();
     }
-    auto transport = co_await connect_platform_api(*platform);
-    if (transport.is_err()) {
-      diagnostic::error("failed to connect to the Tenzir Platform: {}",
-                        std::move(transport).unwrap_err())
-        .primary(args_.name)
-        .emit(ctx);
-      co_return failure::promise();
-    }
-    auto api = std::move(transport).unwrap();
-    auto identity = co_await platform->identity(*api);
-    if (identity.is_err()) {
-      diagnostic::error("failed to learn which workspace this deployment "
-                        "belongs to: {}",
-                        std::move(identity).unwrap_err())
-        .primary(args_.name)
-        .emit(ctx);
-      co_return failure::promise();
-    }
-    auto deployment = identity.unwrap().path();
-    // Validated when the pipeline was parsed.
-    auto name = IngestEndpointName::make(args_.name.inner);
-    TENZIR_ASSERT(name.is_ok());
-    // Each pipeline reads in a group of its own, so that the pipelines of a
-    // deployment do not split the events between them.
     auto pipeline = ctx.pipeline();
     if (not pipeline) {
       diagnostic::error("`ingest` requires a pipeline that the deployment runs")
@@ -276,15 +307,78 @@ private:
         .emit(ctx);
       co_return failure::promise();
     }
-    auto made = IngestEndpointGroupName::make(
-      fmt::format("{}/{}", deployment.deployment_id, pipeline->id));
-    if (made.is_err()) {
-      diagnostic::error("cannot derive a consumer group from pipeline `{}`: {}",
-                        pipeline->id, std::move(made).unwrap_err().reason)
+    constexpr auto max_retries = uint32_t{http::default_max_retry_count};
+    auto attempt = uint32_t{0};
+    while (true) {
+      auto attached = co_await try_attach(*platform, pipeline->id);
+      if (attached.is_ok()) {
+        co_return std::move(attached).unwrap();
+      }
+      auto failed = std::move(attached).unwrap_err();
+      if (not failed.transient or attempt >= max_retries) {
+        std::move(failed.error).modify().emit(ctx);
+        co_return failure::promise();
+      }
+      auto delay = http::retry_delay_for_attempt(
+        std::chrono::milliseconds{http::default_retry_delay}, attempt,
+        failed.retry_after);
+      ++attempt;
+      diagnostic::warning(
+        "{}, attempt {}/{}, retrying after {}s", failed.error.message, attempt,
+        max_retries + 1,
+        std::chrono::duration_cast<std::chrono::seconds>(delay).count())
         .primary(args_.name)
-        .hint("give the pipeline a shorter path")
         .emit(ctx);
-      co_return failure::promise();
+      co_await folly::coro::sleep(delay);
+    }
+  }
+
+  auto try_attach(PlatformConnection const& platform,
+                  std::string const& pipeline_id) const
+    -> Task<Result<IngestEndpointAttachment, AttachFailure>> {
+    // Discovery, reading the key, and learning the identity report only a
+    // message, which does not tell an outage from a refusal, so they count as
+    // outages: a refusal then costs only the delay of the retries.
+    auto transport = co_await connect_platform_api(platform);
+    if (transport.is_err()) {
+      co_return Err{AttachFailure{
+        diagnostic::error("failed to connect to the Tenzir Platform: {}",
+                          std::move(transport).unwrap_err())
+          .primary(args_.name)
+          .done(),
+        true,
+      }};
+    }
+    auto api = std::move(transport).unwrap();
+    auto identity = co_await platform.identity(*api);
+    if (identity.is_err()) {
+      co_return Err{AttachFailure{
+        diagnostic::error("failed to learn which workspace this deployment "
+                          "belongs to: {}",
+                          std::move(identity).unwrap_err())
+          .primary(args_.name)
+          .done(),
+        true,
+      }};
+    }
+    auto deployment = identity.unwrap().path();
+    // Validated when the pipeline was parsed.
+    auto name = IngestEndpointName::make(args_.name.inner);
+    TENZIR_ASSERT(name.is_ok());
+    // Each pipeline reads in a group of its own, so that the pipelines of a
+    // deployment do not split the events between them.
+    auto made = IngestEndpointGroupName::make(
+      fmt::format("{}/{}", deployment.deployment_id, pipeline_id));
+    if (made.is_err()) {
+      co_return Err{AttachFailure{
+        diagnostic::error("cannot derive a consumer group from pipeline `{}`: "
+                          "{}",
+                          pipeline_id, std::move(made).unwrap_err().reason)
+          .primary(args_.name)
+          .hint("give the pipeline a shorter path")
+          .done(),
+        false,
+      }};
     }
     auto group = std::move(made).unwrap();
     auto attached = co_await call(
@@ -304,23 +398,31 @@ private:
                             ? fmt::format("`{}` in `{}`", unavailable->region,
                                           *unavailable->cloud)
                             : fmt::format("`{}`", unavailable->region);
-          diagnostic::error("ingest endpoints are only available on "
-                            "deployments that Tenzir hosts")
-            .primary(args_.name)
-            .note("this deployment is self-hosted or runs outside {}", location)
-            .hint("run the pipeline on a Tenzir-hosted deployment in {}",
-                  location)
-            .docs("https://tenzir.com/docs/guides/collect/"
-                  "receive-events-with-ingest-endpoints")
-            .emit(ctx);
-          co_return failure::promise();
+          co_return Err{AttachFailure{
+            diagnostic::error("ingest endpoints are only available on "
+                              "deployments that Tenzir hosts")
+              .primary(args_.name)
+              .note("this deployment is self-hosted or runs outside {}",
+                    location)
+              .hint("run the pipeline on a Tenzir-hosted deployment in {}",
+                    location)
+              .docs("https://tenzir.com/docs/guides/collect/"
+                    "receive-events-with-ingest-endpoints")
+              .done(),
+            false,
+          }};
         }
       }
-      diagnostic::error("failed to attach to ingest endpoint `{}`: {}",
-                        args_.name.inner, describe(error))
-        .primary(args_.name)
-        .emit(ctx);
-      co_return failure::promise();
+      auto transient = is_transient(error);
+      auto retry_after = throttled_for(error);
+      co_return Err{AttachFailure{
+        diagnostic::error("failed to attach to ingest endpoint `{}`: {}",
+                          args_.name.inner, describe(error))
+          .primary(args_.name)
+          .done(),
+        transient,
+        retry_after,
+      }};
     }
     co_return std::move(attached).unwrap();
   }
