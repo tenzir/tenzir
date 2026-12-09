@@ -116,4 +116,10 @@ auto bypass_proxy(std::string_view host, std::string_view no_proxy) -> bool;
 auto proxy_for_target(std::string_view target_scheme, std::string_view host)
   -> Option<proxy_url>;
 
+/// Like `proxy_for_target` above, but against `settings` instead of the
+/// process-wide settings.
+auto proxy_for_target(proxy_settings const& settings,
+                      std::string_view target_scheme, std::string_view host)
+  -> Option<proxy_url>;
+
 } // namespace tenzir

@@ -241,6 +241,25 @@ WITH_FIXTURE(env_fixture) {
   }
 }
 
+TEST("proxy selection against explicit settings") {
+  auto settings = proxy_settings{};
+  settings.https_proxy = proxy_url{
+    .url = "http://local-proxy.example:8443",
+    .host = "local-proxy.example",
+    .port = 8443,
+    .scheme = "http",
+    .username = None{},
+    .password = None{},
+  };
+  settings.no_proxy = "blocked.example";
+  auto proxy = proxy_for_target(settings, "https", "allowed.example");
+  REQUIRE(proxy);
+  CHECK_EQUAL(proxy->host, "local-proxy.example");
+  CHECK(not proxy_for_target(settings, "http", "allowed.example"));
+  CHECK(not proxy_for_target(settings, "https", "api.blocked.example"));
+  CHECK(not proxy_for_target(settings, "https", "127.0.0.1"));
+}
+
 TEST("no-proxy entries match curl-style domain suffixes") {
   auto settings = caf::settings{};
   caf::put(settings, "tenzir.no-proxy", std::string{"example.com"});

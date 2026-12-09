@@ -447,16 +447,21 @@ auto effective_no_proxy_for_target(std::string_view host) -> std::string {
 
 auto proxy_for_target(std::string_view target_scheme, std::string_view host)
   -> Option<proxy_url> {
-  auto const& ps = get_proxy_settings();
-  if (bypass_proxy(host)) {
+  return proxy_for_target(get_proxy_settings(), target_scheme, host);
+}
+
+auto proxy_for_target(proxy_settings const& settings,
+                      std::string_view target_scheme, std::string_view host)
+  -> Option<proxy_url> {
+  if (bypass_proxy(host, effective_no_proxy(settings))) {
     return {};
   }
   auto normalized_scheme = to_lower(target_scheme);
   if (normalized_scheme == "http") {
-    return ps.http_proxy;
+    return settings.http_proxy;
   }
   if (normalized_scheme == "https") {
-    return ps.https_proxy;
+    return settings.https_proxy;
   }
   return {};
 }
