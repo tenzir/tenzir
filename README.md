@@ -26,8 +26,11 @@ execute detections and run analytics in-stream.
 
 ## Get Started
 
-Check out [our documentation](https://tenzir.com/docs/) where your find
-tutorials that walk your through the first steps, how-to guides to solve a
+Sign up at [platform.tenzir.com](https://platform.tenzir.com) to run and manage
+your pipelines in the Tenzir Platform.
+
+Check out [our documentation](https://tenzir.com/docs/), where you find
+tutorials that walk you through the first steps, how-to guides to solve a
 specific problem, explanations of key concepts, and an in-depth reference of the
 nitty-gritty technical details.
 
@@ -37,12 +40,7 @@ Got questions? We're here to help. Join our friendly community Discord server
 where you'll find a thriving group of enthusiasts that love the intersection of
 data infrastructure and security operations.
 
-<a href="https://discord.gg/tenzir" alt="Tenzir Discord community">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://invidget.switchblade.xyz/tenzir">
-  <img alt="Tenzir Discord community" src="https://invidget.switchblade.xyz/tenzir?theme=light">
-</picture>
-</a>
+[![Tenzir Discord community](https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.tenzir.com)
 
 ## License
 

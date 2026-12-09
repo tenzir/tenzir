@@ -74,6 +74,12 @@ if (APPLE)
   else ()
     set(TENZIR_INSTALLER_GETTING_STARTED
         "<li>Run pipelines with <code>tenzir run</code></li>")
+    # Only packages with the bundled platform CLI support `tenzir auth login`.
+    if (TENZIR_PLATFORM_CLI_PATH)
+      string(APPEND TENZIR_INSTALLER_GETTING_STARTED
+             "\n    <li>Sign in to <a href=\"https://platform.tenzir.com\">"
+             "platform.tenzir.com</a> with <code>tenzir auth login</code></li>")
+    endif ()
   endif ()
   configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/macOS/installer/readme.html.in"

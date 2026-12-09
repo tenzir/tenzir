@@ -48,7 +48,7 @@ namespace {
 
 using namespace tenzir::si_literals;
 
-constexpr auto docs = "https://tenzir.com/docs/formats/kv";
+constexpr auto docs = "https://tenzir.com/docs/reference/operators/read_kv";
 
 class splitter {
 public:

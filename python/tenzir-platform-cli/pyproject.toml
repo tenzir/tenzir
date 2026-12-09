@@ -14,7 +14,7 @@ authors = [{ name = "Tenzir", email = "engineering@tenzir.com" }]
 
 [project.urls]
 Homepage = "https://tenzir.com"
-Documentation = "https://tenzir.com/docs/reference/platform/command-line-interface"
+Documentation = "https://tenzir.com/docs/reference/cli/"
 
 [project.scripts]
 platform-cli = "tenzir_platform_cli._bin:main"

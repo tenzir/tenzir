@@ -9,7 +9,7 @@ with other security tools.
 
 ## Packages
 
-This workspace builds three distributions:
+This workspace builds four distributions:
 
 - `tenzir-common`: Shared runtime utilities and configuration helpers used across
   the Python ecosystem.
@@ -17,6 +17,8 @@ This workspace builds three distributions:
   pipeline stage when running inside Tenzir.
 - `tenzir`: The public CLI bindings, including compatibility shims for the
   legacy `tenzir` import path and optional bundled binaries.
+- `tenzir-platform-cli`: The compiled Tenzir Platform CLI, which the `tenzir`
+  package installs and exposes through `tenzir`.
 
 ### Bundled wheels
 

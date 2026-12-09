@@ -310,7 +310,8 @@ private:
             .note("this deployment is self-hosted or runs outside {}", location)
             .hint("run the pipeline on a Tenzir-hosted deployment in {}",
                   location)
-            .docs("https://tenzir.com/docs/explanations/ingest-endpoints")
+            .docs("https://tenzir.com/docs/guides/collect/"
+                  "receive-events-with-ingest-endpoints")
             .emit(ctx);
           co_return failure::promise();
         }

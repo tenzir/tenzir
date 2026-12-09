@@ -7,18 +7,17 @@ author: Tenzir GmbH
 
 # NAME
 
-`tenzir` -- manages a Tenzir node
+`tenzir` -- runs TQL pipelines and manages the Tenzir Platform
 
 # OVERVIEW
 
 Tenzir is an embeddable security telemetry engine for structured event data.
 Tailor-made for security operations, Tenzir is the foundation for many data-driven
-detection and response uses cases, such as operationalizing threat intelligence,
+detection and response use cases, such as operationalizing threat intelligence,
 threat hunting, event contextualization, and advanced detection engineering.
 
-Tenzir operates in a client-server architecture. You begin with spawning a server
-and then interacting with that server through one or more client. The `tenzir`
-executable serves both as client and server.
+The `tenzir` executable runs TQL pipelines locally and manages deployments,
+pipelines, and packages in the Tenzir Platform at https://platform.tenzir.com.
 
 # USAGE
 
