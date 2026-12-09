@@ -1,7 +1,0 @@
-created: 2026-04-27
-title: "Internal maintenance"
-intro: >-
-  This release contains internal changes only.
-source:
-  mode: sync-stable-queue
-  previous_stable: v5.33.0

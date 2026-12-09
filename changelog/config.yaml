@@ -1,9 +1,0 @@
-id: tenzir
-name: Tenzir
-description: >-
-  The security data pipeline engine that collects security telemetry, normalizes
-  events to OCSF, and offers an open data lake for storage.
-repository: tenzir/tenzir
-# Monorepo PR numbers do not refer to the tenzir/tenzir repository.
-omit_pr: true
-require_author: true
