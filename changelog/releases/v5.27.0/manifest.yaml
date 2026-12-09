@@ -1,5 +1,0 @@
-created: 2026-02-24
-title: "Sort comparators and list slicing"
-intro: >-
-  This release enhances the sort function with custom comparators and descending order
-  support, and extends the slice function to work with lists.

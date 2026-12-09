@@ -1,4 +1,0 @@
-created: 2026-02-09
-title: "Sigma directory loading fix"
-intro: >-
-  This release fixes the sigma operator to correctly load all rule files from a directory.
