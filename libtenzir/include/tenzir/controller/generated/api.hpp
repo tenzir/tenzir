@@ -2669,6 +2669,19 @@ public:
   std::string message;
 };
 
+class RateLimited {
+public:
+  RateLimited(std::string message, std::int64_t retry_after_seconds)
+    : message{std::move(message)},
+      retry_after_seconds{std::move(retry_after_seconds)} {
+  }
+
+  static constexpr auto status = std::uint16_t{429};
+
+  std::string message;
+  std::int64_t retry_after_seconds;
+};
+
 /// InternalServerError
 class InternalServerError {
 public:
@@ -2877,7 +2890,7 @@ public:
 };
 
 using ReadAccountError
-  = variant<Unauthorized, InternalServerError, Unauthenticated,
+  = variant<Unauthorized, RateLimited, InternalServerError, Unauthenticated,
             CredentialConflict, Validation>;
 
 auto call(Transport& transport, ReadAccount)
@@ -2896,8 +2909,8 @@ public:
 };
 
 using ReadDeploymentError
-  = variant<InternalServerError, NotFound, Unauthorized, Unauthenticated,
-            CredentialConflict, Validation>;
+  = variant<InternalServerError, NotFound, Unauthorized, RateLimited,
+            Unauthenticated, CredentialConflict, Validation>;
 
 auto call(Transport& transport, ReadDeployment request)
   -> Task<Result<DeploymentInfo, variant<ReadDeploymentError, CallError>>>;
@@ -2924,7 +2937,8 @@ public:
 
 using PushTelemetryError
   = variant<TooLarge, InternalServerError, NotFound, ServiceUnavailable,
-            Unauthorized, Unauthenticated, CredentialConflict, Validation>;
+            Unauthorized, RateLimited, Unauthenticated, CredentialConflict,
+            Validation>;
 
 /// `GET
 /// /api/organizations/:org/workspaces/:workspace/deployments/:deploymentId/telemetry/settings`
@@ -2940,8 +2954,8 @@ public:
 };
 
 using ReadTelemetrySettingsError
-  = variant<InternalServerError, NotFound, Unauthorized, Unauthenticated,
-            CredentialConflict, Validation>;
+  = variant<InternalServerError, NotFound, Unauthorized, RateLimited,
+            Unauthenticated, CredentialConflict, Validation>;
 
 auto call(Transport& transport, PushTelemetry request)
   -> Task<Result<void, variant<PushTelemetryError, CallError>>>;
@@ -2976,7 +2990,7 @@ public:
 
 using AttachIngestEndpointError
   = variant<InternalServerError, NotFound, ServiceUnavailable, Unauthorized,
-            IngestUnavailableError, Validation, Unauthenticated,
+            IngestUnavailableError, Validation, RateLimited, Unauthenticated,
             CredentialConflict>;
 
 auto call(Transport& transport, AttachIngestEndpoint request)
@@ -3001,8 +3015,8 @@ public:
 };
 
 using ResolveSecretError
-  = variant<InternalServerError, NotFound, Unauthorized, Unauthenticated,
-            CredentialConflict, Validation>;
+  = variant<InternalServerError, NotFound, Unauthorized, RateLimited,
+            Unauthenticated, CredentialConflict, Validation>;
 
 auto call(Transport& transport, ResolveSecret request)
   -> Task<Result<ResolvedSecret, variant<ResolveSecretError, CallError>>>;

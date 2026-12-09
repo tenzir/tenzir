@@ -59,6 +59,8 @@ as_response_error(std::uint16_t status, std::string const& body) {
 
 auto parse_unauthorized(simdjson::dom::element value)
   -> Result<Unauthorized, ParseError>;
+auto parse_rate_limited(simdjson::dom::element value)
+  -> Result<RateLimited, ParseError>;
 auto parse_internal_server_error(simdjson::dom::element value)
   -> Result<InternalServerError, ParseError>;
 auto parse_unauthenticated(simdjson::dom::element value)
@@ -93,6 +95,7 @@ auto parse_busy(simdjson::dom::element value) -> Result<Busy, ParseError>;
 auto parse_suspended(simdjson::dom::element value)
   -> Result<Suspended, ParseError>;
 auto write_json(Unauthorized const& value, std::string& out) -> void;
+auto write_json(RateLimited const& value, std::string& out) -> void;
 auto write_json(InternalServerError const& value, std::string& out) -> void;
 auto write_json(Unauthenticated const& value, std::string& out) -> void;
 auto write_json(CredentialConflict const& value, std::string& out) -> void;
@@ -134,6 +137,37 @@ auto write_json(Unauthorized const& value, std::string& out) -> void {
   out += "\"_tag\":\"Unauthorized\"";
   out += ",\"message\":";
   api::write_string(value.message, out);
+  out += '}';
+}
+
+auto parse_rate_limited(simdjson::dom::element value)
+  -> Result<RateLimited, ParseError> {
+  TRY(auto object, api::object_of(value, "RateLimited"));
+
+  TRY(auto tag_raw, api::field(object, "_tag", "RateLimited"));
+  TRY(auto tag, api::string_of(tag_raw, "RateLimited"));
+  if (tag != "RateLimited") {
+    return Err{ParseError{"RateLimited", "expected `_tag` 'RateLimited'"}};
+  }
+
+  TRY(auto message_raw, api::field(object, "message", "RateLimited"));
+  TRY(auto message, api::string_of(message_raw, "RateLimited.message"));
+
+  TRY(auto retry_after_seconds_raw,
+      api::field(object, "retryAfterSeconds", "RateLimited"));
+  TRY(auto retry_after_seconds,
+      api::int64_of(retry_after_seconds_raw, "RateLimited.retryAfterSeconds"));
+
+  return RateLimited{std::move(message), std::move(retry_after_seconds)};
+}
+
+auto write_json(RateLimited const& value, std::string& out) -> void {
+  out += '{';
+  out += "\"_tag\":\"RateLimited\"";
+  out += ",\"message\":";
+  api::write_string(value.message, out);
+  out += ",\"retryAfterSeconds\":";
+  fmt::format_to(std::back_inserter(out), "{}", value.retry_after_seconds);
   out += '}';
 }
 
@@ -3922,6 +3956,15 @@ auto call(Transport& transport, ReadAccount)
                .map_err(as_response_error(response.status, response_body)));
       co_return Err{std::move(error)};
     }
+    if (response.status == 429) {
+      CO_TRY(auto failed,
+             api::Document::parse(response_body, "RateLimited")
+               .map_err(as_response_error(response.status, response_body)));
+      CO_TRY(auto error,
+             parse_rate_limited(failed.root())
+               .map_err(as_response_error(response.status, response_body)));
+      co_return Err{std::move(error)};
+    }
     if (response.status == 500) {
       CO_TRY(auto failed,
              api::Document::parse(response_body, "InternalServerError")
@@ -4019,6 +4062,15 @@ auto call(Transport& transport, ReadDeployment request)
                .map_err(as_response_error(response.status, response_body)));
       CO_TRY(auto error,
              parse_unauthorized(failed.root())
+               .map_err(as_response_error(response.status, response_body)));
+      co_return Err{std::move(error)};
+    }
+    if (response.status == 429) {
+      CO_TRY(auto failed,
+             api::Document::parse(response_body, "RateLimited")
+               .map_err(as_response_error(response.status, response_body)));
+      CO_TRY(auto error,
+             parse_rate_limited(failed.root())
                .map_err(as_response_error(response.status, response_body)));
       co_return Err{std::move(error)};
     }
@@ -4136,6 +4188,15 @@ auto call(Transport& transport, PushTelemetry request)
                .map_err(as_response_error(response.status, response_body)));
       co_return Err{std::move(error)};
     }
+    if (response.status == 429) {
+      CO_TRY(auto failed,
+             api::Document::parse(response_body, "RateLimited")
+               .map_err(as_response_error(response.status, response_body)));
+      CO_TRY(auto error,
+             parse_rate_limited(failed.root())
+               .map_err(as_response_error(response.status, response_body)));
+      co_return Err{std::move(error)};
+    }
     if (response.status == 401) {
       CO_TRY(auto failed,
              api::Document::parse(response_body, "Unauthenticated")
@@ -4219,6 +4280,15 @@ auto call(Transport& transport, ReadTelemetrySettings request) -> Task<
                .map_err(as_response_error(response.status, response_body)));
       CO_TRY(auto error,
              parse_unauthorized(failed.root())
+               .map_err(as_response_error(response.status, response_body)));
+      co_return Err{std::move(error)};
+    }
+    if (response.status == 429) {
+      CO_TRY(auto failed,
+             api::Document::parse(response_body, "RateLimited")
+               .map_err(as_response_error(response.status, response_body)));
+      CO_TRY(auto error,
+             parse_rate_limited(failed.root())
                .map_err(as_response_error(response.status, response_body)));
       co_return Err{std::move(error)};
     }
@@ -4362,6 +4432,15 @@ auto call(Transport& transport, AttachIngestEndpoint request)
         CallError{ResponseError{ResponseError::Reason::decode, response.status,
                                 std::move(response_body)}}};
     }
+    if (response.status == 429) {
+      CO_TRY(auto failed,
+             api::Document::parse(response_body, "RateLimited")
+               .map_err(as_response_error(response.status, response_body)));
+      CO_TRY(auto error,
+             parse_rate_limited(failed.root())
+               .map_err(as_response_error(response.status, response_body)));
+      co_return Err{std::move(error)};
+    }
     if (response.status == 401) {
       CO_TRY(auto failed,
              api::Document::parse(response_body, "Unauthenticated")
@@ -4434,6 +4513,15 @@ auto call(Transport& transport, ResolveSecret request)
                .map_err(as_response_error(response.status, response_body)));
       CO_TRY(auto error,
              parse_unauthorized(failed.root())
+               .map_err(as_response_error(response.status, response_body)));
+      co_return Err{std::move(error)};
+    }
+    if (response.status == 429) {
+      CO_TRY(auto failed,
+             api::Document::parse(response_body, "RateLimited")
+               .map_err(as_response_error(response.status, response_body)));
+      CO_TRY(auto error,
+             parse_rate_limited(failed.root())
                .map_err(as_response_error(response.status, response_body)));
       co_return Err{std::move(error)};
     }
