@@ -58,6 +58,7 @@
 #include <folly/Demangle.h>
 #include <folly/coro/BlockingWait.h>
 #include <folly/coro/Sleep.h>
+#include <folly/io/async/EventBase.h>
 #include <tsl/robin_set.h>
 
 #include <algorithm>
@@ -350,7 +351,7 @@ private:
 
 /// Base class for `ProfilingExecutor` that holds the inner executor handle.
 /// The specialization for `folly::IOExecutor` additionally forwards
-/// `getEventBase()`.
+/// `getEventBase()` and `getEventBaseKeepAlive()`.
 template <class Handle>
 class ProfilingExecutorBase : public Handle {
 protected:
@@ -365,6 +366,11 @@ class ProfilingExecutorBase<folly::IOExecutor> : public folly::IOExecutor {
 public:
   auto getEventBase() -> folly::EventBase* override {
     return inner_->getEventBase();
+  }
+
+  auto getEventBaseKeepAlive()
+    -> folly::Executor::KeepAlive<folly::EventBase> override {
+    return inner_->getEventBaseKeepAlive();
   }
 
 protected:

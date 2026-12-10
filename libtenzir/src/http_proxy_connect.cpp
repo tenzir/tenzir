@@ -45,8 +45,9 @@ auto make_proxy_authorization_value(proxy_url const& proxy)
 }
 
 auto make_connect_headers(proxy_url const& proxy)
-  -> proxygen::coro::HTTPCoroConnector::ConnectHeaderMap {
-  auto headers = proxygen::coro::HTTPCoroConnector::ConnectHeaderMap{};
+  -> proxygen::coro::HTTPCoroConnector::ProxyParameters::ConnectHeaderMap {
+  auto headers
+    = proxygen::coro::HTTPCoroConnector::ProxyParameters::ConnectHeaderMap{};
   if (auto authorization = make_proxy_authorization_value(proxy)) {
     headers.emplace("Proxy-Authorization", *authorization);
   }
@@ -77,17 +78,19 @@ auto open_http_proxy_session(
   proxygen::coro::HTTPCoroConnector::SessionParams session_params,
   std::chrono::milliseconds connect_timeout, bool target_is_secure)
   -> folly::coro::Task<HttpProxySession> {
+  direct_conn_params.serverName
+    = http::tls_server_name(direct_conn_params.serverName);
   if (not proxy) {
     // Direct path: resolve the target host and connect to it.
     auto addresses = co_await proxygen::coro::CoroDNSResolver::resolveHost(
       &evb, host, connect_timeout);
     auto server_addr = std::move(addresses.primary);
     server_addr.setPort(port);
-    auto& session = *co_await proxygen::coro::HTTPCoroConnector::connect(
+    auto session = co_await proxygen::coro::HTTPCoroConnector::connect(
       &evb, std::move(server_addr), connect_timeout,
       std::move(direct_conn_params), std::move(session_params));
     co_return HttpProxySession{
-      .session = session,
+      .session = std::move(session),
       .context = {
         .target_form = HttpRequestTargetForm::origin,
         .proxy = None{},
@@ -124,6 +127,8 @@ auto open_http_proxy_session(
     }
     record_peer_verification(*proxy_conn_params.sslContext, TlsPeer::proxy);
   }
+  proxy_conn_params.serverName
+    = http::tls_server_name(proxy_conn_params.serverName);
   // Without a tunnel, the requests go over the session to the proxy, so it
   // takes the caller's session parameters.
   auto connected = co_await folly::coro::co_awaitTry(
@@ -142,10 +147,10 @@ auto open_http_proxy_session(
     }
     co_yield folly::coro::co_error(std::move(connected.exception()));
   }
-  auto& proxy_session = **connected;
+  auto proxy_session = std::move(*connected);
   if (not target_is_secure) {
     co_return HttpProxySession{
-      .session = proxy_session,
+      .session = std::move(proxy_session),
       .context = {
         .target_form = HttpRequestTargetForm::absolute,
         .proxy = proxy,
@@ -155,7 +160,7 @@ auto open_http_proxy_session(
   // Step 2: CONNECT to the target through the proxy session. The resulting
   // tunnelled session owns its own transport, so the proxy session is consumed
   // (connectUnique = true).
-  auto reservation = proxy_session.reserveRequest();
+  auto reservation = proxy_session->reserveRequest();
   if (reservation.hasException()) {
     co_yield folly::coro::co_error(std::move(reservation.exception()));
   }
@@ -163,12 +168,16 @@ auto open_http_proxy_session(
   // `direct_conn_params` carries the TLS settings for the *target*;
   // pass them as-is so the CONNECT tunnel TLS-wraps the inner stream
   // when the target itself is HTTPS.
-  auto& session = *co_await proxygen::coro::HTTPCoroConnector::proxyConnect(
-    &proxy_session, std::move(*reservation), std::move(authority),
-    /*connectUnique=*/true, connect_timeout, std::move(direct_conn_params),
-    std::move(session_params), make_connect_headers(*proxy));
+  auto session = co_await proxygen::coro::HTTPCoroConnector::proxyConnect(
+    std::move(proxy_session), std::move(*reservation),
+    {
+      .authority = std::move(authority),
+      .connectUnique = true,
+      .connectHeaders = make_connect_headers(*proxy),
+    },
+    connect_timeout, std::move(direct_conn_params), std::move(session_params));
   co_return HttpProxySession{
-    .session = session,
+    .session = std::move(session),
     .context = {
       .target_form = HttpRequestTargetForm::origin,
       .proxy = None{},
@@ -217,10 +226,10 @@ auto HttpProxyRequest::send(proxygen::coro::HTTPSourceHolder source,
                             proxygen::coro::HTTPSourceReader reader,
                             std::chrono::milliseconds timeout)
   -> folly::coro::Task<void> {
-  co_await proxygen::coro::HTTPClient::request(&state_->session.get(),
-                                               std::move(state_->reservation),
-                                               std::move(source),
-                                               std::move(reader), timeout);
+  co_await proxygen::coro::HTTPClient::request(
+    proxygen::coro::CoroSessionHandle{&state_->session.get()},
+    std::move(state_->reservation), std::move(source), std::move(reader),
+    timeout);
 }
 
 auto make_http_proxy_request(
@@ -234,7 +243,7 @@ auto make_http_proxy_request(
     evb, std::move(host), port, std::move(proxy), nullptr,
     std::move(direct_conn_params), std::move(session_params), connect_timeout,
     target_is_secure);
-  auto& session = connection.session.get();
+  auto& session = *connection.session.get();
   auto holder = session.acquireKeepAlive();
   auto moved_to_request = false;
   SCOPE_EXIT {

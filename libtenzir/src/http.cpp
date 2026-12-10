@@ -287,20 +287,32 @@ auto emit_odata_envelope_error(location paginate_loc, diagnostic_handler& dh)
   return failure::promise();
 }
 
+/// Parses a URL host as an IP literal, also in brackets.
+auto parse_host_ip(std::string_view host) -> Option<ip> {
+  if (host.size() >= 2 and host.front() == '[' and host.back() == ']') {
+    host.remove_prefix(1);
+    host.remove_suffix(1);
+  }
+  if (auto address = to<ip>(std::string{host})) {
+    return *address;
+  }
+  return None{};
+}
+
 } // namespace
+
+auto tls_server_name(std::string_view host) -> std::string {
+  if (parse_host_ip(host)) {
+    return {};
+  }
+  return std::string{host};
+}
 
 auto is_same_host(std::string_view lhs, std::string_view rhs) -> bool {
   // IP literals have many spellings, such as `2001:db8::1` and
   // `2001:0db8:0:0:0:0:0:1`, so compare the addresses.
-  auto parse_ip = [](std::string_view host) {
-    if (host.size() >= 2 and host.front() == '[' and host.back() == ']') {
-      host.remove_prefix(1);
-      host.remove_suffix(1);
-    }
-    return to<ip>(std::string{host});
-  };
-  auto const lhs_ip = parse_ip(lhs);
-  auto const rhs_ip = parse_ip(rhs);
+  auto const lhs_ip = parse_host_ip(lhs);
+  auto const rhs_ip = parse_host_ip(rhs);
   if (lhs_ip or rhs_ip) {
     return lhs_ip and rhs_ip and *lhs_ip == *rhs_ip;
   }

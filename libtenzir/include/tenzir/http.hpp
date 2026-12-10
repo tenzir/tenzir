@@ -111,6 +111,11 @@ auto ensure_default_ca_paths() -> void;
 /// with or without a trailing root dot.
 auto is_same_host(std::string_view lhs, std::string_view rhs) -> bool;
 
+/// Returns the TLS server name to send when connecting to `host`: the host
+/// itself, or nothing for an IP literal, which SNI must not carry. Proxygen
+/// sends a connection's `serverName` as given.
+auto tls_server_name(std::string_view host) -> std::string;
+
 /// Prepends `http://` or `https://` to a URL that has no explicit scheme.
 auto add_default_url_scheme(std::string& url, bool tls_enabled) -> void;
 

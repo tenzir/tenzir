@@ -339,7 +339,7 @@ auto make_conn_params(auto const& impl)
   auto conn_params = proxygen::coro::HTTPClient::getConnParams(
     proxygen::coro::HTTPClient::SecureTransportImpl::NONE, impl.url.getHost());
   if (impl.ssl_context) {
-    conn_params.serverName = impl.url.getHost();
+    conn_params.serverName = http::tls_server_name(impl.url.getHost());
     conn_params.sslContext = impl.ssl_context;
   }
   return conn_params;
@@ -365,10 +365,10 @@ public:
     proxy_ = one_shot_->proxy();
   }
   HttpPoolRequest(
-    proxygen::coro::HTTPCoroSession& session,
+    proxygen::coro::CoroSessionHandle session,
     proxygen::coro::HTTPCoroSession::RequestReservation reservation,
     HttpRequestTargetForm target_form, Option<proxy_url> proxy)
-    : session_{session},
+    : session_{std::move(session)},
       reservation_{std::move(reservation)},
       target_form_{target_form},
       proxy_{proxy} {
@@ -387,7 +387,7 @@ public:
                                          timeout);
     }
     TENZIR_ASSERT_ALWAYS(session_);
-    co_await proxygen::coro::HTTPClient::request(&session_->get(),
+    co_await proxygen::coro::HTTPClient::request(std::move(session_),
                                                  std::move(reservation_),
                                                  std::move(source),
                                                  std::move(reader), timeout);
@@ -395,7 +395,7 @@ public:
 
 private:
   Option<HttpProxyRequest> one_shot_ = None{};
-  Option<Ref<proxygen::coro::HTTPCoroSession>> session_ = None{};
+  proxygen::coro::CoroSessionHandle session_;
   proxygen::coro::HTTPCoroSession::RequestReservation reservation_;
   HttpRequestTargetForm target_form_ = HttpRequestTargetForm::origin;
   Option<proxy_url> proxy_ = None{};
@@ -413,8 +413,9 @@ auto get_session_with_reservation(auto const& impl) -> Task<HttpPoolRequest> {
   }
   auto pooled = co_await impl->pool->getSessionWithReservation();
   TENZIR_ASSERT_ALWAYS(pooled.session);
-  co_return HttpPoolRequest{*pooled.session, std::move(pooled.reservation),
-                            impl->target_form, impl->proxy};
+  co_return HttpPoolRequest{std::move(pooled.session),
+                            std::move(pooled.reservation), impl->target_form,
+                            impl->proxy};
 }
 
 namespace {
@@ -481,7 +482,7 @@ auto make_session_pools(auto& impl, Option<proxy_url> proxy)
   if (proxy->scheme == "https") {
     TRY(proxy_conn_params.sslContext,
         make_default_ssl_context(proxy->host, TlsPeer::proxy));
-    proxy_conn_params.serverName = proxy->host;
+    proxy_conn_params.serverName = http::tls_server_name(proxy->host);
     impl.proxy_host = proxy->host;
   }
   if (impl.target_form == HttpRequestTargetForm::absolute) {

@@ -36,7 +36,7 @@
 	shallow = true
 [submodule "libtenzir/aux/facebook/mvfst"]
 	path = libtenzir/aux/facebook/mvfst
-	url = https://github.com/tenzir/mvfst
+	url = https://github.com/facebook/mvfst
 	shallow = true
 [submodule "libtenzir/aux/facebook/proxygen"]
 	path = libtenzir/aux/facebook/proxygen

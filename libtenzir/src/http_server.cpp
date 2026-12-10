@@ -135,6 +135,11 @@ public:
     finish_without_delivery_event();
   }
 
+  [[nodiscard]] auto getFilterName() const noexcept
+    -> std::string_view override {
+    return "DeliveryTrackingSource";
+  }
+
   auto readHeaderEvent()
     -> folly::coro::Task<proxygen::coro::HTTPHeaderEvent> override {
     auto event = co_await folly::coro::co_awaitTry(readHeaderEventImpl());

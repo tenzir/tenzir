@@ -48,7 +48,7 @@ struct HttpProxyRequestContext {
 /// A session to a target, either direct or through a proxy, and how to send
 /// requests over it.
 struct HttpProxySession {
-  Ref<proxygen::coro::HTTPCoroSession> session;
+  proxygen::coro::CoroSessionHandle session;
   HttpProxyRequestContext context;
 };
 
