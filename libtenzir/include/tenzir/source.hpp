@@ -9,12 +9,17 @@
 #pragma once
 
 #include "tenzir/arc.hpp"
-#include "tenzir/detail/string.hpp"
 #include "tenzir/location.hpp"
 #include "tenzir/option.hpp"
 
+#include <array>
 #include <atomic>
+#include <cstddef>
+#include <mutex>
+#include <span>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace tenzir {
 
@@ -44,26 +49,35 @@ public:
   /// file path, or a package name.
   std::string origin;
 
-  /// `text` already split into lines(views). The views point into `text`.
-  Option<std::vector<std::string_view>> lines;
+  /// Byte offsets of line starts, including the empty line after a final LF.
+  auto line_starts() const -> std::span<const size_t>;
+
+  struct Line {
+    size_t index;  // Zero-based.
+    size_t column; // Zero-based byte offset within the line.
+    std::string_view text;
+  };
+
+  /// The line containing `offset`. An LF belongs to the line it terminates.
+  auto line_at(size_t offset) const -> Option<Line>;
+
+  /// Identifies this origin and its exact source bytes across compilations.
+  using Fingerprint = std::array<std::byte, 32>;
+  auto fingerprint() const -> Fingerprint const&;
 
   Source(SourceId index, std::string text, std::string origin, bool eager_split,
          Token)
-    : index{index},
-      text{std::move(text)},
-      origin{std::move(origin)},
-      lines{maybe_split(this->text, eager_split)} {
+    : index{index}, text{std::move(text)}, origin{std::move(origin)} {
+    if (eager_split) {
+      line_starts();
+    }
   }
 
 private:
-  static auto maybe_split(const std::string& text, bool eager_split)
-    -> Option<std::vector<std::string_view>> {
-    if (not eager_split) {
-      return None{};
-    }
-    auto split = detail::split(text, "\n");
-    return split;
-  }
+  mutable std::once_flag lines_once_;
+  mutable std::vector<size_t> line_starts_;
+  mutable std::once_flag fingerprint_once_;
+  mutable Fingerprint fingerprint_;
 };
 
 } // namespace tenzir
