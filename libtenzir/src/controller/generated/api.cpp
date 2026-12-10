@@ -1152,6 +1152,256 @@ auto parse_push_telemetry_payload_diagnostics_annotations(
     primary, std::move(text), std::move(begin), std::move(end)};
 }
 
+auto parse_excerpt(simdjson::dom::element value)
+  -> Result<Excerpt, ParseError> {
+  TRY(auto object, api::object_of(value, "Excerpt"));
+
+  TRY(auto origin_raw, api::field(object, "origin", "Excerpt"));
+  TRY(auto origin, api::string_of(origin_raw, "Excerpt.origin"));
+
+  TRY(auto first_line_raw, api::field(object, "firstLine", "Excerpt"));
+  TRY(auto first_line, api::int64_of(first_line_raw, "Excerpt.firstLine"));
+
+  TRY(auto text_raw, api::field(object, "text", "Excerpt"));
+  TRY(auto text, api::string_of(text_raw, "Excerpt.text"));
+
+  auto first_column = Option<std::int64_t>{None{}};
+  if (auto first_column_raw = api::optional_field(object, "firstColumn")) {
+    TRY(auto first_column_present,
+        api::int64_of(*first_column_raw, "Excerpt.firstColumn"));
+    first_column = std::move(first_column_present);
+  }
+
+  return Excerpt{std::move(origin), std::move(first_line), std::move(text),
+                 std::move(first_column)};
+}
+
+auto parse_source_span(simdjson::dom::element value)
+  -> Result<SourceSpan, ParseError> {
+  TRY(auto object, api::object_of(value, "SourceSpan"));
+
+  TRY(auto excerpt_raw, api::field(object, "excerpt", "SourceSpan"));
+  TRY(auto excerpt, api::int64_of(excerpt_raw, "SourceSpan.excerpt"));
+
+  TRY(auto begin_raw, api::field(object, "begin", "SourceSpan"));
+  TRY(auto begin, api::int64_of(begin_raw, "SourceSpan.begin"));
+
+  TRY(auto end_raw, api::field(object, "end", "SourceSpan"));
+  TRY(auto end, api::int64_of(end_raw, "SourceSpan.end"));
+
+  return SourceSpan{std::move(excerpt), std::move(begin), std::move(end)};
+}
+
+auto parse_source_annotation(simdjson::dom::element value)
+  -> Result<SourceAnnotation, ParseError> {
+  TRY(auto object, api::object_of(value, "SourceAnnotation"));
+
+  TRY(auto excerpt_raw, api::field(object, "excerpt", "SourceAnnotation"));
+  TRY(auto excerpt, api::int64_of(excerpt_raw, "SourceAnnotation.excerpt"));
+
+  TRY(auto begin_raw, api::field(object, "begin", "SourceAnnotation"));
+  TRY(auto begin, api::int64_of(begin_raw, "SourceAnnotation.begin"));
+
+  TRY(auto end_raw, api::field(object, "end", "SourceAnnotation"));
+  TRY(auto end, api::int64_of(end_raw, "SourceAnnotation.end"));
+
+  TRY(auto primary_raw, api::field(object, "primary", "SourceAnnotation"));
+  TRY(auto primary, api::bool_of(primary_raw, "SourceAnnotation.primary"));
+
+  TRY(auto text_raw, api::field(object, "text", "SourceAnnotation"));
+  TRY(auto text, api::string_of(text_raw, "SourceAnnotation.text"));
+
+  return SourceAnnotation{std::move(excerpt), std::move(begin), std::move(end),
+                          primary, std::move(text)};
+}
+
+auto parse_source_frame(simdjson::dom::element value)
+  -> Result<SourceFrame, ParseError> {
+  TRY(auto object, api::object_of(value, "SourceFrame"));
+
+  TRY(auto call_raw, api::field(object, "call", "SourceFrame"));
+  auto call = std::vector<SourceSpan>{};
+  auto call_array = simdjson::dom::array{};
+  if (call_raw.get_array().get(call_array) != simdjson::SUCCESS) {
+    return Err{ParseError{"SourceFrame.call", "expected an array"}};
+  }
+  for (auto call_item : call_array) {
+    TRY(auto call_decoded, parse_source_span(call_item));
+    call.push_back(std::move(call_decoded));
+  }
+
+  TRY(auto annotations_raw, api::field(object, "annotations", "SourceFrame"));
+  auto annotations = std::vector<SourceAnnotation>{};
+  auto annotations_array = simdjson::dom::array{};
+  if (annotations_raw.get_array().get(annotations_array) != simdjson::SUCCESS) {
+    return Err{ParseError{"SourceFrame.annotations", "expected an array"}};
+  }
+  for (auto annotations_item : annotations_array) {
+    TRY(auto annotations_decoded, parse_source_annotation(annotations_item));
+    annotations.push_back(std::move(annotations_decoded));
+  }
+
+  return SourceFrame{std::move(call), std::move(annotations)};
+}
+
+auto parse_source_context(simdjson::dom::element value)
+  -> Result<SourceContext, ParseError> {
+  TRY(auto object, api::object_of(value, "SourceContext"));
+
+  TRY(auto excerpts_raw, api::field(object, "excerpts", "SourceContext"));
+  auto excerpts = std::vector<Excerpt>{};
+  auto excerpts_array = simdjson::dom::array{};
+  if (excerpts_raw.get_array().get(excerpts_array) != simdjson::SUCCESS) {
+    return Err{ParseError{"SourceContext.excerpts", "expected an array"}};
+  }
+  for (auto excerpts_item : excerpts_array) {
+    TRY(auto excerpts_decoded, parse_excerpt(excerpts_item));
+    excerpts.push_back(std::move(excerpts_decoded));
+  }
+
+  TRY(auto paths_raw, api::field(object, "paths", "SourceContext"));
+  auto paths = std::vector<std::vector<SourceFrame>>{};
+  auto paths_array = simdjson::dom::array{};
+  if (paths_raw.get_array().get(paths_array) != simdjson::SUCCESS) {
+    return Err{ParseError{"SourceContext.paths", "expected an array"}};
+  }
+  for (auto paths_item : paths_array) {
+    auto paths_decoded = std::vector<SourceFrame>{};
+    auto paths_decoded_array = simdjson::dom::array{};
+    if (paths_item.get_array().get(paths_decoded_array) != simdjson::SUCCESS) {
+      return Err{ParseError{"SourceContext.paths", "expected an array"}};
+    }
+    for (auto paths_decoded_item : paths_decoded_array) {
+      TRY(auto paths_decoded_decoded, parse_source_frame(paths_decoded_item));
+      paths_decoded.push_back(std::move(paths_decoded_decoded));
+    }
+    paths.push_back(std::move(paths_decoded));
+  }
+
+  return SourceContext{std::move(excerpts), std::move(paths)};
+}
+
+auto parse_recorded_source_span(simdjson::dom::element value)
+  -> Result<RecordedSourceSpan, ParseError> {
+  TRY(auto object, api::object_of(value, "RecordedSourceSpan"));
+
+  TRY(auto source_raw, api::field(object, "source", "RecordedSourceSpan"));
+  TRY(auto source, api::int64_of(source_raw, "RecordedSourceSpan.source"));
+
+  TRY(auto begin_raw, api::field(object, "begin", "RecordedSourceSpan"));
+  TRY(auto begin, api::int64_of(begin_raw, "RecordedSourceSpan.begin"));
+
+  TRY(auto end_raw, api::field(object, "end", "RecordedSourceSpan"));
+  TRY(auto end, api::int64_of(end_raw, "RecordedSourceSpan.end"));
+
+  return RecordedSourceSpan{std::move(source), std::move(begin),
+                            std::move(end)};
+}
+
+auto parse_recorded_source_annotation(simdjson::dom::element value)
+  -> Result<RecordedSourceAnnotation, ParseError> {
+  TRY(auto object, api::object_of(value, "RecordedSourceAnnotation"));
+
+  TRY(auto source_raw,
+      api::field(object, "source", "RecordedSourceAnnotation"));
+  TRY(auto source,
+      api::int64_of(source_raw, "RecordedSourceAnnotation.source"));
+
+  TRY(auto begin_raw, api::field(object, "begin", "RecordedSourceAnnotation"));
+  TRY(auto begin, api::int64_of(begin_raw, "RecordedSourceAnnotation.begin"));
+
+  TRY(auto end_raw, api::field(object, "end", "RecordedSourceAnnotation"));
+  TRY(auto end, api::int64_of(end_raw, "RecordedSourceAnnotation.end"));
+
+  TRY(auto primary_raw,
+      api::field(object, "primary", "RecordedSourceAnnotation"));
+  TRY(auto primary,
+      api::bool_of(primary_raw, "RecordedSourceAnnotation.primary"));
+
+  TRY(auto text_raw, api::field(object, "text", "RecordedSourceAnnotation"));
+  TRY(auto text, api::string_of(text_raw, "RecordedSourceAnnotation.text"));
+
+  return RecordedSourceAnnotation{std::move(source), std::move(begin),
+                                  std::move(end), primary, std::move(text)};
+}
+
+auto parse_recorded_source_frame(simdjson::dom::element value)
+  -> Result<RecordedSourceFrame, ParseError> {
+  TRY(auto object, api::object_of(value, "RecordedSourceFrame"));
+
+  TRY(auto call_raw, api::field(object, "call", "RecordedSourceFrame"));
+  auto call = std::vector<RecordedSourceSpan>{};
+  auto call_array = simdjson::dom::array{};
+  if (call_raw.get_array().get(call_array) != simdjson::SUCCESS) {
+    return Err{ParseError{"RecordedSourceFrame.call", "expected an array"}};
+  }
+  for (auto call_item : call_array) {
+    TRY(auto call_decoded, parse_recorded_source_span(call_item));
+    call.push_back(std::move(call_decoded));
+  }
+
+  TRY(auto annotations_raw,
+      api::field(object, "annotations", "RecordedSourceFrame"));
+  auto annotations = std::vector<RecordedSourceAnnotation>{};
+  auto annotations_array = simdjson::dom::array{};
+  if (annotations_raw.get_array().get(annotations_array) != simdjson::SUCCESS) {
+    return Err{
+      ParseError{"RecordedSourceFrame.annotations", "expected an array"}};
+  }
+  for (auto annotations_item : annotations_array) {
+    TRY(auto annotations_decoded,
+        parse_recorded_source_annotation(annotations_item));
+    annotations.push_back(std::move(annotations_decoded));
+  }
+
+  return RecordedSourceFrame{std::move(call), std::move(annotations)};
+}
+
+auto parse_recorded_source_context(simdjson::dom::element value)
+  -> Result<RecordedSourceContext, ParseError> {
+  TRY(auto object, api::object_of(value, "RecordedSourceContext"));
+
+  TRY(auto commit_raw, api::field(object, "commit", "RecordedSourceContext"));
+  TRY(auto commit, api::string_of(commit_raw, "RecordedSourceContext.commit"));
+
+  TRY(auto sources_raw, api::field(object, "sources", "RecordedSourceContext"));
+  auto sources = std::vector<std::string>{};
+  auto sources_array = simdjson::dom::array{};
+  if (sources_raw.get_array().get(sources_array) != simdjson::SUCCESS) {
+    return Err{
+      ParseError{"RecordedSourceContext.sources", "expected an array"}};
+  }
+  for (auto sources_item : sources_array) {
+    TRY(auto sources_decoded,
+        api::string_of(sources_item, "RecordedSourceContext.sources"));
+    sources.push_back(std::move(sources_decoded));
+  }
+
+  TRY(auto paths_raw, api::field(object, "paths", "RecordedSourceContext"));
+  auto paths = std::vector<std::vector<RecordedSourceFrame>>{};
+  auto paths_array = simdjson::dom::array{};
+  if (paths_raw.get_array().get(paths_array) != simdjson::SUCCESS) {
+    return Err{ParseError{"RecordedSourceContext.paths", "expected an array"}};
+  }
+  for (auto paths_item : paths_array) {
+    auto paths_decoded = std::vector<RecordedSourceFrame>{};
+    auto paths_decoded_array = simdjson::dom::array{};
+    if (paths_item.get_array().get(paths_decoded_array) != simdjson::SUCCESS) {
+      return Err{
+        ParseError{"RecordedSourceContext.paths", "expected an array"}};
+    }
+    for (auto paths_decoded_item : paths_decoded_array) {
+      TRY(auto paths_decoded_decoded,
+          parse_recorded_source_frame(paths_decoded_item));
+      paths_decoded.push_back(std::move(paths_decoded_decoded));
+    }
+    paths.push_back(std::move(paths_decoded));
+  }
+
+  return RecordedSourceContext{std::move(commit), std::move(sources),
+                               std::move(paths)};
+}
+
 auto parse_diagnostic_sample(simdjson::dom::element value)
   -> Result<DiagnosticSample, ParseError> {
   TRY(auto object, api::object_of(value, "DiagnosticSample"));
@@ -1213,6 +1463,20 @@ auto parse_diagnostic_sample(simdjson::dom::element value)
     annotations.push_back(std::move(annotations_decoded));
   }
 
+  auto source_context = Option<SourceContext>{None{}};
+  if (auto source_context_raw = api::optional_field(object, "sourceContext")) {
+    TRY(auto source_context_present, parse_source_context(*source_context_raw));
+    source_context = std::move(source_context_present);
+  }
+
+  auto recorded_source = Option<RecordedSourceContext>{None{}};
+  if (auto recorded_source_raw
+      = api::optional_field(object, "recordedSource")) {
+    TRY(auto recorded_source_present,
+        parse_recorded_source_context(*recorded_source_raw));
+    recorded_source = std::move(recorded_source_present);
+  }
+
   return DiagnosticSample{std::move(pipeline_id),
                           std::move(run),
                           first_seen,
@@ -1223,7 +1487,9 @@ auto parse_diagnostic_sample(simdjson::dom::element value)
                           std::move(message),
                           std::move(rendered),
                           std::move(notes),
-                          std::move(annotations)};
+                          std::move(annotations),
+                          std::move(source_context),
+                          std::move(recorded_source)};
 }
 
 auto to_string(RunState value) -> std::string_view {
@@ -2024,9 +2290,17 @@ auto parse_pipeline_status(simdjson::dom::element value)
     error = std::move(error_value);
   }
 
+  auto source_path = Option<std::string>{None{}};
+  if (auto source_path_raw = api::optional_field(object, "sourcePath")) {
+    TRY(auto source_path_present,
+        api::string_of(*source_path_raw, "PipelineStatus.sourcePath"));
+    source_path = std::move(source_path_present);
+  }
+
   return PipelineStatus{std::move(id),         std::move(name),
                         std::move(definition), std::move(state),
-                        std::move(run),        std::move(error)};
+                        std::move(run),        std::move(error),
+                        std::move(source_path)};
 }
 
 auto parse_pipeline_path(simdjson::dom::element value)
@@ -2965,31 +3239,67 @@ auto write_json(PushTelemetryPayloadDiagnosticsAnnotations const& value,
   out += '}';
 }
 
-auto write_json(DiagnosticSample const& value, std::string& out) -> void {
+auto write_json(Excerpt const& value, std::string& out) -> void {
   out += '{';
-  out += "\"pipelineId\":";
-  write_json(value.pipeline_id, out);
-  out += ",\"run\":";
-  write_json(value.run, out);
-  out += ",\"firstSeen\":";
-  api::write_time(value.first_seen, out);
-  out += ",\"lastSeen\":";
-  api::write_time(value.last_seen, out);
-  out += ",\"occurrences\":";
-  write_json(value.occurrences, out);
-  out += ",\"fingerprint\":";
-  api::write_string(value.fingerprint, out);
-  out += ",\"severity\":";
-  write_json(value.severity, out);
-  out += ",\"message\":";
-  api::write_string(value.message, out);
-  out += ",\"rendered\":";
-  api::write_string(value.rendered, out);
-  out += ",\"notes\":";
+  auto field_separator = "";
+  out += field_separator;
+  field_separator = ",";
+  out += "\"origin\":";
+  api::write_string(value.origin, out);
+  out += field_separator;
+  field_separator = ",";
+  out += "\"firstLine\":";
+  fmt::format_to(std::back_inserter(out), "{}", value.first_line);
+  out += field_separator;
+  field_separator = ",";
+  out += "\"text\":";
+  api::write_string(value.text, out);
+  if (value.first_column) {
+    out += field_separator;
+    field_separator = ",";
+    out += "\"firstColumn\":";
+    if (value.first_column) {
+      fmt::format_to(std::back_inserter(out), "{}", *value.first_column);
+    } else {
+      out += "null";
+    }
+  }
+  out += '}';
+}
+
+auto write_json(SourceSpan const& value, std::string& out) -> void {
+  out += '{';
+  out += "\"excerpt\":";
+  fmt::format_to(std::back_inserter(out), "{}", value.excerpt);
+  out += ",\"begin\":";
+  fmt::format_to(std::back_inserter(out), "{}", value.begin);
+  out += ",\"end\":";
+  fmt::format_to(std::back_inserter(out), "{}", value.end);
+  out += '}';
+}
+
+auto write_json(SourceAnnotation const& value, std::string& out) -> void {
+  out += '{';
+  out += "\"excerpt\":";
+  fmt::format_to(std::back_inserter(out), "{}", value.excerpt);
+  out += ",\"begin\":";
+  fmt::format_to(std::back_inserter(out), "{}", value.begin);
+  out += ",\"end\":";
+  fmt::format_to(std::back_inserter(out), "{}", value.end);
+  out += ",\"primary\":";
+  out += value.primary ? "true" : "false";
+  out += ",\"text\":";
+  api::write_string(value.text, out);
+  out += '}';
+}
+
+auto write_json(SourceFrame const& value, std::string& out) -> void {
+  out += '{';
+  out += "\"call\":";
   {
     out += '[';
     auto separator0 = "";
-    for (auto const& element0 : value.notes) {
+    for (auto const& element0 : value.call) {
       out += separator0;
       separator0 = ",";
       write_json(element0, out);
@@ -3006,6 +3316,222 @@ auto write_json(DiagnosticSample const& value, std::string& out) -> void {
       write_json(element0, out);
     }
     out += ']';
+  }
+  out += '}';
+}
+
+auto write_json(SourceContext const& value, std::string& out) -> void {
+  out += '{';
+  out += "\"excerpts\":";
+  {
+    out += '[';
+    auto separator0 = "";
+    for (auto const& element0 : value.excerpts) {
+      out += separator0;
+      separator0 = ",";
+      write_json(element0, out);
+    }
+    out += ']';
+  }
+  out += ",\"paths\":";
+  {
+    out += '[';
+    auto separator0 = "";
+    for (auto const& element0 : value.paths) {
+      out += separator0;
+      separator0 = ",";
+      {
+        out += '[';
+        auto separator1 = "";
+        for (auto const& element1 : element0) {
+          out += separator1;
+          separator1 = ",";
+          write_json(element1, out);
+        }
+        out += ']';
+      }
+    }
+    out += ']';
+  }
+  out += '}';
+}
+
+auto write_json(RecordedSourceSpan const& value, std::string& out) -> void {
+  out += '{';
+  out += "\"source\":";
+  fmt::format_to(std::back_inserter(out), "{}", value.source);
+  out += ",\"begin\":";
+  fmt::format_to(std::back_inserter(out), "{}", value.begin);
+  out += ",\"end\":";
+  fmt::format_to(std::back_inserter(out), "{}", value.end);
+  out += '}';
+}
+
+auto write_json(RecordedSourceAnnotation const& value, std::string& out)
+  -> void {
+  out += '{';
+  out += "\"source\":";
+  fmt::format_to(std::back_inserter(out), "{}", value.source);
+  out += ",\"begin\":";
+  fmt::format_to(std::back_inserter(out), "{}", value.begin);
+  out += ",\"end\":";
+  fmt::format_to(std::back_inserter(out), "{}", value.end);
+  out += ",\"primary\":";
+  out += value.primary ? "true" : "false";
+  out += ",\"text\":";
+  api::write_string(value.text, out);
+  out += '}';
+}
+
+auto write_json(RecordedSourceFrame const& value, std::string& out) -> void {
+  out += '{';
+  out += "\"call\":";
+  {
+    out += '[';
+    auto separator0 = "";
+    for (auto const& element0 : value.call) {
+      out += separator0;
+      separator0 = ",";
+      write_json(element0, out);
+    }
+    out += ']';
+  }
+  out += ",\"annotations\":";
+  {
+    out += '[';
+    auto separator0 = "";
+    for (auto const& element0 : value.annotations) {
+      out += separator0;
+      separator0 = ",";
+      write_json(element0, out);
+    }
+    out += ']';
+  }
+  out += '}';
+}
+
+auto write_json(RecordedSourceContext const& value, std::string& out) -> void {
+  out += '{';
+  out += "\"commit\":";
+  api::write_string(value.commit, out);
+  out += ",\"sources\":";
+  {
+    out += '[';
+    auto separator0 = "";
+    for (auto const& element0 : value.sources) {
+      out += separator0;
+      separator0 = ",";
+      api::write_string(element0, out);
+    }
+    out += ']';
+  }
+  out += ",\"paths\":";
+  {
+    out += '[';
+    auto separator0 = "";
+    for (auto const& element0 : value.paths) {
+      out += separator0;
+      separator0 = ",";
+      {
+        out += '[';
+        auto separator1 = "";
+        for (auto const& element1 : element0) {
+          out += separator1;
+          separator1 = ",";
+          write_json(element1, out);
+        }
+        out += ']';
+      }
+    }
+    out += ']';
+  }
+  out += '}';
+}
+
+auto write_json(DiagnosticSample const& value, std::string& out) -> void {
+  out += '{';
+  auto field_separator = "";
+  out += field_separator;
+  field_separator = ",";
+  out += "\"pipelineId\":";
+  write_json(value.pipeline_id, out);
+  out += field_separator;
+  field_separator = ",";
+  out += "\"run\":";
+  write_json(value.run, out);
+  out += field_separator;
+  field_separator = ",";
+  out += "\"firstSeen\":";
+  api::write_time(value.first_seen, out);
+  out += field_separator;
+  field_separator = ",";
+  out += "\"lastSeen\":";
+  api::write_time(value.last_seen, out);
+  out += field_separator;
+  field_separator = ",";
+  out += "\"occurrences\":";
+  write_json(value.occurrences, out);
+  out += field_separator;
+  field_separator = ",";
+  out += "\"fingerprint\":";
+  api::write_string(value.fingerprint, out);
+  out += field_separator;
+  field_separator = ",";
+  out += "\"severity\":";
+  write_json(value.severity, out);
+  out += field_separator;
+  field_separator = ",";
+  out += "\"message\":";
+  api::write_string(value.message, out);
+  out += field_separator;
+  field_separator = ",";
+  out += "\"rendered\":";
+  api::write_string(value.rendered, out);
+  out += field_separator;
+  field_separator = ",";
+  out += "\"notes\":";
+  {
+    out += '[';
+    auto separator0 = "";
+    for (auto const& element0 : value.notes) {
+      out += separator0;
+      separator0 = ",";
+      write_json(element0, out);
+    }
+    out += ']';
+  }
+  out += field_separator;
+  field_separator = ",";
+  out += "\"annotations\":";
+  {
+    out += '[';
+    auto separator0 = "";
+    for (auto const& element0 : value.annotations) {
+      out += separator0;
+      separator0 = ",";
+      write_json(element0, out);
+    }
+    out += ']';
+  }
+  if (value.source_context) {
+    out += field_separator;
+    field_separator = ",";
+    out += "\"sourceContext\":";
+    if (value.source_context) {
+      write_json(*value.source_context, out);
+    } else {
+      out += "null";
+    }
+  }
+  if (value.recorded_source) {
+    out += field_separator;
+    field_separator = ",";
+    out += "\"recordedSource\":";
+    if (value.recorded_source) {
+      write_json(*value.recorded_source, out);
+    } else {
+      out += "null";
+    }
   }
   out += '}';
 }
@@ -3458,21 +3984,44 @@ auto write_json(PipelineState const& value, std::string& out) -> void {
 
 auto write_json(PipelineStatus const& value, std::string& out) -> void {
   out += '{';
+  auto field_separator = "";
+  out += field_separator;
+  field_separator = ",";
   out += "\"id\":";
   write_json(value.id, out);
-  out += ",\"name\":";
+  out += field_separator;
+  field_separator = ",";
+  out += "\"name\":";
   api::write_string(value.name, out);
-  out += ",\"definition\":";
+  out += field_separator;
+  field_separator = ",";
+  out += "\"definition\":";
   api::write_string(value.definition, out);
-  out += ",\"state\":";
+  out += field_separator;
+  field_separator = ",";
+  out += "\"state\":";
   write_json(value.state, out);
-  out += ",\"run\":";
+  out += field_separator;
+  field_separator = ",";
+  out += "\"run\":";
   fmt::format_to(std::back_inserter(out), "{}", value.run);
-  out += ",\"error\":";
+  out += field_separator;
+  field_separator = ",";
+  out += "\"error\":";
   if (value.error) {
     api::write_string(*value.error, out);
   } else {
     out += "null";
+  }
+  if (value.source_path) {
+    out += field_separator;
+    field_separator = ",";
+    out += "\"sourcePath\":";
+    if (value.source_path) {
+      api::write_string(*value.source_path, out);
+    } else {
+      out += "null";
+    }
   }
   out += '}';
 }

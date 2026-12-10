@@ -1337,7 +1337,9 @@ auto PlatformProfiler::diagnostic(tenzir::diagnostic const& value,
                                  value.message,
                                  std::move(rendered),
                                  std::move(notes),
-                                 std::move(annotations)};
+                                 std::move(annotations),
+                                 None{},
+                                 None{}};
   // Hash structured content without interval timestamps or occurrence count.
   sample.fingerprint = fmt::format(
     "{:016x}", tenzir::hash(sample.severity, sample.message, sample.rendered,
