@@ -9,6 +9,7 @@
 #include <tenzir/arrow_table_slice.hpp>
 #include <tenzir/context.hpp>
 #include <tenzir/data.hpp>
+#include <tenzir/detail/path.hpp>
 #include <tenzir/detail/posix.hpp>
 #include <tenzir/detail/scope_guard.hpp>
 #include <tenzir/error.hpp>
@@ -51,11 +52,17 @@ struct GeoIpArgs {
 };
 
 struct mmdb_deleter final {
+  std::filesystem::path temporary_file;
+
   auto operator()(MMDB_s* ptr) noexcept -> void {
     if (ptr) {
       MMDB_close(ptr);
       // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
       delete ptr;
+      if (not temporary_file.empty()) {
+        auto ignored = std::error_code{};
+        std::filesystem::remove(temporary_file, ignored);
+      }
     }
   }
 };
@@ -691,47 +698,36 @@ struct v2_loader : public context_loader {
     const auto* cache_dir
       = get_if<std::string>(&global_config_, "tenzir.cache-directory");
     TENZIR_ASSERT(cache_dir);
-    auto dir_identifier = *cache_dir + "/plugins/geoip=";
-    std::error_code ec{};
-    std::filesystem::create_directories(dir_identifier, ec);
-    if (ec.value() != 0) {
-      return caf::make_error(ec::filesystem_error,
-                             fmt::format("failed to make a tmp directory on "
-                                         "data load: {}",
-                                         ec.value()));
+    auto directory = detail::path_from_utf8(*cache_dir) / "plugins" / "geoip";
+    auto ec = std::error_code{};
+    std::filesystem::create_directories(directory, ec);
+    if (ec) {
+      return caf::make_error(ec::filesystem_error, ec.message());
     }
-    std::string temp_file_name
-      = dir_identifier + fmt::to_string(uuid::random());
-    auto temp_file = std::fstream(temp_file_name, std::ios_base::out);
-    if (not temp_file) {
+    auto path = directory / fmt::to_string(uuid::random());
+    auto cleanup = detail::scope_guard{[&]() noexcept {
+      std::filesystem::remove(path, ec);
+    }};
+    auto output = std::ofstream{path, std::ios::binary};
+    output.write(reinterpret_cast<const char*>(serialized->data()),
+                 static_cast<std::streamsize>(serialized->size()));
+    output.close();
+    if (not output) {
       return caf::make_error(ec::filesystem_error,
-                             fmt::format("failed to open temp file on "
-                                         "data load: {}",
+                             fmt::format("failed to write GeoIP cache: {}",
                                          detail::describe_errno()));
     }
-    temp_file.write(reinterpret_cast<const char*>(serialized->data()),
-                    static_cast<std::streamsize>(serialized->size()));
-    temp_file.flush();
-    if (not temp_file) {
-      return caf::make_error(ec::filesystem_error,
-                             fmt::format("failed write the temp file "
-                                         "on data load: {}",
-                                         detail::describe_errno()));
-    }
-    auto mmdb = make_mmdb(temp_file_name);
+    auto mmdb = make_mmdb(detail::path_to_utf8(path));
     if (not mmdb) {
       return mmdb.error();
     }
-    auto mapped_mmdb = chunk::mmap(temp_file_name);
-    temp_file.close();
-    if (not temp_file) {
-      return caf::make_error(ec::filesystem_error,
-                             fmt::format("failed close the temp file: {}",
-                                         detail::describe_errno()));
+    // Windows keeps mapped files locked until the database closes.
+    if (not std::filesystem::remove(path, ec) and ec) {
+      mmdb->get_deleter().temporary_file = std::move(path);
     }
-    std::filesystem::remove(temp_file_name);
+    cleanup.disable();
     return std::make_unique<geoip_context>(std::move(*mmdb),
-                                           std::move(mapped_mmdb.value()));
+                                           std::move(serialized));
   }
 
 private:

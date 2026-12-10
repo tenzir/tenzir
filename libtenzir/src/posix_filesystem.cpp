@@ -9,6 +9,7 @@
 #include "tenzir/posix_filesystem.hpp"
 
 #include "tenzir/chunk.hpp"
+#include "tenzir/detail/path.hpp"
 #include "tenzir/detail/weak_run_delayed.hpp"
 #include "tenzir/file.hpp"
 #include "tenzir/status.hpp"
@@ -46,7 +47,7 @@ auto read_recursive(const std::filesystem::path& root, size_t& total_size)
   constexpr size_t MAX_TOTAL_SIZE = 64 * 1024 * 1024; // 64 MiB
   auto result = record{};
   for (const auto& entry : std::filesystem::directory_iterator(root)) {
-    auto name = entry.path().filename();
+    auto name = detail::path_to_utf8(entry.path().filename());
     if (entry.is_directory()) {
       auto recursive_result = read_recursive(entry.path(), total_size);
       if (not recursive_result) {

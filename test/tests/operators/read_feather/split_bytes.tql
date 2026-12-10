@@ -1,3 +1,7 @@
+---
+timeout: 120
+---
+
 // Feed a Zstandard-compressed Feather stream to the reader one byte at a time.
 // The writer runs in the same pipeline, so the reader never sees a record batch
 // boundary that lines up with a chunk boundary.

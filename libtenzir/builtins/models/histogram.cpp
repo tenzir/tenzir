@@ -58,9 +58,15 @@ auto make_edges(double start, double width, uint64_t n)
   auto edges = std::vector<double>{};
   edges.reserve(n + 1);
   for (auto i = uint64_t{0}; i <= n; ++i) {
-    auto const edge = std::fma(static_cast<double>(i), width, start);
+    auto const index = static_cast<double>(i);
+    auto edge = std::fma(index, width, start);
     if (not std::isfinite(edge)) {
-      return None{};
+      // Some CRTs overflow the product before adding an offset of the
+      // opposite sign. Scale by an exact power of two and restore it last.
+      edge = 2 * std::fma(index, width / 2, start / 2);
+      if (not std::isfinite(edge)) {
+        return None{};
+      }
     }
     if (i > 0 and not(edges.back() < edge)) {
       return None{};

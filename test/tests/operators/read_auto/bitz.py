@@ -6,7 +6,6 @@ from pathlib import Path
 
 
 binary = shlex.split(os.environ["TENZIR_BINARY"])
-inputs = Path(os.environ["TENZIR_INPUTS"])
 
 
 def run(pipeline: str, payload: bytes = b"", *, nova: bool = True) -> bytes:
@@ -25,7 +24,7 @@ legacy_frame = run("load_stdin | read_ndjson | write_bitz", source, nova=False)
 sys.stdout.buffer.write(run("load_stdin | read_auto | write_json", legacy_frame))
 sys.stdout.buffer.write(
     run(
-        f'from_file "{inputs / "bitz" / "v2.bitz"}" {{ read_auto }} '
+        'from_file env("TENZIR_INPUTS") + "/bitz/v2.bitz" { read_auto } '
         "| schema = @name | import_time = @import_time | write_json"
     )
 )

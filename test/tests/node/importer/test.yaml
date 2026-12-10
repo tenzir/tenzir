@@ -1,3 +1,2 @@
 suite: importer
-fixtures: [node]
 timeout: 120

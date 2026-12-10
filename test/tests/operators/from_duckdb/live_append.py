@@ -26,22 +26,21 @@ def run(binary: list[str], pipeline: str) -> None:
 
 def main() -> None:
     binary = shlex.split(os.environ["TENZIR_PYTHON_FIXTURE_BINARY"])
-    db = os.path.join(os.environ["DUCKDB_ROOT"], "live.duckdb")
     run(
         binary,
-        f'from {{id: 1, v: "seed"}}, {{id: 2, v: "seed"}}\n'
-        f'to_duckdb "{db}", table="t", primary=id',
+        'from {id: 1, v: "seed"}, {id: 2, v: "seed"}\n'
+        'to_duckdb env("DUCKDB_ROOT") + "/live.duckdb", table="t", primary=id',
     )
     # The fork branch turns the two seed rows into two new rows, which the live
     # reader must then see as well. The new rows must not trigger further
     # writes.
     pipeline = (
-        f'from_duckdb "{db}", table="t", live=true\n'
+        'from_duckdb env("DUCKDB_ROOT") + "/live.duckdb", table="t", live=true\n'
         "fork {\n"
         '  where v == "seed"\n'
         "  id = id + 10\n"
         '  v = "live"\n'
-        f'  to_duckdb "{db}", table="t"\n'
+        '  to_duckdb env("DUCKDB_ROOT") + "/live.duckdb", table="t"\n'
         "}\n"
         "write_json"
     )

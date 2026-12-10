@@ -51,7 +51,11 @@ if (NOT TENZIR_NATS_HAS_PULL_SUBSCRIBE_ASYNC)
 endif ()
 
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(Libevent REQUIRED IMPORTED_TARGET libevent libevent_pthreads)
+set(libevent_modules libevent)
+if (NOT WIN32)
+  list(APPEND libevent_modules libevent_pthreads)
+endif ()
+pkg_check_modules(Libevent REQUIRED IMPORTED_TARGET ${libevent_modules})
 
 find_package(Tenzir REQUIRED)
 

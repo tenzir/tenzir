@@ -6,6 +6,11 @@
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+// GDI defines GetObject as a macro, including in the AWS JSON declarations.
+#if defined(_WIN32) && ! defined(NOGDI)
+#  define NOGDI
+#endif
+
 #include "operators.hpp"
 
 #include <tenzir/as_bytes.hpp>

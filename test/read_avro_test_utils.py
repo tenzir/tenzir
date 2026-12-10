@@ -5,8 +5,10 @@ import os
 import select
 import shlex
 import subprocess
+import tempfile
 import zlib
 from collections.abc import Iterable
+from pathlib import Path
 
 
 def encode_long(value: int) -> bytes:
@@ -79,24 +81,35 @@ def assert_streams(payload: bytes, pipeline: str, expected: object) -> None:
             process.wait(timeout=5)
 
 
+def _run_pipeline(
+    payload: bytes, pipeline: str, *, timeout: int
+) -> subprocess.CompletedProcess[bytes]:
+    # The generated reader schema can exceed the Windows command-line limit.
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "pipeline.tql"
+        path.write_text(pipeline, encoding="utf-8")
+        return subprocess.run(
+            [
+                *shlex.split(os.environ["TENZIR_BINARY"]),
+                "--bare-mode",
+                "--nova=true",
+                "-f",
+                str(path),
+            ],
+            input=payload,
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+
+
 def assert_completes(
     payload: bytes,
     pipeline: str,
     expected: list[object],
     expected_stderr: tuple[str, ...] = (),
 ) -> None:
-    result = subprocess.run(
-        [
-            *shlex.split(os.environ["TENZIR_BINARY"]),
-            "--bare-mode",
-            "--nova=true",
-            pipeline,
-        ],
-        input=payload,
-        capture_output=True,
-        timeout=10,
-        check=False,
-    )
+    result = _run_pipeline(payload, pipeline, timeout=10)
     stderr = result.stderr.decode()
     assert result.returncode == 0, stderr
     expected_warning_count = sum(
@@ -116,18 +129,7 @@ def assert_rejected(
     expected: str,
     pipeline: str = "from_stdin { read_avro }",
 ) -> None:
-    result = subprocess.run(
-        [
-            *shlex.split(os.environ["TENZIR_BINARY"]),
-            "--bare-mode",
-            "--nova=true",
-            pipeline,
-        ],
-        input=payload,
-        capture_output=True,
-        timeout=5,
-        check=False,
-    )
+    result = _run_pipeline(payload, pipeline, timeout=5)
     stderr = result.stderr.decode()
     assert result.returncode != 0, stderr
     assert expected in stderr, stderr

@@ -389,11 +389,15 @@ if (NOT otlp_proto_headers)
       "${otlp_proto_root}/opentelemetry/proto/collector/metrics/v1/metrics_service.proto"
   )
   set(otlp_proto_binary_dir "${CMAKE_CURRENT_BINARY_DIR}/otlp-proto")
-  protobuf_generate(
-    PROTOS ${otlp_proto_files}
-    OUT_VAR otlp_proto_generated_files
-    IMPORT_DIRS "${otlp_proto_root}"
-    PROTOC_OUT_DIR "${otlp_proto_binary_dir}")
+  tenzirprotobufgenerate(
+    PROTOS
+    ${otlp_proto_files}
+    OUT_VAR
+    otlp_proto_generated_files
+    IMPORT_DIRS
+    "${otlp_proto_root}"
+    PROTOC_OUT_DIR
+    "${otlp_proto_binary_dir}")
   if (TENZIR_GRPC_CPP_PLUGIN)
     set(otlp_grpc_plugin "${TENZIR_GRPC_CPP_PLUGIN}")
   else ()
@@ -405,14 +409,22 @@ if (NOT otlp_proto_headers)
     endif ()
     set(otlp_grpc_plugin "$<TARGET_FILE:gRPC::grpc_cpp_plugin>")
   endif ()
-  protobuf_generate(
-    PROTOS ${otlp_grpc_proto_files}
-    OUT_VAR otlp_grpc_generated_files
-    LANGUAGE grpc
-    GENERATE_EXTENSIONS .grpc.pb.h .grpc.pb.cc
-    PLUGIN "protoc-gen-grpc=${otlp_grpc_plugin}"
-    IMPORT_DIRS "${otlp_proto_root}"
-    PROTOC_OUT_DIR "${otlp_proto_binary_dir}")
+  tenzirprotobufgenerate(
+    PROTOS
+    ${otlp_grpc_proto_files}
+    OUT_VAR
+    otlp_grpc_generated_files
+    LANGUAGE
+    grpc
+    GENERATE_EXTENSIONS
+    .grpc.pb.h
+    .grpc.pb.cc
+    PLUGIN
+    "protoc-gen-grpc=${otlp_grpc_plugin}"
+    IMPORT_DIRS
+    "${otlp_proto_root}"
+    PROTOC_OUT_DIR
+    "${otlp_proto_binary_dir}")
   add_custom_target(otlp-proto-headers DEPENDS ${otlp_proto_generated_files}
                                                ${otlp_grpc_generated_files})
   add_dependencies(libtenzir_builtins otlp-proto-headers)

@@ -39,7 +39,8 @@ def main() -> None:
                 "--nova",
                 "--bare-mode",
                 "--console-verbosity=warning",
-                f'from_duckdb "{db}", table="{table}", live=true | head 1 | write_json',
+                'from_duckdb env("DUCKDB_ROOT") + "/CaseDb.duckdb", '
+                f'table="{table}", live=true | head 1 | write_json',
             ],
             capture_output=True,
             text=True,

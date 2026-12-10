@@ -469,14 +469,12 @@ auto wrap_store_error(caf::error err, const uuid& partition,
 class partition_loader {
 public:
   partition_loader(std::vector<partition_info> partitions,
-                   std::string partition_path_template,
-                   std::filesystem::path archive_dir,
-                   filesystem_actor filesystem, Option<memory_budget> budget,
+                   partition_paths paths, filesystem_actor filesystem,
+                   Option<memory_budget> budget,
                    std::shared_ptr<partition_source_state> state,
                    std::shared_ptr<PartitionTransformProgress> progress)
     : partitions_{std::move(partitions)},
-      partition_path_template_{std::move(partition_path_template)},
-      archive_dir_{std::move(archive_dir)},
+      paths_{std::move(paths)},
       filesystem_{std::move(filesystem)},
       memory_budget_{std::move(budget)},
       state_{std::move(state)},
@@ -564,9 +562,7 @@ private:
 
   auto load_partition(const partition_info& partition) const
     -> Task<caf::expected<std::vector<table_slice>>> {
-    const auto filename = fmt::format(
-      TENZIR_FMT_RUNTIME(partition_path_template_), partition.uuid);
-    auto partition_path = std::filesystem::path{filename};
+    const auto partition_path = paths_.partition(partition.uuid);
     auto partition_chunk = chunk::mmap(partition_path);
     if (not partition_chunk) {
       co_return wrap_store_error(std::move(partition_chunk.error()),
@@ -611,7 +607,7 @@ private:
       const auto store_uuid
         = uuid{partition_state.store_header.subspan<0, uuid::num_bytes>()};
       auto store_path
-        = archive_dir_
+        = paths_.archive_dir
           / fmt::format("{}.{}", store_uuid, partition_state.store_id);
       if (store_path.extension() == ".feather") {
         TENZIR_DEBUG("{} loads feather store for partition {} from {}",
@@ -680,8 +676,7 @@ private:
   }
 
   std::vector<partition_info> partitions_;
-  std::string partition_path_template_;
-  std::filesystem::path archive_dir_;
+  partition_paths paths_;
   filesystem_actor filesystem_;
   Option<memory_budget> memory_budget_;
   std::shared_ptr<partition_source_state> state_;
@@ -834,9 +829,7 @@ void partition_transformer_state::fulfill(
     if (not synopsis_chunk) {
       continue;
     }
-    auto filename = fmt::format(
-      TENZIR_FMT_RUNTIME(self->state().synopsis_path_template), id);
-    auto synopsis_path = std::filesystem::path{filename};
+    auto synopsis_path = self->state().paths.transformer_synopsis(id);
     self->mail(atom::write_v, synopsis_path, synopsis_chunk)
       .request(fs, caf::infinite)
       .then([](atom::ok) { /* nop */ },
@@ -906,9 +899,7 @@ void partition_transformer_state::fulfill(
         mutable_synopsis.sketches_file.size = size->second;
       }
     }
-    auto filename = fmt::format(
-      TENZIR_FMT_RUNTIME(self->state().partition_path_template), id);
-    auto partition_path = std::filesystem::path{filename};
+    auto partition_path = self->state().paths.transformer_partition(id);
     self->mail(atom::write_v, partition_path, partition_chunk)
       .request(fs, caf::infinite)
       .then(
@@ -931,20 +922,14 @@ auto partition_transformer(
   std::string store_id, const index_config& synopsis_opts,
   const caf::settings& index_opts, filesystem_actor fs,
   std::vector<partition_info> input_partitions, PartitionTransform transform,
-  std::string input_partition_path_template, std::filesystem::path archive_dir,
-  std::string partition_path_template, std::string synopsis_path_template,
-  std::string origin, size_t minimum_partition_reduction,
+  partition_paths paths, std::string origin, size_t minimum_partition_reduction,
   double minimum_reduction_ratio, std::vector<uuid> required_input_partitions,
   uint64_t input_byte_budget,
   std::shared_ptr<PartitionTransformProgress> progress)
   -> partition_transformer_actor::behavior_type {
   TENZIR_ASSERT(progress);
   self->state().synopsis_opts = synopsis_opts;
-  self->state().input_partition_path_template
-    = std::move(input_partition_path_template);
-  self->state().archive_dir = std::move(archive_dir);
-  self->state().partition_path_template = std::move(partition_path_template);
-  self->state().synopsis_path_template = std::move(synopsis_path_template);
+  self->state().paths = std::move(paths);
   // For historic reasons, the `tenzir.max-partition-size` is stored as the
   // `cardinality` in the value index options.
   self->state().partition_capacity
@@ -1085,9 +1070,6 @@ auto partition_transformer(
       // The moved-from transform keeps its alternative, which the resume
       // handler inspects.
       auto input_partitions = std::exchange(self->state().input_partitions, {});
-      auto input_partition_path_template
-        = std::move(self->state().input_partition_path_template);
-      auto archive_dir = std::move(self->state().archive_dir);
       auto fs = self->state().fs;
       auto transform = std::move(self->state().transform);
       auto budget = [&]() -> Option<memory_budget> {
@@ -1118,11 +1100,9 @@ auto partition_transformer(
         folly::getGlobalCPUExecutor(),
         folly::coro::co_invoke([transform = std::move(transform),
                                 input_partitions = std::move(input_partitions),
-                                input_partition_path_template
-                                = std::move(input_partition_path_template),
-                                archive_dir = std::move(archive_dir),
-                                fs = std::move(fs), &sys, weak, self,
-                                process_slice, process_rebuild_slice,
+                                paths = self->state().paths, fs = std::move(fs),
+                                &sys, weak, self, process_slice,
+                                process_rebuild_slice,
                                 budget = std::move(budget), source_state,
                                 progress]() mutable
                                  -> folly::coro::Task<failure_or<void>> {
@@ -1132,13 +1112,8 @@ auto partition_transformer(
           // outlives every operator inside `run_plan_with_io` that
           // references it.
           auto loader = partition_loader{
-            std::move(input_partitions),
-            std::move(input_partition_path_template),
-            std::move(archive_dir),
-            std::move(fs),
-            std::move(budget),
-            source_state,
-            progress,
+            std::move(input_partitions), std::move(paths), std::move(fs),
+            std::move(budget),           source_state,     progress,
           };
           if (auto* rebuild = try_as<RebuildTag>(transform)) {
             const auto batch_size = rebuild->batch_size;

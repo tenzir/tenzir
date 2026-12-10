@@ -28,7 +28,8 @@ def main() -> None:
             "--nova",
             "--bare-mode",
             "--console-verbosity=warning",
-            f'from {{a: 1}}, {{a: 2, c: 7}}\nto_duckdb "{db}", table="t"',
+            "from {a: 1}, {a: 2, c: 7}\n"
+            'to_duckdb env("DUCKDB_ROOT") + "/defaults.duckdb", table="t"',
         ],
         check=True,
     )

@@ -90,20 +90,6 @@ struct partition_paths {
   auto transformer_synopsis(const uuid& id) const -> std::filesystem::path {
     return markers_dir / fmt::format("{:l}.mdx", id);
   }
-
-  /// Format strings that the partition transformer formats with a `uuid` to
-  /// obtain the corresponding path.
-  auto partition_template() const -> std::string {
-    return (index_dir / "{:l}").string();
-  }
-
-  auto transformer_partition_template() const -> std::string {
-    return (markers_dir / "{:l}").string();
-  }
-
-  auto transformer_synopsis_template() const -> std::string {
-    return (markers_dir / "{:l}.mdx").string();
-  }
 };
 
 } // namespace tenzir

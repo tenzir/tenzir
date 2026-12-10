@@ -484,8 +484,9 @@ public:
     timeval us{};
     if (timeout) {
       auto secs = std::chrono::duration_cast<std::chrono::seconds>(*timeout);
-      us.tv_sec = detail::narrow_cast<time_t>(secs.count());
-      us.tv_usec = detail::narrow_cast<suseconds_t>((*timeout - secs).count());
+      us.tv_sec = detail::narrow_cast<decltype(us.tv_sec)>(secs.count());
+      us.tv_usec
+        = detail::narrow_cast<decltype(us.tv_usec)>((*timeout - secs).count());
     }
     auto flags = 0;
     auto ret

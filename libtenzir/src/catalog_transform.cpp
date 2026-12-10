@@ -268,9 +268,7 @@ void catalog_state::transform(
   auto transformer = self->spawn(
     partition_transformer, std::string{store_actor_plugin->name()},
     synopsis_opts, index_opts, filesystem, std::move(input_partitions),
-    std::move(pipe), paths.partition_template(), paths.archive_dir,
-    paths.transformer_partition_template(),
-    paths.transformer_synopsis_template(), std::move(origin),
+    std::move(pipe), paths, std::move(origin),
     options.minimum_partition_reduction, options.minimum_reduction_ratio,
     std::move(options.required_inputs), options.input_byte_budget, progress);
   /// Monitor the actor to remove it from the collection of active

@@ -1,6 +1,5 @@
 """User code wrapper of the Tenzir python operator."""
 
-import fcntl
 import linecache
 import os
 import sys
@@ -458,6 +457,8 @@ def main() -> int:
     errfd = int(sys.argv[2])
     errpipe_bufsize = 4096
     if sys.platform == "linux" and sys.version_info >= (3, 10):
+        import fcntl
+
         errpipe_bufsize = fcntl.fcntl(errfd, fcntl.F_GETPIPE_SZ)
     if sys.platform == "darwin":
         errpipe_bufsize = 65536

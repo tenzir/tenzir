@@ -2,6 +2,17 @@ include_guard(GLOBAL)
 
 find_package(Git)
 
+# Run the build host's protoc when generating sources for a different platform.
+macro (TenzirProtobufGenerate)
+  if (CMAKE_CROSSCOMPILING)
+    find_program(TENZIR_PROTOC_EXECUTABLE protoc NO_CMAKE_FIND_ROOT_PATH
+                 REQUIRED)
+    protobuf_generate(PROTOC_EXE "${TENZIR_PROTOC_EXECUTABLE}" ${ARGV})
+  else ()
+    protobuf_generate(${ARGV})
+  endif ()
+endmacro ()
+
 # Normalize the GNUInstallDirs to be relative paths, if possible.
 macro (TenzirNormalizeInstallDirs)
   foreach (
@@ -73,20 +84,17 @@ macro (TenzirTargetLinkWholeArchive target visibility library)
   if (target_type STREQUAL "STATIC_LIBRARY")
     # Prevent elision of self-registration code in statically linked libraries,
     # c.f., https://www.bfilipek.com/2018/02/static-vars-static-lib.html
-    # Possible PLATFORM_ID values:
-    # - Windows: Windows (Visual Studio, MinGW GCC)
-    # - Darwin: macOS/OS X (Clang, GCC)
-    # - Linux: Linux (GCC, Intel, PGI)
-    # - Android: Android NDK (GCC, Clang)
-    # - FreeBSD: FreeBSD
-    # - CrayLinuxEnvironment: Cray supercomputers (Cray compiler)
-    # - MSYS: Windows (MSYS2 shell native GCC)#
-    target_link_options(
-      ${target}
-      ${visibility}
-      $<$<PLATFORM_ID:Darwin>:LINKER:-force_load,$<TARGET_FILE:${library}>>
-      $<$<OR:$<PLATFORM_ID:Linux>,$<PLATFORM_ID:FreeBSD>>:LINKER:--whole-archive,$<TARGET_FILE:${library}>,--no-whole-archive>
-      $<$<PLATFORM_ID:Windows>:LINKER:/WHOLEARCHIVE,$<TARGET_FILE:${library}>>)
+    if (MINGW OR CMAKE_SYSTEM_NAME MATCHES "^(Linux|FreeBSD)$")
+      target_link_options(
+        ${target} ${visibility}
+        "LINKER:--whole-archive,$<TARGET_FILE:${library}>,--no-whole-archive")
+    elseif (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+      target_link_options(${target} ${visibility}
+                          "LINKER:-force_load,$<TARGET_FILE:${library}>")
+    elseif (WIN32)
+      target_link_options(${target} ${visibility}
+                          "LINKER:/WHOLEARCHIVE:$<TARGET_FILE:${library}>")
+    endif ()
   endif ()
   target_link_libraries(${target} ${visibility} ${library})
 endmacro ()
@@ -328,6 +336,11 @@ function (TenzirCompileFlatBuffers)
   list(APPEND FBS_SCHEMAS ${included_flatbuffers_schemas})
   list(REMOVE_DUPLICATES FBS_SCHEMAS)
 
+  set(flatc_command flatbuffers::flatc)
+  if (CMAKE_CROSSCOMPILING)
+    find_program(TENZIR_FLATC_EXECUTABLE flatc NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+    set(flatc_command "${TENZIR_FLATC_EXECUTABLE}")
+  endif ()
   set(_fbs_outputs "")
   foreach (schema IN LISTS FBS_SCHEMAS)
     get_filename_component(basename ${schema} NAME_WE)
@@ -353,7 +366,7 @@ function (TenzirCompileFlatBuffers)
     add_custom_command(
       OUTPUT "${desired_file}"
       COMMAND
-        flatbuffers::flatc
+        ${flatc_command}
         # Generate wire format binaries for any data definitions.
         --binary
         # Generate C++ headers using the C++17 standard.

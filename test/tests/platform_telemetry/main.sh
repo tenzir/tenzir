@@ -10,8 +10,7 @@ run() {
   id="$1"
   shift
   # TENZIR_BINARY holds a command line, such as `tenzir run`.
-  # shellcheck disable=SC2086
-  $TENZIR_BINARY --bare-mode --nova=true \
+  run-command "$TENZIR_BINARY" --bare-mode --nova=true \
     --platform "$PLATFORM_TELEMETRY_URL" \
     --deployment-id "$PLATFORM_TELEMETRY_DEPLOYMENT_ID" \
     --key-file "$PLATFORM_TELEMETRY_KEY_FILE" --pipeline-id "$id" --run 7 "$@"

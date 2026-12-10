@@ -10,6 +10,7 @@
 
 #include "tenzir/concept/parseable/string/char_class.hpp"
 #include "tenzir/detail/string.hpp"
+#include "tenzir/detail/tql_frontmatter.hpp"
 #include "tenzir/option.hpp"
 #include "tenzir/session.hpp"
 #include "tenzir/source.hpp"
@@ -205,10 +206,6 @@ auto tokenize_permissive(std::string_view content) -> std::vector<token> {
       ->* [] { return tk::delim_comment; }
     | ignore("/*" >> *(any - "*/"))
       ->* [] { return tk::error; } // non-terminated comment
-    | ignore("---\n" >> *(any - "\n---\n") >> "\n---\n").when(only_whitespace)
-      ->* [] { return tk::whitespace; }
-    | ignore("---\n" >> *(any - "\n---\n")).when(only_whitespace)
-      ->* [] { return tk::error; } // non-terminated frontmatter
     | ignore(ch<'@'>)
       ->* [] { return tk::at; }
 #define X(x, y) ignore(lit{x}) ->* [] { return tk::y; }
@@ -306,7 +303,17 @@ auto tokenize_permissive(std::string_view content) -> std::vector<token> {
     auto success = false;
     if (stack.empty() or is<in_replacement>(stack.top())) {
       const auto* const start = current;
-      success = normal_parser.parse(current, content.end(), kind);
+      auto rest = std::string_view{current, content.end()};
+      auto block = rest.starts_with("---") and only_whitespace()
+                     ? detail::split_tql_frontmatter(rest)
+                     : None{};
+      if (block) {
+        kind = block->terminated ? tk::whitespace : tk::error;
+        current = block->body.data();
+        success = true;
+      } else {
+        success = normal_parser.parse(current, content.end(), kind);
+      }
       if (success) {
         auto normal_begin = kind == tk::string_begin or kind == tk::blob_begin;
         auto format_begin = kind == tk::format_string_begin;

@@ -344,10 +344,9 @@ auto append_get_options(Aws::CloudWatchLogs::Model::GetLogEventsRequest& request
   }
 }
 
-auto live_tail_request(FromCloudWatchArgs const& args,
-                       CloudWatchRequest const& planned)
-  -> Aws::CloudWatchLogs::Model::StartLiveTailRequest {
-  auto request = Aws::CloudWatchLogs::Model::StartLiveTailRequest{};
+auto append_live_tail_options(
+  Aws::CloudWatchLogs::Model::StartLiveTailRequest& request,
+  FromCloudWatchArgs const& args, CloudWatchRequest const& planned) -> void {
   auto groups = selected_log_groups(args);
   request.SetLogGroupIdentifiers(make_aws_vector(groups));
   if (args.filter) {
@@ -363,7 +362,6 @@ auto live_tail_request(FromCloudWatchArgs const& args,
     request.SetLogStreamNamePrefixes(
       Aws::Vector<Aws::String>{Aws::String{args.stream_prefix->inner}});
   }
-  return request;
 }
 
 auto live_tail_page(
@@ -919,7 +917,9 @@ auto get_log_events_payload(FromCloudWatchArgs const& args,
 
 auto live_tail_payload(FromCloudWatchArgs const& args,
                        CloudWatchRequest const& request) -> std::string {
-  auto payload = live_tail_request(args, request).SerializePayload();
+  auto aws = Aws::CloudWatchLogs::Model::StartLiveTailRequest{};
+  append_live_tail_options(aws, args, request);
+  auto payload = aws.SerializePayload();
   return std::string{payload.c_str(), payload.size()};
 }
 
@@ -1001,12 +1001,13 @@ auto CloudWatchReader::start(OpCtx& ctx) -> Task<void> {
            planned = std::move(planned),
            queue = std::move(queue)]() mutable -> Task<void> {
             while (true) {
-              auto request = live_tail_request(args, planned);
+              auto request = Aws::CloudWatchLogs::Model::StartLiveTailRequest{};
+              append_live_tail_options(request, args, planned);
               auto pending_pages = std::vector<SourcePage>{};
               auto pending_error = std::string{};
               auto session_expired = false;
               auto stream_error = false;
-              auto handler = Aws::CloudWatchLogs::Model::StartLiveTailHandler{};
+              auto& handler = request.GetEventStreamHandler();
               handler.SetLiveTailSessionUpdateCallback(
                 [&](Aws::CloudWatchLogs::Model::LiveTailSessionUpdate const&
                       update) {
@@ -1021,7 +1022,6 @@ auto CloudWatchReader::start(OpCtx& ctx) -> Task<void> {
                   }
                   pending_error = aws_error("StartLiveTail", error);
                 });
-              request.SetEventStreamHandler(handler);
               auto callbacks = HttpStreamCallbacks{};
               callbacks.on_headers = [&](http::Response const& response) {
                 if (not response.is_status_success()) {

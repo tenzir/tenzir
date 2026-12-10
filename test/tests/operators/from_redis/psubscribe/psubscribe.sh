@@ -4,8 +4,7 @@ set -eu
 
 # TENZIR_BINARY holds a command line, such as `tenzir run`.
 tenzir() {
-  # shellcheck disable=SC2086
-  $TENZIR_BINARY "$@"
+  run-command "$TENZIR_BINARY" "$@"
 }
 
 # REDIS_CLI holds a command line, such as `redis-cli -p 6379`.

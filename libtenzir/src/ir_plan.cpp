@@ -11,6 +11,7 @@
 #include "tenzir/detail/available_cpus.hpp"
 #include "tenzir/detail/scope_guard.hpp"
 #include "tenzir/detail/string.hpp"
+#include "tenzir/detail/tql_frontmatter.hpp"
 #include "tenzir/element_type.hpp"
 #include "tenzir/ir.hpp"
 #include "tenzir/option.hpp"
@@ -704,11 +705,9 @@ auto skip_source_preamble(std::string_view source) -> std::string_view {
     drop_line();
     skip_blank_lines();
   }
-  if (source.starts_with("---\n")) {
-    auto end = source.find("\n---\n", 3);
-    if (end != std::string_view::npos) {
-      source = source.substr(end + std::string_view{"\n---\n"}.size());
-    }
+  if (auto block = detail::split_tql_frontmatter(source);
+      block and block->terminated) {
+    source = block->body;
   }
   return source;
 }

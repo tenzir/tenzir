@@ -15,6 +15,7 @@
 #include "tenzir/detail/env.hpp"
 #include "tenzir/detail/filter_dir.hpp"
 #include "tenzir/detail/installdirs.hpp"
+#include "tenzir/detail/path.hpp"
 #include "tenzir/detail/settings.hpp"
 #include "tenzir/detail/string.hpp"
 #include "tenzir/error.hpp"
@@ -146,7 +147,9 @@ get_module_dirs(const caf::actor_system_config& cfg) {
   }
   if (auto dirs = detail::unpack_config_list_to_vector<std::string>( //
         cfg, "tenzir.schema-dirs")) {
-    result.insert(dirs->begin(), dirs->end());
+    for (const auto& dir : *dirs) {
+      result.insert(detail::path_from_utf8(dir));
+    }
   }
   return result;
 }
@@ -167,7 +170,7 @@ load_symbols(const std::filesystem::path& module_file, symbol_map& local) {
   auto p = symbol_map_parser{};
   if (not p(text, local)) {
     return caf::make_error(ec::parse_error, "failed to load symbols from",
-                           module_file.string());
+                           detail::path_to_utf8(module_file));
   }
   return caf::none;
 }
@@ -208,7 +211,8 @@ load_symbols(const detail::stable_set<std::filesystem::path>& module_dirs,
     auto directory_module = r.resolve();
     if (not directory_module) {
       return caf::make_error(ec::format_error, "failed to resolve types in",
-                             dir.string(), directory_module.error().context());
+                             detail::path_to_utf8(dir),
+                             directory_module.error().context());
     }
     local_symbols.merge(std::move(global_symbols));
     global_symbols = std::move(local_symbols);
@@ -261,16 +265,22 @@ load_symbols2(const detail::stable_set<std::filesystem::path>& module_dirs,
     };
     auto module_files
       = detail::filter_dir(dir, std::move(filter), max_recursion);
+    if (not module_files) {
+      return module_files.error();
+    }
     for (const auto& f : *module_files) {
       TENZIR_DEBUG("loading schema {}", f);
       auto str = read_file(f, {.source = FileSource::stream});
-      TENZIR_ASSERT(str);
+      if (not str) {
+        return caf::make_error(ec::filesystem_error, str.unwrap_err());
+      }
       auto source_map = SourceMap{};
       auto const& bytes = str.unwrap();
       auto text = std::string{
         bytes.empty() ? "" : reinterpret_cast<char const*>(bytes.data()),
         bytes.size()};
-      auto source = Source::new_source(std::move(text), std::string{f}, true);
+      auto source
+        = Source::new_source(std::move(text), detail::path_to_utf8(f), true);
       source_map.add_source(source);
       auto dh = make_diagnostic_printer(source_map, color_diagnostics::yes,
                                         std::cerr);

@@ -16,12 +16,13 @@ import shlex
 import signal
 import socket
 import subprocess
+import sys
 import threading
 import time
 
 pipeline_template = """
 from_tcp "127.0.0.1:{port}" {{
-  shell "cat; sleep 5"
+  shell env("DRAIN_COMMAND")
   read_lines
 }}
 """
@@ -42,6 +43,14 @@ def wait_for(sink: queue.Queue[str], needle: str) -> None:
 server = socket.create_server(("127.0.0.1", 0))
 server.settimeout(20)
 port = server.getsockname()[1]
+# Keep the parser alive briefly after EOF on both Windows and POSIX shells.
+drain = [
+    sys.executable,
+    "-u",
+    "-c",
+    "import sys, time; sys.stdout.buffer.writelines(sys.stdin.buffer); time.sleep(5)",
+]
+command = subprocess.list2cmdline(drain) if os.name == "nt" else shlex.join(drain)
 process = subprocess.Popen(
     [
         *shlex.split(os.environ["TENZIR_BINARY"]),
@@ -51,7 +60,7 @@ process = subprocess.Popen(
     stdout=subprocess.PIPE,
     stderr=subprocess.PIPE,
     text=True,
-    env={**os.environ, "TENZIR_SHUTDOWN_GRACE_PERIOD": "0s"},
+    env={**os.environ, "TENZIR_SHUTDOWN_GRACE_PERIOD": "0s", "DRAIN_COMMAND": command},
 )
 stdout_lines: queue.Queue[str] = queue.Queue()
 stderr_lines: queue.Queue[str] = queue.Queue()

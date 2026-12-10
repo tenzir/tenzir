@@ -40,7 +40,7 @@ def main() -> None:
     # Watch at 50 ms so the second poll fires quickly enough to keep the
     # overall test well under the 30 s suite timeout.
     pipeline = (
-        f'from_file "{watch_dir}/*.json", watch=50ms {{ read_json }} '
+        'from_file env("FILE_ROOT") + "/watch_dynamic/*.json", watch=50ms { read_json } '
         "| select name | to_stdout { write_ndjson }"
     )
     proc = subprocess.Popen(

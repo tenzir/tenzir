@@ -7,8 +7,7 @@ set -eu
 # suite's v7 override. TENZIR_BINARY is a command line, such as `tenzir run`.
 unset TENZIR_TEST_INFER_TYPES_BY_DEFAULT
 tenzir() {
-  # shellcheck disable=SC2086
-  $TENZIR_BINARY --bare-mode --nova=true "$@"
+  run-command "$TENZIR_BINARY" --bare-mode --nova=true "$@"
 }
 
 errors=$(mktemp)

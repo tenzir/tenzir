@@ -13,6 +13,7 @@
 #include "tenzir/data.hpp"
 #include "tenzir/detail/narrow.hpp"
 #include "tenzir/detail/string.hpp"
+#include "tenzir/detail/tql_frontmatter.hpp"
 #include "tenzir/file.hpp"
 #include "tenzir/location.hpp"
 #include "tenzir/module.hpp"
@@ -703,14 +704,12 @@ auto load_tql_with_frontmatter(std::string_view input)
     }
     input_.remove_prefix(after_shebang + 1);
   }
-  if (input_.starts_with("---\n")) {
-    auto frontmatter_end = input_.find("\n---\n");
-    if (frontmatter_end == std::string_view::npos) {
+  if (auto block = detail::split_tql_frontmatter(input_)) {
+    if (not block->terminated) {
       return caf::make_error(ec::parse_error,
                              "missing end marker of tql frontmatter");
     }
-    auto frontmatter = input_.substr(4, frontmatter_end);
-    auto metadata = from_yaml(frontmatter);
+    auto metadata = from_yaml(block->yaml);
     if (not metadata) {
       return metadata.error();
     }
@@ -720,8 +719,7 @@ auto load_tql_with_frontmatter(std::string_view input)
                              "tql frontmatter is not a record");
     }
     rec = *maybe_rec;
-    input_.remove_prefix(frontmatter_end + 5);
-    input_ = detail::trim_front(input_);
+    input_ = detail::trim_front(block->body);
   }
   rec.emplace("definition", std::string{input_});
   return rec;
@@ -827,11 +825,10 @@ auto package_operator::parse(Arc<const Source> source)
     }
     sv.remove_prefix(n + 1);
   }
-  if (sv.starts_with("---\n")) {
-    auto end = sv.find("\n---\n");
-    if (end != std::string_view::npos) {
-      result.frontmatter = sv.substr(4, end - 4);
-      auto body = sv.substr(end + 5); // skip "\n---\n"
+  if (auto block = detail::split_tql_frontmatter(sv)) {
+    if (block->terminated) {
+      result.frontmatter = block->yaml;
+      auto body = block->body;
       // Skip any leading whitespace that load_tql_with_frontmatter trims.
       auto first_nonspace = body.find_first_not_of(" \t\n\r");
       result.tql_body = first_nonspace == std::string_view::npos

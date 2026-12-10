@@ -41,7 +41,7 @@ def read_pushdown() -> Iterator[dict[str, str]]:
             ],
             check=True,
         )
-        env = {"READ_PUSHDOWN_ROOT": str(root)}
+        env = {"READ_PUSHDOWN_ROOT": root.as_posix()}
         wide = root / "wide"
         if wide.exists():
             env["READ_PUSHDOWN_WIDE_SIZE"] = str(wide.stat().st_size)

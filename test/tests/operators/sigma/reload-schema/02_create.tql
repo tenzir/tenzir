@@ -25,7 +25,7 @@ api "/pipeline/create", {
 }
 sigma path=""# + env("FILE_ROOT") + r#"/ocsf-schema.yaml", refresh_interval=50ms
 select title=finding_info.title, id=evidences[0].data.id
-batch 100
+batch 100, timeout=100ms
 publish "ocsf-schema-findings"
 "#,
 }

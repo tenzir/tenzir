@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import html
 import http.client
+import json
 import os
 import re
 import shlex
@@ -920,6 +921,11 @@ DEFAULT_QUERY = (
 DEFAULT_SUBSCRIPTIONS = f'[{{id: "security", query: "{DEFAULT_QUERY}"}}]'
 
 
+def _path_literal(path: Path) -> str:
+    """Quote a native path for use in a TQL string literal."""
+    return json.dumps(str(path), ensure_ascii=False)
+
+
 def collector_pipeline(
     port: int,
     pki: Pki,
@@ -931,8 +937,8 @@ def collector_pipeline(
     """Returns a pipeline that runs `accept_wef` for the test PKI."""
     return (
         f'accept_wef "127.0.0.1:{port}",\n'
-        f'  tls={{certfile: "{pki.server_cert}", keyfile: "{pki.server_key}", '
-        f'client_ca: "{pki.ca_cert}", require_client_cert: true}},\n'
+        f"  tls={{certfile: {_path_literal(pki.server_cert)}, keyfile: {_path_literal(pki.server_key)}, "
+        f"client_ca: {_path_literal(pki.ca_cert)}, require_client_cert: true}},\n"
         f"  subscriptions={subscriptions}{options}\n{rest}"
     )
 
@@ -948,7 +954,7 @@ def kerberos_collector_pipeline(
     """Returns a pipeline that runs `accept_wef` with Kerberos."""
     return (
         f'accept_wef "127.0.0.1:{port}",\n'
-        f'  kerberos={{keytab: "{keytab}", '
+        f"  kerberos={{keytab: {_path_literal(keytab)}, "
         f'principal: "{wef_kerberos.SERVICE}"}},\n'
         f"  subscriptions={subscriptions}{options}\n{rest}"
     )

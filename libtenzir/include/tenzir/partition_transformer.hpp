@@ -14,6 +14,7 @@
 #include "tenzir/actors.hpp"
 #include "tenzir/atomic.hpp"
 #include "tenzir/option.hpp"
+#include "tenzir/partition_paths.hpp"
 #include "tenzir/tql2/ast.hpp"
 #include "tenzir/variant.hpp"
 
@@ -190,12 +191,7 @@ struct partition_transformer_state {
   caf::settings index_opts = {};
 
   // Paths used to read existing partitions and write transformed output files.
-  // The template strings can be formatted with a `tenzir::uuid` as the single
-  // parameter.
-  std::string input_partition_path_template;
-  std::filesystem::path archive_dir;
-  std::string partition_path_template;
-  std::string synopsis_path_template;
+  partition_paths paths;
 
   /// The actor waits until both the stream is finished and an `atom::persist`
   /// has arrived. Depending on what happens first, a different set of
@@ -237,9 +233,7 @@ auto partition_transformer(
   std::string store_id, const index_config& synopsis_opts,
   const caf::settings& index_opts, filesystem_actor fs,
   std::vector<partition_info> input_partitions, PartitionTransform transform,
-  std::string input_partition_path_template, std::filesystem::path archive_dir,
-  std::string partition_path_template, std::string synopsis_path_template,
-  std::string origin, size_t minimum_partition_reduction,
+  partition_paths paths, std::string origin, size_t minimum_partition_reduction,
   double minimum_reduction_ratio, std::vector<uuid> required_input_partitions,
   uint64_t input_byte_budget,
   std::shared_ptr<PartitionTransformProgress> progress)

@@ -5,14 +5,13 @@
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import subprocess
 from pathlib import Path
 
-node = acquire_fixture("node")
-node.start()
-client = shlex.split(node.env["TENZIR_NODE_CLIENT_BINARY"])
-endpoint = f"--endpoint={node.env['TENZIR_NODE_CLIENT_ENDPOINT']}"
+client = shlex.split(os.environ["TENZIR_NODE_CLIENT_BINARY"])
+endpoint = f"--endpoint={os.environ['TENZIR_NODE_CLIENT_ENDPOINT']}"
 common = ["--bare-mode", "--console-verbosity=error", endpoint]
 rebuild = subprocess.run(
     [str(Path(client[0]).with_name("tenzir-ctl")), *common, "rebuild", "--all"],
@@ -43,4 +42,3 @@ def export(name: str) -> list[dict[str, object]]:
 assert sorted(event["id"] for event in export("test.events")) == [1, 2, 3, 4]
 assert export("test.nullonly") == [{"x": None}]
 print("ok: Nova child partitions rebuild")
-node.stop()

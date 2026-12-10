@@ -662,7 +662,7 @@ private:
       failed_ = true;
       return false;
     }
-    auto interface = PcapngInterface{
+    auto iface = PcapngInterface{
       .linktype = read_number<uint16_t>(block, 8, pcapng_need_swap_),
       .snaplen = read_number<uint32_t>(block, 12, pcapng_need_swap_),
     };
@@ -687,16 +687,15 @@ private:
       }
       if (code == pcapng::interface_timestamp_resolution_option
           and length == 1) {
-        interface.timestamp_resolution
-          = std::to_integer<uint8_t>(block[offset]);
+        iface.timestamp_resolution = std::to_integer<uint8_t>(block[offset]);
       } else if (code == pcapng::interface_timestamp_offset_option
                  and length == 8) {
         auto raw = read_number<uint64_t>(block, offset, pcapng_need_swap_);
-        interface.timestamp_offset = std::bit_cast<int64_t>(raw);
+        iface.timestamp_offset = std::bit_cast<int64_t>(raw);
       }
       offset += padded_length;
     }
-    pcapng_interfaces_.push_back(interface);
+    pcapng_interfaces_.push_back(iface);
     return true;
   }
 
@@ -733,17 +732,17 @@ private:
       fail_pcapng("PCAPNG packet data exceeds its block", dh);
       return false;
     }
-    auto const& interface = pcapng_interfaces_[interface_id];
-    if (interface.snaplen != pcapng::unlimited_snaplen
-        and captured_length > interface.snaplen) {
+    auto const& iface = pcapng_interfaces_[interface_id];
+    if (iface.snaplen != pcapng::unlimited_snaplen
+        and captured_length > iface.snaplen) {
       fail_pcapng("PCAPNG captured packet length exceeds interface snaplen",
                   dh);
       return false;
     }
     auto raw_timestamp = (uint64_t{timestamp_high} << 32) | timestamp_low;
     auto timestamp = pcapng::decode_timestamp(
-      raw_timestamp, {.resolution = interface.timestamp_resolution,
-                      .offset_seconds = interface.timestamp_offset});
+      raw_timestamp, {.resolution = iface.timestamp_resolution,
+                      .offset_seconds = iface.timestamp_offset});
     if (not timestamp) {
       fail_pcapng("PCAPNG packet timestamp is out of range", dh);
       return false;
@@ -751,7 +750,7 @@ private:
     auto data = block.subspan(pcapng::packet_data_offset, captured_length);
     auto event = builder_.record();
     event.field("timestamp").data(*timestamp);
-    event.field("linktype").data(uint64_t{interface.linktype});
+    event.field("linktype").data(uint64_t{iface.linktype});
     event.field("captured_packet_length").data(uint64_t{captured_length});
     event.field("original_packet_length").data(uint64_t{original_length});
     event.field("data").data(tenzir::view<blob>{data.data(), data.size()});
@@ -771,10 +770,10 @@ private:
       return false;
     }
     auto original_length = read_number<uint32_t>(block, 8, pcapng_need_swap_);
-    auto const& interface = pcapng_interfaces_.front();
-    auto captured_length = interface.snaplen == pcapng::unlimited_snaplen
+    auto const& iface = pcapng_interfaces_.front();
+    auto captured_length = iface.snaplen == pcapng::unlimited_snaplen
                              ? original_length
-                             : std::min(original_length, interface.snaplen);
+                             : std::min(original_length, iface.snaplen);
     auto packet_end = uint64_t{pcapng::simple_packet_data_offset}
                       + pcapng::padded_size(captured_length);
     if (packet_end + sizeof(uint32_t) != block.size()) {
@@ -785,7 +784,7 @@ private:
     auto data
       = block.subspan(pcapng::simple_packet_data_offset, captured_length);
     auto event = builder_.record();
-    event.field("linktype").data(uint64_t{interface.linktype});
+    event.field("linktype").data(uint64_t{iface.linktype});
     event.field("captured_packet_length").data(uint64_t{captured_length});
     event.field("original_packet_length").data(uint64_t{original_length});
     event.field("data").data(tenzir::view<blob>{data.data(), data.size()});
@@ -1260,7 +1259,7 @@ private:
       failed_ = true;
       return false;
     }
-    auto interface = PcapngInterface{
+    auto iface = PcapngInterface{
       .linktype = read_number<uint16_t>(block, 8, pcapng_need_swap_),
       .snaplen = read_number<uint32_t>(block, 12, pcapng_need_swap_),
     };
@@ -1285,16 +1284,15 @@ private:
       }
       if (code == pcapng::interface_timestamp_resolution_option
           and length == 1) {
-        interface.timestamp_resolution
-          = std::to_integer<uint8_t>(block[offset]);
+        iface.timestamp_resolution = std::to_integer<uint8_t>(block[offset]);
       } else if (code == pcapng::interface_timestamp_offset_option
                  and length == 8) {
         auto raw = read_number<uint64_t>(block, offset, pcapng_need_swap_);
-        interface.timestamp_offset = std::bit_cast<int64_t>(raw);
+        iface.timestamp_offset = std::bit_cast<int64_t>(raw);
       }
       offset += padded_length;
     }
-    pcapng_interfaces_.push_back(interface);
+    pcapng_interfaces_.push_back(iface);
     return true;
   }
 
@@ -1331,24 +1329,24 @@ private:
       fail_pcapng("PCAPNG packet data exceeds its block", dh);
       return false;
     }
-    auto const& interface = pcapng_interfaces_[interface_id];
-    if (interface.snaplen != pcapng::unlimited_snaplen
-        and captured_length > interface.snaplen) {
+    auto const& iface = pcapng_interfaces_[interface_id];
+    if (iface.snaplen != pcapng::unlimited_snaplen
+        and captured_length > iface.snaplen) {
       fail_pcapng("PCAPNG captured packet length exceeds interface snaplen",
                   dh);
       return false;
     }
     auto raw_timestamp = (uint64_t{timestamp_high} << 32) | timestamp_low;
     auto timestamp = pcapng::decode_timestamp(
-      raw_timestamp, {.resolution = interface.timestamp_resolution,
-                      .offset_seconds = interface.timestamp_offset});
+      raw_timestamp, {.resolution = iface.timestamp_resolution,
+                      .offset_seconds = iface.timestamp_offset});
     if (not timestamp) {
       fail_pcapng("PCAPNG packet timestamp is out of range", dh);
       return false;
     }
     auto data = block.subspan(pcapng::packet_data_offset, captured_length);
     auto event = builder_.record();
-    event.field("linktype").data(uint64_t{interface.linktype});
+    event.field("linktype").data(uint64_t{iface.linktype});
     event.field("timestamp").data(*timestamp);
     event.field("captured_packet_length").data(uint64_t{captured_length});
     event.field("original_packet_length").data(uint64_t{original_length});
@@ -1369,10 +1367,10 @@ private:
       return false;
     }
     auto original_length = read_number<uint32_t>(block, 8, pcapng_need_swap_);
-    auto const& interface = pcapng_interfaces_.front();
-    auto captured_length = interface.snaplen == pcapng::unlimited_snaplen
+    auto const& iface = pcapng_interfaces_.front();
+    auto captured_length = iface.snaplen == pcapng::unlimited_snaplen
                              ? original_length
-                             : std::min(original_length, interface.snaplen);
+                             : std::min(original_length, iface.snaplen);
     auto packet_end = uint64_t{pcapng::simple_packet_data_offset}
                       + pcapng::padded_size(captured_length);
     if (packet_end + sizeof(uint32_t) != block.size()) {
@@ -1383,7 +1381,7 @@ private:
     auto data
       = block.subspan(pcapng::simple_packet_data_offset, captured_length);
     auto event = builder_.record();
-    event.field("linktype").data(uint64_t{interface.linktype});
+    event.field("linktype").data(uint64_t{iface.linktype});
     // Simple packet blocks carry no timestamp.
     event.field("timestamp").null();
     event.field("captured_packet_length").data(uint64_t{captured_length});

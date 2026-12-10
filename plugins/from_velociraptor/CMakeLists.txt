@@ -39,37 +39,35 @@ dependency_summary("gRPC" gRPC::grpc++ "Dependencies")
 set(PROTO_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}")
 
 # Generate the Protobuf code.
-protobuf_generate(
-  TARGET velociraptor-proto
-  OUT_VAR PROTO_GENERATED_FILES
-  PROTOC_OUT_DIR "${PROTO_BINARY_DIR}")
+tenzirprotobufgenerate(TARGET velociraptor-proto OUT_VAR PROTO_GENERATED_FILES
+                       PROTOC_OUT_DIR "${PROTO_BINARY_DIR}")
 
 set_source_files_properties(${PROTO_GENERATED_FILES}
                             PROPERTIES SKIP_UNITY_BUILD_INCLUSION on)
 
 if (TENZIR_GRPC_CPP_PLUGIN)
-  if (NOT TARGET gRPC::grpc_cpp_plugin)
-    add_executable(gRPC::grpc_cpp_plugin IMPORTED)
-  endif ()
-  set_target_properties(gRPC::grpc_cpp_plugin
-                        PROPERTIES IMPORTED_LOCATION ${TENZIR_GRPC_CPP_PLUGIN})
-endif ()
-
-if (NOT TARGET gRPC::grpc_cpp_plugin)
-  add_executable(gRPC::grpc_cpp_plugin IMPORTED)
-  find_program(_grpc_cpp_plugin_var NAME grpc_cpp_plugin REQUIRED)
-  set_target_properties(gRPC::grpc_cpp_plugin
-                        PROPERTIES IMPORTED_LOCATION ${_grpc_cpp_plugin_var})
+  set(velociraptor_grpc_plugin "${TENZIR_GRPC_CPP_PLUGIN}")
+elseif (TARGET gRPC::grpc_cpp_plugin)
+  set(velociraptor_grpc_plugin "$<TARGET_FILE:gRPC::grpc_cpp_plugin>")
+else ()
+  find_program(velociraptor_grpc_plugin grpc_cpp_plugin REQUIRED)
 endif ()
 
 # Generate the gRPC code.
-protobuf_generate(
-  TARGET velociraptor-proto
-  OUT_VAR PROTO_GENERATED_FILES
-  LANGUAGE grpc
-  GENERATE_EXTENSIONS .grpc.pb.h .grpc.pb.cc
-  PLUGIN "protoc-gen-grpc=\$<TARGET_FILE:gRPC::grpc_cpp_plugin>"
-  PROTOC_OUT_DIR "${PROTO_BINARY_DIR}")
+tenzirprotobufgenerate(
+  TARGET
+  velociraptor-proto
+  OUT_VAR
+  PROTO_GENERATED_FILES
+  LANGUAGE
+  grpc
+  GENERATE_EXTENSIONS
+  .grpc.pb.h
+  .grpc.pb.cc
+  PLUGIN
+  "protoc-gen-grpc=${velociraptor_grpc_plugin}"
+  PROTOC_OUT_DIR
+  "${PROTO_BINARY_DIR}")
 
 set_source_files_properties(${PROTO_GENERATED_FILES}
                             PROPERTIES SKIP_UNITY_BUILD_INCLUSION on)

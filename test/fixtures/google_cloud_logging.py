@@ -216,25 +216,22 @@ def _b64url_decode(data: str) -> bytes:
 def _verify_rs256(public_der: bytes, message: bytes, signature: bytes) -> bool:
     """Verify an RS256 signature using openssl."""
     try:
-        with (
-            tempfile.NamedTemporaryFile(suffix=".der") as pub_file,
-            tempfile.NamedTemporaryFile(suffix=".sig") as sig_file,
-        ):
-            pub_file.write(public_der)
-            pub_file.flush()
-            sig_file.write(signature)
-            sig_file.flush()
+        with tempfile.TemporaryDirectory() as directory:
+            pub_file = Path(directory) / "key.der"
+            sig_file = Path(directory) / "signature.bin"
+            pub_file.write_bytes(public_der)
+            sig_file.write_bytes(signature)
             result = subprocess.run(
                 [
                     "openssl",
                     "dgst",
                     "-sha256",
                     "-verify",
-                    pub_file.name,
+                    str(pub_file),
                     "-keyform",
                     "DER",
                     "-signature",
-                    sig_file.name,
+                    str(sig_file),
                 ],
                 input=message,
                 capture_output=True,

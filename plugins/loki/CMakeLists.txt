@@ -24,11 +24,15 @@ target_link_libraries(loki-proto PUBLIC protobuf::libprotobuf)
 dependency_summary("protobuf" protobuf::libprotobuf "Dependencies")
 
 set(PROTO_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}")
-protobuf_generate(
-  TARGET loki-proto
-  OUT_VAR PROTO_GENERATED_FILES
-  IMPORT_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/proto"
-  PROTOC_OUT_DIR "${PROTO_BINARY_DIR}")
+tenzirprotobufgenerate(
+  TARGET
+  loki-proto
+  OUT_VAR
+  PROTO_GENERATED_FILES
+  IMPORT_DIRS
+  "${CMAKE_CURRENT_SOURCE_DIR}/proto"
+  PROTOC_OUT_DIR
+  "${PROTO_BINARY_DIR}")
 set_source_files_properties(${PROTO_GENERATED_FILES}
                             PROPERTIES SKIP_UNITY_BUILD_INCLUSION on)
 target_include_directories(loki-proto

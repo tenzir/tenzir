@@ -373,17 +373,18 @@ auto is(const V& v) -> bool {
 template <concepts::unqualified T, has_variant_traits V>
 auto as(V&& v) -> ForwardLike<V, T> {
   using bare = std::remove_cvref_t<V>;
-  using traits = variant_traits<std::remove_cvref_t<V>>;
-  [[maybe_unused]] const auto current_index = traits::index(v);
-  [[maybe_unused]] constexpr static auto alternative_index
-    = detail::variant_index<bare, T>;
-  [[maybe_unused]] constexpr static auto alternative_names
+  using traits = variant_traits<bare>;
+  const auto current_index = traits::index(v);
+  constexpr static auto alternative_index = detail::variant_index<bare, T>;
+  constexpr static auto alternative_names
     = detail::make_name_table<V>(std::make_index_sequence<traits::count>());
-  TENZIR_ASSERT(current_index == alternative_index,
-                "invalid variant access: [current: `{} ({})`] != [requested: "
-                "`{} ({})`]",
-                current_index, alternative_names[current_index],
-                alternative_index, alternative_names[alternative_index]);
+  TENZIR_ASSERT_ALWAYS(
+    current_index == alternative_index,
+    "invalid variant access: [current: `{} ({})`] != [requested: `{} ({})`]",
+    current_index,
+    current_index < alternative_names.size() ? alternative_names[current_index]
+                                             : std::string_view{"valueless"},
+    alternative_index, alternative_names[alternative_index]);
   return detail::variant_get<alternative_index>(std::forward<V>(v));
 };
 

@@ -67,7 +67,7 @@ def _setup_files(root: Path) -> None:
     for rel_path, content in TEST_FILES.items():
         file_path = root / rel_path
         file_path.parent.mkdir(parents=True, exist_ok=True)
-        file_path.write_text(json.dumps(content) + "\n")
+        file_path.write_text(json.dumps(content) + "\n", encoding="utf-8", newline="\n")
     logger.info("Local test files created under %s", root)
 
 
@@ -145,7 +145,7 @@ def local_files() -> FixtureHandle:
         logger.info("Cleaned up temp directory: %s", root)
 
     return FixtureHandle(
-        env={"FILE_ROOT": str(root)},
+        env={"FILE_ROOT": root.as_posix()},
         teardown=_teardown,
         hooks={"assert_test": _assert_test},
     )

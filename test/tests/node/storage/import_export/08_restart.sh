@@ -5,8 +5,7 @@ set -eu
 
 # TENZIR_BINARY holds a command line, such as `tenzir run`.
 tenzir() {
-  # shellcheck disable=SC2086
-  $TENZIR_BINARY "$@"
+  run-command "$TENZIR_BINARY" "$@"
 }
 
 scratch=$(mktemp -d)
@@ -23,7 +22,7 @@ mkdir -p "$scratch/state" "$scratch/cache"
 
 start_node() {
   : >"$scratch/endpoint"
-  "$TENZIR_NODE_BINARY" --bare-mode --console-verbosity=error \
+  run-command "$TENZIR_NODE_BINARY" --bare-mode --console-verbosity=error \
     --state-directory="$scratch/state" --cache-directory="$scratch/cache" \
     --endpoint=localhost:0 --print-endpoint --no-autostart \
     >"$scratch/endpoint" 2>"$scratch/node.log" &

@@ -1,0 +1,10 @@
+every 1s {
+  metrics "process", shape="prometheus"
+  where metric == "tenzir_process_current_memory_usage"
+}
+head 1
+select \
+  metric,
+  has_value=(value > 0.0),
+  type,
+  unit

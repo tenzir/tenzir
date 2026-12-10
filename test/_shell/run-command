@@ -1,0 +1,7 @@
+#!/bin/sh
+# The harness supplies a shell-quoted command line, which can include fixed
+# arguments such as `run`. Parse it once, forwarding the test's argv verbatim.
+set -eu
+command_line=$1
+shift
+eval "exec $command_line \"\$@\""

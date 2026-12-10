@@ -4,8 +4,7 @@ set -eu
 
 # TENZIR_BINARY holds a command line, such as `tenzir run`.
 tenzir() {
-  # shellcheck disable=SC2086
-  $TENZIR_BINARY "$@"
+  run-command "$TENZIR_BINARY" "$@"
 }
 
 # REDIS_CLI holds a command line, such as `redis-cli -p 6379`.
@@ -32,8 +31,7 @@ wait_for() {
 out=$(mktemp)
 trap 'rm -f "$out"' EXIT
 # Start the binary directly, so that the signals below reach it.
-# shellcheck disable=SC2086
-$TENZIR_BINARY --bare-mode --console-verbosity=warning \
+run-command "$TENZIR_BINARY" --bare-mode --console-verbosity=warning \
   'from_redis "queue", url=env("REDIS_URL")
    select item=string(message)' >"$out" 2>/dev/null &
 pid=$!

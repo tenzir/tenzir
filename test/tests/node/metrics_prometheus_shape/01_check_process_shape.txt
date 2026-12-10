@@ -1,0 +1,6 @@
+{
+  metric: "tenzir_process_current_memory_usage",
+  has_value: true,
+  type: "gauge",
+  unit: "bytes",
+}

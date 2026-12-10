@@ -38,7 +38,6 @@
 #include <folly/coro/Sleep.h>
 #include <folly/futures/detail/Types.h>
 
-#include <filesystem>
 #include <ranges>
 
 namespace tenzir {
@@ -375,13 +374,12 @@ auto FromArrowFsOperator<Output>::cleanup_file(std::string path,
         .emit(ctx);
       co_return;
     }
-    auto final_path = std::filesystem::path{*new_path};
-    if (new_path->ends_with('/')) {
-      auto filename = std::filesystem::path{path}.filename();
-      final_path /= filename;
+    auto final_path = *new_path;
+    if (final_path.ends_with('/')) {
+      final_path += arrow::fs::FileInfo{path}.base_name();
     }
     auto status = co_await spawn_blocking([fs = fs_, final_path] {
-      auto parent_path = final_path.parent_path();
+      auto parent_path = arrow::fs::FileInfo{final_path}.dir_name();
       if (not parent_path.empty() and parent_path != ".") {
         if (auto s = fs->CreateDir(parent_path, true); not s.ok()) {
           return s;

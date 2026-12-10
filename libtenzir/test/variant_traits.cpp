@@ -218,4 +218,30 @@ TEST("fail") {
   FAIL("expected panic");
 }
 
+TEST("as reports a valueless variant") {
+  struct move_error {};
+  struct throwing_move {
+    throwing_move() = default;
+    throwing_move(throwing_move&&) {
+      throw move_error{};
+    }
+    auto operator=(throwing_move&&) -> throwing_move& = default;
+  };
+  using value = variant<int, throwing_move>;
+  auto target = value{42};
+  auto source = value{std::in_place_index<1>};
+  try {
+    target = std::move(source);
+  } catch (move_error const&) {
+  }
+  REQUIRE(target.valueless_by_exception());
+  try {
+    as<int>(target);
+  } catch (panic_exception const& error) {
+    REQUIRE(error.message.find("valueless") != std::string::npos);
+    return;
+  }
+  FAIL("expected panic");
+}
+
 } // namespace tenzir

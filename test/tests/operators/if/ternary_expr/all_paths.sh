@@ -11,9 +11,9 @@ run_case() {
   case_file="$3"
   printf '=== %s: %s ===\n' "$mode" "$name"
   if [ "$mode" = "eager" ]; then
-    sh -c "TENZIR_EXEC__DUMP_DIAGNOSTICS=false TENZIR_EVAL_DISABLE_SHORT_CIRCUITING=1 $TENZIR_BINARY --bare-mode --console-verbosity=warning --multi -f \"$case_file\"" 2>/dev/null
+    TENZIR_EXEC__DUMP_DIAGNOSTICS=false TENZIR_EVAL_DISABLE_SHORT_CIRCUITING=1 run-command "$TENZIR_BINARY" --bare-mode --console-verbosity=warning --multi -f "$case_file" 2>/dev/null
   else
-    sh -c "TENZIR_EXEC__DUMP_DIAGNOSTICS=false $TENZIR_BINARY --bare-mode --console-verbosity=warning --multi -f \"$case_file\"" 2>/dev/null
+    TENZIR_EXEC__DUMP_DIAGNOSTICS=false run-command "$TENZIR_BINARY" --bare-mode --console-verbosity=warning --multi -f "$case_file" 2>/dev/null
   fi
 }
 
