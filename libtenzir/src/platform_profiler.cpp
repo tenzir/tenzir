@@ -8,12 +8,18 @@
 #include <tenzir/controller/api_support.hpp>
 #include <tenzir/controller/generated/api.hpp>
 #include <tenzir/controller/http_transport.hpp>
+#include <tenzir/detail/coding.hpp>
+#include <tenzir/detail/diagnostic_source.hpp>
 #include <tenzir/detail/scope_guard.hpp>
+#include <tenzir/hash/sha.hpp>
 #include <tenzir/logger.hpp>
 #include <tenzir/os.hpp>
 #include <tenzir/platform_profiler.hpp>
+#include <tenzir/source.hpp>
+#include <tenzir/source_frame.hpp>
 #include <tenzir/time.hpp>
 #include <tenzir/tunnel/platform.hpp>
+#include <tenzir/unicode.hpp>
 #include <tenzir/uuid.hpp>
 #include <tenzir/variant.hpp>
 
@@ -150,6 +156,20 @@ auto seconds_of(duration value) -> double {
   return std::chrono::duration<double>{std::max(value, duration{})}.count();
 }
 
+auto truncate_rendered(std::string& text, size_t budget) -> void {
+  if (text.size() <= budget) {
+    return;
+  }
+  constexpr auto ellipsis = std::string_view{"…"};
+  auto clipped = std::string{};
+  if (budget >= ellipsis.size()) {
+    auto prefix = std::string_view{text}.substr(0, budget - ellipsis.size());
+    prefix.remove_suffix(unicode::count_trailing_partial_utf8(prefix));
+    clipped.assign(prefix).append(ellipsis);
+  }
+  text.swap(clipped);
+}
+
 auto note_kind(diagnostic_note_kind value) -> std::string {
   switch (value) {
     case diagnostic_note_kind::note:
@@ -162,6 +182,36 @@ auto note_kind(diagnostic_note_kind value) -> std::string {
       return "docs";
   }
   TENZIR_UNREACHABLE();
+}
+
+// A call-site ID is local to its SourceMap. Walk each ordered chain including
+// all annotation labels, even when some locations cannot be recorded.
+using DiagnosticFingerprint = sha256::result_type;
+
+auto diagnostic_fingerprint(diagnostic const& value, SourceMap const& sources)
+  -> DiagnosticFingerprint {
+  auto hash = sha256{};
+  hash_append(hash, value.severity, value.message, value.notes,
+              value.annotations.size());
+  for (auto const& annotation : value.annotations) {
+    auto where = annotation.source;
+    hash_append(hash, annotation.primary, annotation.text, bool(where));
+    while (where) {
+      auto source = sources.source(where.source_index);
+      hash_append(hash, where.begin, where.end, bool(source));
+      if (source) {
+        hash.add(source->fingerprint());
+      }
+      auto const call = sources.call_site(where.callsite_index);
+      hash_append(hash, bool(call));
+      // Registered parents always precede their children.
+      if (not call || call->callsite_index >= where.callsite_index) {
+        break;
+      }
+      where = *call;
+    }
+  }
+  return hash.finish();
 }
 
 /// Sends the batches of one reporter, bounded and best effort.
@@ -755,19 +805,6 @@ auto take(std::deque<T>& pending, Draft& draft, Atomic<uint64_t>& dropped)
     });
 }
 
-template <class T>
-auto take(std::map<std::string, T>& pending, Draft& draft,
-          Atomic<uint64_t>& dropped) -> bool {
-  return take(
-    pending, draft, dropped,
-    [](std::map<std::string, T>& entries) -> T& {
-      return entries.begin()->second;
-    },
-    [](std::map<std::string, T>& entries) {
-      entries.erase(entries.begin());
-    });
-}
-
 /// What one run recorded that no batch has taken yet, and the counters that
 /// its samples are the differences of.
 class RunReport {
@@ -825,26 +862,33 @@ public:
     }
   }
 
-  /// Folds `sample` into the pending one with the same fingerprint, if any.
-  auto diagnostic(DiagnosticSample sample, Atomic<uint64_t>& dropped) const
-    -> void {
+  auto repeat(DiagnosticFingerprint const& fingerprint, time now) const
+    -> bool {
     auto lock = std::scoped_lock{mutex};
-    auto found = diagnostics.find(sample.fingerprint);
+    auto it = diagnostics.find(fingerprint);
+    if (it == diagnostics.end()) {
+      return false;
+    }
+    add_occurrences(it->second, now, now, 1);
+    return true;
+  }
+
+  /// If another thread recorded the same diagnostic while this one rendered,
+  /// fold the two samples. If the run is full, the caller can drain and retry.
+  auto diagnostic(DiagnosticSample& sample,
+                  DiagnosticFingerprint const& fingerprint) const -> bool {
+    auto lock = std::scoped_lock{mutex};
+    auto found = diagnostics.find(fingerprint);
     if (found != diagnostics.end()) {
-      auto& pending = found->second;
-      pending.first_seen = std::min(pending.first_seen, sample.first_seen);
-      pending.last_seen = std::max(pending.last_seen, sample.last_seen);
-      pending.occurrences = count<TelemetrySmallCount>(
-        std::min(pending.occurrences.value() + sample.occurrences.value(),
-                 int64_t{4'294'967'295}));
-      return;
+      add_occurrences(found->second, sample.first_seen, sample.last_seen,
+                      sample.occurrences.value());
+      return true;
     }
     if (diagnostics.size() >= max_pending_diagnostics) {
-      dropped.fetch_add(1, std::memory_order_relaxed);
-      return;
+      return false;
     }
-    auto fingerprint = sample.fingerprint;
-    diagnostics.emplace(std::move(fingerprint), std::move(sample));
+    diagnostics.emplace(fingerprint, std::move(sample));
+    return true;
   }
 
   auto transition(RunTransition value, Atomic<uint64_t>& dropped) const
@@ -874,7 +918,14 @@ public:
     auto lock = std::scoped_lock{mutex};
     return tenzir::take(transitions, draft, dropped)
            and tenzir::take(samples, draft, dropped)
-           and tenzir::take(diagnostics, draft, dropped);
+           and tenzir::take(
+             diagnostics, draft, dropped,
+             [](auto& entries) -> DiagnosticSample& {
+               return entries.begin()->second;
+             },
+             [](auto& entries) {
+               entries.erase(entries.begin());
+             });
   }
 
   PipelineId const id;
@@ -884,6 +935,14 @@ public:
   mutable Atomic<bool> closed{false};
 
 private:
+  static auto add_occurrences(DiagnosticSample& pending, time first, time last,
+                              int64_t occurrences) -> void {
+    pending.first_seen = std::min(pending.first_seen, first);
+    pending.last_seen = std::max(pending.last_seen, last);
+    pending.occurrences = count<TelemetrySmallCount>(
+      std::min(pending.occurrences.value() + occurrences, int64_t{UINT32_MAX}));
+  }
+
   /// What one connector moves under one label set.
   struct MeteredFlow {
     std::string connector;
@@ -953,7 +1012,7 @@ private:
   mutable std::mutex mutex;
   // Guarded by `mutex`.
   mutable std::deque<PipelineSample> samples;
-  mutable std::map<std::string, DiagnosticSample> diagnostics;
+  mutable std::map<DiagnosticFingerprint, DiagnosticSample> diagnostics;
   mutable std::deque<RunTransition> transitions;
   mutable Option<time> last_sample;
   /// The value of every counter at the previous sample.
@@ -1007,6 +1066,19 @@ public:
     urgent.store(true, std::memory_order_release);
   }
 
+  auto diagnostic(RunReport const& run, DiagnosticSample sample,
+                  DiagnosticFingerprint const& fingerprint) const -> void {
+    while (not run.diagnostic(sample, fingerprint)) {
+      if (uplink.full()) {
+        uplink.dropped.fetch_add(1, std::memory_order_relaxed);
+        return;
+      }
+      // A burst can fill the run between ticks. Queue its batches now while
+      // there is room. HTTP delivery remains on the sender.
+      prepare();
+    }
+  }
+
   auto request(ServedRequest served) const -> void {
     auto const bound
       = std::max(min_pending_requests,
@@ -1031,6 +1103,7 @@ public:
   /// whose last profiler is gone is forgotten once a batch has taken all it
   /// recorded.
   auto prepare() const -> void {
+    auto batch_lock = std::scoped_lock{batch_mutex};
     if (uplink.full()) {
       return;
     }
@@ -1136,7 +1209,10 @@ public:
               auto delay = std::min(due - now, duration{batch_loop_tick});
               co_await folly::coro::sleep(
                 std::chrono::duration_cast<folly::HighResDuration>(delay));
-              record_process_sample();
+              {
+                auto lock = std::scoped_lock{batch_mutex};
+                record_process_sample();
+              }
               // An error goes out at the next tick, so at most one batch a
               // tick goes out early, however often a run fails.
               if (urgent.exchange(false, std::memory_order_acq_rel)) {
@@ -1208,6 +1284,9 @@ private:
       count<TelemetryCount>(static_cast<uint64_t>(uptime.count()))};
   }
 
+  // Protects the batch cursor and process samples when a producer drains a
+  // full run concurrently with the timer.
+  mutable std::mutex batch_mutex;
   // The system that tells what the process uses, where there is one.
   std::unique_ptr<os> host = os::make();
   // Only `record_process_sample` uses it, which runs one at a time.
@@ -1227,8 +1306,11 @@ private:
 
 class PlatformProfiler::State {
 public:
-  State(PlatformReporter reporter, Arc<RunReport> report)
-    : reporter{std::move(reporter)}, report{std::move(report)} {
+  State(PlatformReporter reporter, Arc<RunReport> report,
+        Option<std::string> source_commit)
+    : reporter{std::move(reporter)},
+      report{std::move(report)},
+      source_commit{std::move(source_commit)} {
   }
 
   ~State() {
@@ -1242,6 +1324,7 @@ public:
 
   PlatformReporter reporter;
   Arc<RunReport> report;
+  Option<std::string> source_commit;
 };
 
 PlatformReporter::PlatformReporter(PlatformConnection connection)
@@ -1275,12 +1358,14 @@ auto PlatformReporter::run(StopFlag stop) const -> Task<void> {
 }
 
 PlatformProfiler::PlatformProfiler(PlatformReporter const& reporter,
-                                   std::string pipeline_id, uint64_t run)
+                                   std::string pipeline_id, uint64_t run,
+                                   Option<std::string> source_commit)
   : state_{std::in_place, reporter,
            Arc<RunReport>{std::in_place,
                           PipelineId::make(std::move(pipeline_id))
                             .expect("validated pipeline ID"),
-                          count<TelemetryCount>(run)}} {
+                          count<TelemetryCount>(run)},
+           std::move(source_commit)} {
   reporter.state_->add(state_->report);
 }
 
@@ -1293,35 +1378,39 @@ auto PlatformProfiler::diagnostic(tenzir::diagnostic const& value,
     return;
   }
   auto now = time::clock::now();
+  auto const fingerprint = diagnostic_fingerprint(value, sources);
+  if (state_->report->repeat(fingerprint, now)) {
+    if (value.severity == tenzir::severity::error) {
+      state_->reporter.state_->urge();
+    }
+    return;
+  }
   // With the call sites of a user-defined operator, so that the text says
   // where the pipeline called it, as `tenzir` prints it.
   auto enriched = sources.enrich(value);
-  auto stream = std::ostringstream{};
-  make_diagnostic_printer(sources, color_diagnostics::no, stream)
-    ->emit(enriched);
-  auto rendered = std::move(stream).str();
   auto notes = std::vector<PushTelemetryPayloadDiagnosticsNotes>{};
   auto annotations = std::vector<PushTelemetryPayloadDiagnosticsAnnotations>{};
-  auto size = rendered.size() + value.message.size();
+  auto detail_bytes = value.message.size();
   for (auto const& note : value.notes) {
-    size += note.message.size();
+    detail_bytes += note.message.size();
     notes.emplace_back(note_kind(note.kind), note.message);
   }
   for (auto const& annotation : enriched.annotations) {
-    // Offsets inside a user-defined operator point into its body rather than
-    // into the definition, so of those only the trace of its calls counts.
-    if (not annotation.source or annotation.source.callsite_index != 0) {
+    if (not sources.in_pipeline(in_own_frame(annotation.source, sources))) {
       continue;
     }
-    size += annotation.text.size();
+    detail_bytes += annotation.text.size();
     annotations.emplace_back(annotation.primary, annotation.text,
                              count<TelemetryCount>(annotation.source.begin),
                              count<TelemetryCount>(annotation.source.end));
   }
-  if (size > max_diagnostic_bytes) {
+  if (detail_bytes > max_diagnostic_bytes) {
     dropped.fetch_add(1, std::memory_order_relaxed);
     return;
   }
+  auto const budget = max_diagnostic_bytes - detail_bytes;
+  auto rendered = detail::render_diagnostic_prefix(std::move(enriched), sources,
+                                                   budget + 1);
   auto severity
     = value.severity == tenzir::severity::error     ? TelemetrySeverity::error
       : value.severity == tenzir::severity::warning ? TelemetrySeverity::warning
@@ -1332,7 +1421,7 @@ auto PlatformProfiler::diagnostic(tenzir::diagnostic const& value,
                                  now,
                                  now,
                                  count<TelemetrySmallCount>(1),
-                                 {},
+                                 detail::hexify(fingerprint),
                                  severity,
                                  value.message,
                                  std::move(rendered),
@@ -1340,11 +1429,17 @@ auto PlatformProfiler::diagnostic(tenzir::diagnostic const& value,
                                  std::move(annotations),
                                  None{},
                                  None{}};
-  // Hash structured content without interval timestamps or occurrence count.
-  sample.fingerprint = fmt::format(
-    "{:016x}", tenzir::hash(sample.severity, sample.message, sample.rendered,
-                            sample.notes, sample.annotations));
-  state_->report->diagnostic(std::move(sample), dropped);
+  if (state_->source_commit) {
+    sample.recorded_source = detail::recorded_diagnostic_source(
+      value, sources, *state_->source_commit);
+  } else {
+    sample.source_context = detail::diagnostic_excerpts(value, sources);
+  }
+  // A long line in the terminal rendering must not displace its warning or
+  // its structured marks. The file digest covers even the undisplayed text.
+  truncate_rendered(sample.rendered, budget);
+  state_->reporter.state_->diagnostic(*state_->report, std::move(sample),
+                                      fingerprint);
   if (severity == TelemetrySeverity::error) {
     state_->reporter.state_->urge();
   }
@@ -1354,6 +1449,17 @@ auto PlatformProfiler::sample(
   Option<PipelineResources> resources,
   Option<std::vector<MeterSnapshotEntry>> meters) const -> void {
   state_->report->sample(std::move(resources), meters);
+}
+
+auto PlatformProfiler::render_failure(tenzir::diagnostic value,
+                                      SourceMap const& sources) -> std::string {
+  auto text = detail::render_diagnostic_prefix(
+    sources.enrich(std::move(value)), sources, max_diagnostic_bytes + 1);
+  truncate_rendered(text, max_diagnostic_bytes);
+  while (text.ends_with('\n')) {
+    text.pop_back();
+  }
+  return text;
 }
 
 auto PlatformProfiler::transition(std::string state,

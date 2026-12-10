@@ -113,7 +113,7 @@ public:
   static constexpr auto max_pending_samples = std::size_t{64};
 
   PlatformProfiler(PlatformReporter const& reporter, std::string pipeline_id,
-                   uint64_t run);
+                   uint64_t run, Option<std::string> source_commit = None{});
 
   auto diagnostic(tenzir::diagnostic const& value,
                   SourceMap const& sources) const -> void;
@@ -128,6 +128,9 @@ public:
   auto sample(Option<PipelineResources> resources = None{},
               Option<std::vector<MeterSnapshotEntry>> meters = None{}) const
     -> void;
+  /// Renders the first error within the size that a failed transition carries.
+  static auto render_failure(tenzir::diagnostic value, SourceMap const& sources)
+    -> std::string;
   auto transition(std::string state, Option<std::string> error = {}) const
     -> void;
 

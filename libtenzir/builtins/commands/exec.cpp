@@ -169,7 +169,7 @@ auto exec_command(const invocation& inv, caf::actor_system& sys) -> bool {
   auto source
     = Source::new_source(std::move(content), std::move(filename), false);
   auto source_map = SourceMap{};
-  source_map.add_source(source);
+  source_map.set_pipeline(source);
   if (cfg.dump_diagnostics) {
     auto collector = collecting_diagnostic_handler{};
     auto result

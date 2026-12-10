@@ -339,6 +339,8 @@ struct package final {
   /// const-evaluated into value entities (the `let` namespace) when the
   /// package is loaded.
   std::string lets;
+  /// The file defining these bindings when loaded from a workspace.
+  Option<std::string> lets_origin;
 
   // Packages are kept in the library without a `config`. When installing a
   // package, both the package definition and a config must be available.
