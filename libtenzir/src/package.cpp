@@ -1101,7 +1101,7 @@ auto tql_files_in(package_files const& files, std::string_view dir,
 } // namespace
 
 auto read_package_files(std::filesystem::path const& dir,
-                        diagnostic_handler& dh, bool only_entities)
+                        diagnostic_handler& dh, PackageContents contents)
   -> failure_or<package_files> {
   auto result = package_files{};
   auto had_errors = false;
@@ -1173,7 +1173,7 @@ auto read_package_files(std::filesystem::path const& dir,
     }
     return {};
   };
-  if (not only_entities) {
+  if (contents != PackageContents::entities) {
     TRY(read_tql("pipelines", true));
   }
   TRY(read_tql("operators", true));
@@ -1185,14 +1185,14 @@ auto read_package_files(std::filesystem::path const& dir,
 }
 
 auto package::load(const std::filesystem::path& dir, diagnostic_handler& dh,
-                   bool only_entities) -> failure_or<package> {
-  TRY(auto files, read_package_files(dir, dh, only_entities));
-  return load(files, dir.string(), dir.filename().string(), dh, only_entities);
+                   PackageContents contents) -> failure_or<package> {
+  TRY(auto files, read_package_files(dir, dh, contents));
+  return load(files, dir.string(), dir.filename().string(), dh, contents);
 }
 
 auto package::load(package_files const& files, std::string_view origin,
                    std::string_view default_id, diagnostic_handler& dh,
-                   bool only_entities) -> failure_or<package> {
+                   PackageContents contents) -> failure_or<package> {
   bool had_errors = false;
   // Diagnostics name a file by where the package comes from.
   auto file_name = [&](std::string_view path) {
@@ -1228,7 +1228,48 @@ auto package::load(package_files const& files, std::string_view origin,
     }
     package_record.emplace(std::string{"id"}, data{std::string{default_id}});
   }
-  if (only_entities) {
+  if (contents == PackageContents::deployment) {
+    // A deployment runs the pipelines and contexts of its configuration, not
+    // those of its packages.
+    if (package_record.contains("pipelines")
+        or package_record.contains("contexts")
+        or not tql_files_in(files, "pipelines", true).empty()) {
+      diagnostic::error("a package in a configuration may not contain "
+                        "pipelines or contexts")
+        .note("in {}", origin)
+        .emit(dh);
+      had_errors = true;
+    }
+    if (package_record.contains("config") or files.contains("config.yaml")) {
+      diagnostic::error("a package in a configuration may not contain a "
+                        "`config.yaml` or a `config` key")
+        .note("in {}", origin)
+        .emit(dh);
+      had_errors = true;
+    }
+    // Its operators come from `operators/` and its constants from
+    // `constants.tql`, never from its manifest.
+    if (package_record.contains("operators")) {
+      diagnostic::error("a package in a configuration may not define "
+                        "operators in its `package.yaml`")
+        .note("in {}", origin)
+        .hint("put each operator in a file in `operators/` instead")
+        .emit(dh);
+      had_errors = true;
+    }
+    if (package_record.contains("lets")) {
+      diagnostic::error("a package in a configuration may not define "
+                        "constants in its `package.yaml`")
+        .note("in {}", origin)
+        .hint("put the constants in `constants.tql` instead")
+        .emit(dh);
+      had_errors = true;
+    }
+    if (had_errors) {
+      return failure::promise();
+    }
+  }
+  if (contents != PackageContents::full) {
     package_record.erase("pipelines");
     package_record.erase("contexts");
   }
@@ -1272,7 +1313,7 @@ auto package::load(package_files const& files, std::string_view origin,
       parsed_package->config = std::move(*parsed_config);
     }
   }
-  if (not only_entities) {
+  if (contents == PackageContents::full) {
     for (auto [relative, content] : tql_files_in(files, "pipelines", true)) {
       auto file = file_name(fmt::format("pipelines/{}", relative));
       if (auto pipeline

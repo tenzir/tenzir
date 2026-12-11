@@ -141,7 +141,7 @@ auto installed_packages(diagnostic_handler& dh, caf::actor_system& sys)
           .emit(dh);
         had_errors = true;
       }
-      auto pkg = package::load(base_dir, dh, true);
+      auto pkg = package::load(base_dir, dh, PackageContents::entities);
       if (not pkg) {
         had_errors = true;
         continue;
@@ -151,7 +151,7 @@ auto installed_packages(diagnostic_handler& dh, caf::actor_system& sys)
       continue;
     }
     auto try_process_package = [&](const std::filesystem::path& pkg_dir) {
-      auto pkg = package::load(pkg_dir, dh, true);
+      auto pkg = package::load(pkg_dir, dh, PackageContents::entities);
       if (not pkg) {
         had_errors = true;
         return true;

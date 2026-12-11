@@ -49,16 +49,15 @@ auto workspace_dependencies(data const& manifest, std::string_view origin,
 /// it. Its manifest may say its `id`, but not another one. A local package is
 /// named by its directory, which another one could otherwise claim as well, and
 /// a locked package by its entry in the lock. `origin` names where the files
-/// come from in diagnostics. With `only_entities`, the package's pipelines and
-/// contexts are not read.
+/// come from in diagnostics. `contents` says what it takes from the package.
 auto load_workspace_package(package_files const& files, std::string_view origin,
                             std::string_view id, diagnostic_handler& dh,
-                            bool only_entities) -> failure_or<package>;
+                            PackageContents contents) -> failure_or<package>;
 
 /// Loads the package in `dir` of a workspace, as above.
 auto load_workspace_package(std::filesystem::path const& dir,
                             std::string_view id, diagnostic_handler& dh,
-                            bool only_entities) -> failure_or<package>;
+                            PackageContents contents) -> failure_or<package>;
 
 /// Adds the `packages` of a workspace to `reg`, each seeing only itself and
 /// what it lists, and returns what the workspace's pipelines may name of them:

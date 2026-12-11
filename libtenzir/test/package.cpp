@@ -33,7 +33,7 @@ namespace {
 /// The package made of `files`, with `id` as its id.
 auto load(package_files files, std::string_view id) -> package {
   auto dh = null_diagnostic_handler{};
-  auto loaded = package::load(files, id, id, dh, true);
+  auto loaded = package::load(files, id, id, dh, PackageContents::entities);
   REQUIRE(loaded);
   return std::move(*loaded);
 }
@@ -91,7 +91,8 @@ TEST("a package loads from its files") {
     {"constants.tql", "let $base = 21"},
   };
   auto dh = collecting_diagnostic_handler{};
-  auto loaded = package::load(files, "packages/files", "files", dh, false);
+  auto loaded = package::load(files, "packages/files", "files", dh,
+                              PackageContents::full);
   REQUIRE(loaded);
   CHECK(std::move(dh).collect().empty());
   // The id comes from where the files are when the manifest has none.
@@ -102,7 +103,8 @@ TEST("a package loads from its files") {
   CHECK(loaded->pipelines.contains("run"));
   CHECK_EQUAL(loaded->lets, "let $base = 21");
   // Only entities: the pipelines stay out.
-  auto entities = package::load(files, "packages/files", "files", dh, true);
+  auto entities = package::load(files, "packages/files", "files", dh,
+                                PackageContents::entities);
   REQUIRE(entities);
   CHECK(entities->pipelines.empty());
   CHECK_EQUAL(entities->operators.size(), size_t{1});
@@ -120,7 +122,8 @@ TEST("a package declares its version and what it uses") {
                      "  any: {}\n"},
   };
   auto dh = collecting_diagnostic_handler{};
-  auto loaded = package::load(files, "packages/acme", "acme", dh, true);
+  auto loaded = package::load(files, "packages/acme", "acme", dh,
+                              PackageContents::entities);
   REQUIRE(loaded);
   CHECK(std::move(dh).collect().empty());
   CHECK_EQUAL(loaded->version, Option<std::string>{"1.2.0"});
@@ -152,7 +155,8 @@ TEST("a package may name what catalogs filter it by") {
        }) {
     auto files = package_files{{"package.yaml", manifest}};
     auto dh = collecting_diagnostic_handler{};
-    CHECK(package::load(files, "packages/acme", "acme", dh, true));
+    CHECK(package::load(files, "packages/acme", "acme", dh,
+                        PackageContents::entities));
     CHECK(std::move(dh).collect().empty());
   }
 }
@@ -161,7 +165,8 @@ TEST("a package states the oldest Tenzir that loads it") {
   auto load_with = [](std::string const& rest) {
     auto files = package_files{{"package.yaml", "name: A\n" + rest}};
     auto dh = collecting_diagnostic_handler{};
-    auto loaded = package::load(files, "packages/acme", "acme", dh, true);
+    auto loaded = package::load(files, "packages/acme", "acme", dh,
+                                PackageContents::entities);
     auto messages = std::vector<std::string>{};
     for (auto const& diagnostic : std::move(dh).collect()) {
       messages.push_back(diagnostic.message);
@@ -242,6 +247,66 @@ TEST("a package states the oldest Tenzir that loads it") {
   }
 }
 
+TEST("a deployment takes a package's operators and constants from its files") {
+  auto load_as = [](package_files files, PackageContents contents) {
+    auto dh = null_diagnostic_handler{};
+    auto loaded = package::load(files, "packages/acme", "acme", dh, contents);
+    REQUIRE(loaded);
+    return std::move(*loaded);
+  };
+  auto files = package_files{
+    {"package.yaml", "name: A\n"},
+    {"operators/good.tql", "where true\n"},
+    {"constants.tql", "let $x = 1\n"},
+  };
+  auto deployed = load_as(files, PackageContents::deployment);
+  CHECK_EQUAL(deployed.operators.size(), size_t{1});
+  CHECK_EQUAL(deployed.lets, "let $x = 1\n");
+  // The node still takes them from the manifest.
+  auto manifest = package_files{
+    {"package.yaml", "name: A\n"
+                     "operators:\n  good:\n    definition: where true\n"
+                     "lets: \"let $x = 1\"\n"},
+  };
+  auto installed = load_as(manifest, PackageContents::full);
+  CHECK_EQUAL(installed.operators.size(), size_t{1});
+  CHECK_EQUAL(installed.lets, "let $x = 1");
+}
+
+TEST("a deployment refuses a package with pipelines, contexts, config, or "
+     "entities in its manifest") {
+  for (auto const& [files, why] :
+       std::vector<std::pair<package_files, std::string_view>>{
+         {{{"package.yaml", "name: A\n"},
+           {"pipelines/run.tql", "from {x: 1} | discard"}},
+          "pipelines or contexts"},
+         {{{"package.yaml", "name: A\npipelines:\n  run:\n    definition: "
+                            "pass\n"}},
+          "pipelines or contexts"},
+         {{{"package.yaml", "name: A\ncontexts:\n  c:\n    type: "
+                            "lookup-table\n"}},
+          "pipelines or contexts"},
+         {{{"package.yaml", "name: A\n"}, {"config.yaml", "inputs: {}\n"}},
+          "`config.yaml` or a `config` key"},
+         {{{"package.yaml", "name: A\nconfig:\n  inputs: {}\n"}},
+          "`config.yaml` or a `config` key"},
+         {{{"package.yaml", "name: A\noperators:\n  good:\n    "
+                            "definition: where true\n"}},
+          "operators in its `package.yaml`"},
+         {{{"package.yaml", "name: A\nlets: \"let $x = 1\"\n"}},
+          "constants in its `package.yaml`"},
+       }) {
+    auto dh = collecting_diagnostic_handler{};
+    CHECK(not package::load(files, "packages/acme", "acme", dh,
+                            PackageContents::deployment));
+    auto messages = std::vector<std::string>{};
+    for (auto const& diagnostic : std::move(dh).collect()) {
+      messages.push_back(diagnostic.message);
+    }
+    CHECK(mentions(messages, why));
+  }
+}
+
 TEST("a package's dependencies must be well-formed") {
   for (auto manifest : {
          "name: A\ndependencies: [base]\n",
@@ -251,7 +316,8 @@ TEST("a package's dependencies must be well-formed") {
        }) {
     auto files = package_files{{"package.yaml", manifest}};
     auto dh = collecting_diagnostic_handler{};
-    CHECK(not package::load(files, "packages/acme", "acme", dh, true));
+    CHECK(not package::load(files, "packages/acme", "acme", dh,
+                            PackageContents::entities));
   }
 }
 
@@ -261,25 +327,29 @@ TEST("a package's id is a name code can call it by") {
     auto dh = collecting_diagnostic_handler{};
     auto named = package_files{
       {"package.yaml", fmt::format("id: \"{}\"\nname: A\n", id)}};
-    CHECK(not package::load(named, "packages/acme", "acme", dh, true));
+    CHECK(not package::load(named, "packages/acme", "acme", dh,
+                            PackageContents::entities));
     auto used = package_files{
       {"package.yaml",
        fmt::format("name: A\ndependencies:\n  \"{}\": \"^1\"\n", id)}};
-    CHECK(not package::load(used, "packages/acme", "acme", dh, true));
+    CHECK(not package::load(used, "packages/acme", "acme", dh,
+                            PackageContents::entities));
   }
   // Ids that only contain one are fine, and so is a hyphen.
   for (auto id : {"iff", "self_", "_x", "my-pkg"}) {
     auto dh = collecting_diagnostic_handler{};
     auto named = package_files{
       {"package.yaml", fmt::format("id: \"{}\"\nname: A\n", id)}};
-    CHECK(package::load(named, "packages/acme", "acme", dh, true));
+    CHECK(package::load(named, "packages/acme", "acme", dh,
+                        PackageContents::entities));
   }
 }
 
 TEST("a package needs its manifest") {
   auto files = package_files{{"operators/double.tql", "x = x * 2"}};
   auto dh = collecting_diagnostic_handler{};
-  CHECK(not package::load(files, "packages/files", "files", dh, true));
+  CHECK(not package::load(files, "packages/files", "files", dh,
+                          PackageContents::entities));
   auto diagnostics = std::move(dh).collect();
   REQUIRE(not diagnostics.empty());
   CHECK_EQUAL(diagnostics.front().message, "package.yaml does not exist");
@@ -288,7 +358,7 @@ TEST("a package needs its manifest") {
 TEST("packages refer to each other in any order") {
   auto load = [](package_files files, std::string_view id) {
     auto dh = null_diagnostic_handler{};
-    auto loaded = package::load(files, id, id, dh, true);
+    auto loaded = package::load(files, id, id, dh, PackageContents::entities);
     REQUIRE(loaded);
     return std::move(*loaded);
   };
@@ -533,7 +603,8 @@ TEST("a dependency's version and revision are checked") {
        }) {
     auto files = package_files{{"package.yaml", manifest}};
     auto dh = collecting_diagnostic_handler{};
-    CHECK(not package::load(files, "packages/acme", "acme", dh, true));
+    CHECK(not package::load(files, "packages/acme", "acme", dh,
+                            PackageContents::entities));
     auto diagnostics = std::move(dh).collect();
     REQUIRE(not diagnostics.empty());
     auto hinted = std::ranges::any_of(diagnostics, [](diagnostic const& d) {
@@ -546,7 +617,8 @@ TEST("a dependency's version and revision are checked") {
   auto files = package_files{
     {"package.yaml", "name: A\ndependencies:\n  base: {rev: \"3f2a\"}\n"}};
   auto dh = collecting_diagnostic_handler{};
-  CHECK(not package::load(files, "packages/acme", "acme", dh, true));
+  CHECK(not package::load(files, "packages/acme", "acme", dh,
+                          PackageContents::entities));
 }
 
 } // namespace tenzir

@@ -216,10 +216,9 @@ auto local_package_directories(std::filesystem::path const& root,
 /// rather than leaving it out as `package::load` does.
 auto load_whole(package_files const& files, std::string_view origin,
                 std::string_view default_id, diagnostic_handler& dh,
-                bool only_entities) -> failure_or<package> {
+                PackageContents contents) -> failure_or<package> {
   auto tracking = ErrorTracking{dh};
-  auto loaded
-    = package::load(files, origin, default_id, tracking, only_entities);
+  auto loaded = package::load(files, origin, default_id, tracking, contents);
   if (not loaded or tracking.erred()) {
     return failure::promise();
   }
@@ -308,8 +307,8 @@ auto workspace_dependencies(data const& manifest, std::string_view origin,
 
 auto load_workspace_package(package_files const& files, std::string_view origin,
                             std::string_view id, diagnostic_handler& dh,
-                            bool only_entities) -> failure_or<package> {
-  TRY(auto loaded, load_whole(files, origin, id, dh, only_entities));
+                            PackageContents contents) -> failure_or<package> {
+  TRY(auto loaded, load_whole(files, origin, id, dh, contents));
   if (loaded.id != id) {
     diagnostic::error("the package says its id is `{}`, but it is `{}` here",
                       loaded.id, id)
@@ -322,9 +321,9 @@ auto load_workspace_package(package_files const& files, std::string_view origin,
 
 auto load_workspace_package(std::filesystem::path const& dir,
                             std::string_view id, diagnostic_handler& dh,
-                            bool only_entities) -> failure_or<package> {
-  TRY(auto files, read_package_files(dir, dh, only_entities));
-  return load_workspace_package(files, dir.string(), id, dh, only_entities);
+                            PackageContents contents) -> failure_or<package> {
+  TRY(auto files, read_package_files(dir, dh, contents));
+  return load_workspace_package(files, dir.string(), id, dh, contents);
 }
 
 auto add_workspace_packages(registry& reg,
@@ -396,9 +395,9 @@ auto load_workspace(std::filesystem::path const& root, diagnostic_handler& dh)
     if (dir.filename().empty()) {
       dir = dir.parent_path();
     }
-    TRY(auto files, read_package_files(dir, dh, /*only_entities=*/true));
+    TRY(auto files, read_package_files(dir, dh, PackageContents::entities));
     TRY(auto self, load_whole(files, dir.string(), dir.filename().string(), dh,
-                              /*only_entities=*/true));
+                              PackageContents::entities));
     result.dependencies = self.dependencies;
     result.dependencies.emplace(self.id, PackageDependency{});
     result.packages.push_back(std::move(self));
@@ -409,7 +408,7 @@ auto load_workspace(std::filesystem::path const& root, diagnostic_handler& dh)
     TRY(auto locals, local_package_directories(root, dh));
     for (auto const& dir : locals) {
       TRY(auto local, load_workspace_package(dir, dir.filename().string(), dh,
-                                             /*only_entities=*/true));
+                                             PackageContents::entities));
       result.packages.push_back(std::move(local));
     }
   }
@@ -447,8 +446,8 @@ auto load_workspace(std::filesystem::path const& root, diagnostic_handler& dh)
         .emit(dh);
       return failure::promise();
     }
-    TRY(auto fetched, load_workspace_package(dir, entry.id, dh,
-                                             /*only_entities=*/true));
+    TRY(auto fetched,
+        load_workspace_package(dir, entry.id, dh, PackageContents::entities));
     result.packages.push_back(std::move(fetched));
   }
   TRY(require_loaded(result, root, dh));
