@@ -297,10 +297,23 @@ auto parse_package_dependencies(data_view const& data)
 /// separating the components, such as `operators/ingest.tql`.
 using package_files = std::map<std::string, std::string, std::less<>>;
 
-/// Reads the files of the package in `dir` that `package::load` looks at:
-/// with `only_entities`, not those of its pipelines and contexts.
+/// What `package::load` takes from a package.
+enum class PackageContents {
+  /// All of it, for the node's package manager to install and run.
+  full,
+  /// Only its operators and constants, for compiling pipelines that use it.
+  entities,
+  /// Only its operators and constants, for a deployment that runs a
+  /// configuration with it. Fails if it has pipelines, contexts, a
+  /// `config.yaml`, or a `config` key, or if its `package.yaml` defines
+  /// operators or constants.
+  deployment,
+};
+
+/// Reads the files of the package in `dir` that `package::load` looks at for
+/// `contents`.
 auto read_package_files(std::filesystem::path const& dir,
-                        diagnostic_handler& dh, bool only_entities)
+                        diagnostic_handler& dh, PackageContents contents)
   -> failure_or<package_files>;
 
 struct package final {
@@ -341,14 +354,14 @@ struct package final {
 
   /// Loads the package in `dir`.
   static auto load(const std::filesystem::path& dir, diagnostic_handler& dh,
-                   bool only_entities) -> failure_or<package>;
+                   PackageContents contents) -> failure_or<package>;
 
   /// Loads a package from its files, as they would be in its directory.
   /// `origin` names where they come from in diagnostics, and `default_id` is
   /// the package's id if its `package.yaml` has none.
   static auto load(package_files const& files, std::string_view origin,
                    std::string_view default_id, diagnostic_handler& dh,
-                   bool only_entities) -> failure_or<package>;
+                   PackageContents contents) -> failure_or<package>;
 
   auto to_record() const -> record;
 

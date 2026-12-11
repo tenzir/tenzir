@@ -64,7 +64,8 @@ auto with_acme(std::string body, std::string base, std::string op = "double")
     {"constants.tql", fmt::format("let $base = {}", base)},
   };
   auto dh = collecting_diagnostic_handler{};
-  auto pkg = package::load(files, "packages/acme", "acme", dh, true);
+  auto pkg = package::load(files, "packages/acme", "acme", dh,
+                           PackageContents::entities);
   REQUIRE(pkg);
   auto reg = test::builtin_registry().clone();
   auto packages = std::vector<package>{std::move(*pkg)};
