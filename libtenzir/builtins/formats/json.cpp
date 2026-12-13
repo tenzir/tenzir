@@ -59,6 +59,7 @@
 #include <folly/OperationCancelled.h>
 #include <folly/coro/BoundedQueue.h>
 #include <folly/coro/Collect.h>
+#include <folly/coro/Nothrow.h>
 #include <folly/coro/UnboundedQueue.h>
 #include <folly/executors/GlobalExecutor.h>
 
@@ -2127,10 +2128,10 @@ public:
   auto await_task(diagnostic_handler& dh) const -> Task<Any> override {
     TENZIR_UNUSED(dh);
     if (args_.jobs == 0) {
-      co_await wait_forever();
+      co_await folly::coro::co_nothrow(wait_forever());
       TENZIR_UNREACHABLE();
     }
-    co_return co_await write_output_queue_->dequeue();
+    co_return co_await folly::coro::co_nothrow(write_output_queue_->dequeue());
   }
 
   auto state() -> OperatorState override {

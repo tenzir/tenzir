@@ -36,6 +36,7 @@
 #include <folly/OperationCancelled.h>
 #include <folly/coro/BoundedQueue.h>
 #include <folly/coro/CurrentExecutor.h>
+#include <folly/coro/Nothrow.h>
 
 #include <algorithm>
 #include <chrono>
@@ -1180,7 +1181,10 @@ private:
     // scope is set to null before the driver finishes.
     TENZIR_ASSERT(operator_scope_);
     auto handle = operator_scope_->spawn([this] -> Task<ExplicitAny> {
-      co_return ExplicitAny{co_await base_op().await_task(*this)};
+      // Ordinary completion cancels pending tasks. Propagate cancellation
+      // through the coroutine result to the scope without unwinding the stack.
+      co_return ExplicitAny{
+        co_await folly::coro::co_nothrow(base_op().await_task(*this))};
     });
     driver_.add(
       [handle = std::move(handle)] mutable -> Task<Option<ExplicitAny>> {

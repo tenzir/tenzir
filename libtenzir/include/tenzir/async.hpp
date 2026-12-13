@@ -66,6 +66,7 @@
 #include <caf/binary_deserializer.hpp>
 #include <caf/binary_serializer.hpp>
 #include <folly/Executor.h>
+#include <folly/coro/Nothrow.h>
 #include <folly/executors/IOExecutor.h>
 
 namespace tenzir {
@@ -565,7 +566,7 @@ public:
   /// Return task for sources to await. See file-level docs.
   virtual auto await_task(diagnostic_handler& dh) const -> Task<Any> {
     TENZIR_UNUSED(dh);
-    co_await wait_forever();
+    co_await folly::coro::co_nothrow(wait_forever());
     TENZIR_UNREACHABLE();
   }
 
