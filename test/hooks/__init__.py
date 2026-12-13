@@ -240,3 +240,10 @@ def use_local_tenzir_build(ctx):
 
     if ctx.debug:
         _LOGGER.debug("using Tenzir binaries from %s", bin_dir)
+
+
+@hooks.project_finish
+def stop_shared_services(ctx):
+    from fixtures import _shared
+
+    _shared.stop_services()

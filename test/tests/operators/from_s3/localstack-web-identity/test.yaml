@@ -1,5 +1,7 @@
 suite: localstack-from-s3-web-identity
-fixtures: [localstack]
+fixtures:
+  - localstack:
+      service: s3
 timeout: 120
 skip:
   on:

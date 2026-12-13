@@ -1,7 +1,9 @@
 suite:
   name: to-amazon-sqs-masked
   mode: sequential
-fixtures: [localstack]
+fixtures:
+  - localstack:
+      service: sqs
 timeout: 120
 skip:
   on:
