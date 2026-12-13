@@ -1,5 +1,7 @@
 suite: mysql-fixture
-fixtures: [mysql]
+fixtures:
+  - mysql:
+      tls: false
 timeout: 180
 skip:
   on: fixture-unavailable
