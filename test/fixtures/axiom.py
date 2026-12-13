@@ -6,7 +6,6 @@ import gzip
 import json
 import os
 import shlex
-import threading
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,6 +13,8 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from tenzir_test import FixtureHandle, current_options, fixture
+
+from ._utils import start_http_server
 
 _TOKEN = "xaat-fixture"
 _TRACE_ID = "trace-axiom-123"
@@ -246,8 +247,7 @@ def run() -> FixtureHandle:
     options = current_options("axiom")
     assert isinstance(options, Options)
     server = Server(options)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    thread = start_http_server(server)
     env = {
         "AXIOM_URL": f"http://127.0.0.1:{server.server_port}",
         "AXIOM_TOKEN": _TOKEN,

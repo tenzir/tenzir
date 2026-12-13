@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 
 from tenzir_test import FixtureHandle, fixture
 
+from ._utils import start_http_server
 
 WORKERS_AI_PATH = "/client/v4/accounts/test/ai/run/@cf/cloudflare/clef"
 OPENAI_PATH = "/v1/decisions"
@@ -327,8 +328,7 @@ def run() -> FixtureHandle:
     server = ThreadingHTTPServer(
         ("127.0.0.1", 0), _make_handler(errors, requests, state)
     )
-    worker = threading.Thread(target=server.serve_forever, daemon=True)
-    worker.start()
+    worker = start_http_server(server)
     port = server.server_address[1]
 
     def _assert_test(

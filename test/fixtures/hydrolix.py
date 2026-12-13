@@ -38,6 +38,8 @@ from urllib.parse import urlsplit
 
 from tenzir_test import FixtureHandle, current_options, fixture
 
+from ._utils import start_http_server
+
 _PATH = "/ingest/event"
 
 
@@ -200,8 +202,7 @@ def run() -> FixtureHandle:
     options = current_options("hydrolix")
     assert isinstance(options, Options)
     server = Server(options)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    thread = start_http_server(server)
     env = {"HYDROLIX_URL": f"http://127.0.0.1:{server.server_port}"}
 
     def assert_test(*, assertions: Assertions | dict[str, Any], **_: Any) -> None:
