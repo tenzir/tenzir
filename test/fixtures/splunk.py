@@ -39,7 +39,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from dataclasses import dataclass, field
+from collections.abc import Iterator
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +56,7 @@ from tenzir_test.fixtures.container_runtime import (
     wait_until_ready,
 )
 
+from ._shared import shared_service
 from ._utils import find_free_port
 
 logger = logging.getLogger(__name__)
@@ -64,6 +66,7 @@ SPLUNK_HEC_TOKEN = "abcd1234"
 SPLUNK_PASSWORD = "tenzir123"
 SPLUNK_USER = "admin"
 SPLUNK_INDEX = "main"
+WRITE_INDEX = "tenzir_writes"
 STARTUP_TIMEOUT = 420
 HEALTH_CHECK_INTERVAL = 2
 ASSERTION_TIMEOUT = 60
@@ -79,7 +82,7 @@ class SplunkOptions:
 class SplunkAssertions:
     count: int | None = None
     contains: list[str] = field(default_factory=list)
-    index: str = SPLUNK_INDEX
+    index: str | None = None
     source: str | None = None
     sourcetype: str | None = None
     host: str | None = None
@@ -163,13 +166,9 @@ def _start_splunk(
 
 def _stop_splunk(container: ManagedContainer) -> None:
     logger.info("Stopping Splunk container: %s", container.container_id[:12])
-    result = container.stop()
-    if result.returncode != 0:
-        logger.warning(
-            "Failed to stop Splunk container %s: %s",
-            container.container_id[:12],
-            (result.stderr or result.stdout or "").strip() or "no output",
-        )
+    # The disposable indexes need no flush after the last assertion. Podman
+    # otherwise waits for its entire stop timeout even with rm -f.
+    run_command([container.runtime.binary, "stop", "-t", "0", container.container_id])
     # `-v` also removes the anonymous volumes that the image declares, which
     # would otherwise accumulate with every run.
     result = run_command(
@@ -251,7 +250,7 @@ def _quote_search_value(value: str) -> str:
 def _make_search(assertions: SplunkAssertions) -> str:
     if assertions.search:
         return assertions.search
-    terms = [f"index={_quote_search_value(assertions.index)}"]
+    terms = [f"index={_quote_search_value(assertions.index or SPLUNK_INDEX)}"]
     if assertions.source:
         terms.append(f"source={_quote_search_value(assertions.source)}")
     if assertions.sourcetype:
@@ -432,9 +431,8 @@ def _verify_search(
         time.sleep(ASSERTION_INTERVAL)
 
 
-@fixture(options=SplunkOptions, assertions=SplunkAssertions, tags=("container",))
-def splunk() -> FixtureHandle:
-    opts = current_options("splunk")
+@shared_service
+def _splunk_server() -> Iterator[tuple[int, int, int]]:
     # Prefer Docker: the Splunk image provisions itself with Ansible via
     # sudo, which fails under rootless Podman with "PAM account management
     # error" and kills the container during startup.
@@ -447,34 +445,48 @@ def splunk() -> FixtureHandle:
     hec_port = find_free_port()
     mgmt_port = find_free_port()
     web_port = find_free_port()
-    container: ManagedContainer | None = None
+    container = _start_splunk(
+        runtime,
+        web_port=web_port,
+        hec_port=hec_port,
+        mgmt_port=mgmt_port,
+    )
     try:
-        container = _start_splunk(
-            runtime,
-            web_port=web_port,
-            hec_port=hec_port,
-            mgmt_port=mgmt_port,
-        )
         _wait_for_splunk(container, web_port, hec_port, mgmt_port)
         _verify_v2_export(mgmt_port)
-        if opts.seed_auth_events:
-            _seed_auth_events(hec_port)
-            _verify_search(
-                test=Path("seed_auth_events"),
-                mgmt_port=mgmt_port,
-                assertions=SplunkAssertions(
-                    count=3,
-                    source="tenzir-docs-auth",
-                    sourcetype="_json",
-                    earliest_time="1735689599",
-                    latest_time="1735689780",
-                ),
+        yield web_port, hec_port, mgmt_port
+    finally:
+        _stop_splunk(container)
+
+
+@fixture(options=SplunkOptions, assertions=SplunkAssertions, tags=("container",))
+def splunk() -> FixtureHandle:
+    opts = current_options("splunk")
+    web_port, hec_port, mgmt_port = _splunk_server()
+    if opts.seed_auth_events:
+        _seed_auth_events(hec_port)
+        _verify_search(
+            test=Path("seed_auth_events"),
+            mgmt_port=mgmt_port,
+            assertions=SplunkAssertions(
+                count=3,
+                source="tenzir-docs-auth",
+                sourcetype="_json",
+                earliest_time="1735689599",
+                latest_time="1735689780",
+            ),
+        )
+    else:
+        # Some reader tests aggregate all events in main, including timestamps
+        # also used by the writer tests. Keep writes in a separate index.
+        _urlopen(
+            urllib.request.Request(
+                f"https://127.0.0.1:{mgmt_port}/services/data/indexes",
+                data=urllib.parse.urlencode({"name": WRITE_INDEX}).encode(),
+                headers={"Authorization": _basic_auth_header()},
             )
-    except Exception:
-        if container is not None:
-            _stop_splunk(container)
-        raise
-    assert container is not None
+        )
+    index = SPLUNK_INDEX if opts.seed_auth_events else WRITE_INDEX
 
     def _assert_test(
         *,
@@ -483,26 +495,24 @@ def splunk() -> FixtureHandle:
         **_: Any,
     ) -> None:
         assertion_config = _extract_assertions(assertions)
+        if assertion_config.index is None:
+            assertion_config = replace(assertion_config, index=index)
         _verify_search(
             test=test,
             mgmt_port=mgmt_port,
             assertions=assertion_config,
         )
 
-    def _teardown() -> None:
-        _stop_splunk(container)
-
     return FixtureHandle(
         env={
             "SPLUNK_WEB_URL": f"http://127.0.0.1:{web_port}",
             "SPLUNK_HEC_URL": f"http://127.0.0.1:{hec_port}",
             "SPLUNK_HEC_TOKEN": SPLUNK_HEC_TOKEN,
-            "SPLUNK_INDEX": SPLUNK_INDEX,
+            "SPLUNK_INDEX": index,
             "SPLUNK_MGMT_URL": f"https://127.0.0.1:{mgmt_port}",
             "SPLUNK_ADMIN_USER": SPLUNK_USER,
             "SPLUNK_ADMIN_PASSWORD": SPLUNK_PASSWORD,
             "SPLUNK_AUTHORIZATION": _basic_auth_header(),
         },
-        teardown=_teardown,
         hooks={"assert_test": _assert_test},
     )

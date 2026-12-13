@@ -3,7 +3,7 @@ assertions:
   fixtures:
     splunk:
       count: 1
-      search: 'search index="main" source="tenzir-test-fields" tenant::acme wins::regionals'
+      search: 'search index="tenzir_writes" source="tenzir-test-fields" tenant::acme wins::regionals'
       contains:
         - fields-event
 ---
