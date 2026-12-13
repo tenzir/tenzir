@@ -1,0 +1,5 @@
+from {x: 1}, {x: 2}
+to_amazon_security_lake f"s3://aws-security-data-lake-test/ext/my-source?endpoint_override={env("MOCK_S3_ENDPOINT")}&scheme=http&allow_bucket_creation=true",
+  region="us-east-1",
+  account_id="123456789012",
+  role=null

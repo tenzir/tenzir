@@ -1,0 +1,14 @@
+// ClickHouse ignores the supplied 999 values and computes both columns.
+from {sql: "SELECT count() AS total FROM test_generated"},
+     {sql: "SELECT m, al FROM test_generated WHERE id = 20"}
+each $sql=sql, parallel=1 {
+  from_http f"http://{env("CLICKHOUSE_HOST")}:{env("CLICKHOUSE_HTTP_PORT")}/?wait_end_of_query=1",
+            headers={
+              "X-ClickHouse-User": "default",
+              "X-ClickHouse-Key": env("CLICKHOUSE_PASSWORD"),
+            },
+            body=$sql {
+    read_lines
+  }
+}
+write_lines

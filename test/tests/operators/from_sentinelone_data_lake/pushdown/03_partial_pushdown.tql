@@ -1,0 +1,33 @@
+---
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests:
+        - &request
+          type: LOG
+          query: '(group == 1)'
+          start: "2024-01-01T00:00:00Z"
+          end: "2024-01-02T00:00:00Z"
+        - {<<: *request, query: '((x == 1) or ((y == "a") and (z > 2)))'}
+        - {<<: *request, query: '(x == 1)'}
+        - {<<: *request, query: ''}
+        - {<<: *request, query: ''}
+        - {<<: *request, query: '(x == 1)'}
+        - {<<: *request, query: '(x != 1)'}
+        - {<<: *request, type: 'PQ', query: '| columns __tenzir_column_0 = x, __tenzir_column_1 = y | limit 1600000'}
+        - {<<: *request, query: ''}
+---
+// Only a safe prefix of a conjunction can move. A limit before a projection
+// keeps the projection local. A zero limit needs no request.
+from {}
+each { empty_events | where this["group"] == 1 } | check_empty
+each { empty_events | where (x == 1 or (y == "a" and z > 2)) and x.length_bytes() > 0 } | check_empty
+each { empty_events | where x == 1 and x.length_bytes() > 0 and y == 2 } | check_empty
+each { empty_events | where x == 1 or x.length_bytes() > 0 } | check_empty
+each { empty_events | head 7 } | check_empty
+each { empty_events | head 0 } | check_empty
+each { empty_events | where x == 1 | head 7 } | check_empty
+each { empty_events | where x != 1 | head 7 } | check_empty
+each { empty_events | select x, y } | check_empty
+each { empty_events | head 7 | select x } | check_empty

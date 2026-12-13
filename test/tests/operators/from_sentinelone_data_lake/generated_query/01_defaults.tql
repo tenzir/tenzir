@@ -1,0 +1,38 @@
+---
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests:
+        - type: LOG
+        - type: LOG
+          query: '(event_id == 42)'
+        - type: LOG
+          query: ''
+        - type: LOG
+          query: '((timestamp >= 1704067200000000000) or (event_id != 42))'
+---
+// Check elapsed time without snapshotting the wall clock or the returned events.
+let $end = now()
+from {}
+each { lake_events | where timestamp >= $end - 1h and timestamp < $end }
+summarize count()
+each { lake_events | where event_id == 42 }
+summarize count()
+each { lake_events | head 1 }
+summarize count()
+each { lake_events | where timestamp >= 2024-01-01T00:00:00Z or event_id != 42 }
+summarize count()
+
+each {
+  from_file env("S1_FIXTURE_LRQ_CAPTURE_FILE") { read_ndjson }
+  where method == "POST"
+  select filter=payload.log.filter, span=time(payload.endTime) - time(payload.startTime)
+  enumerate index
+  where index < 3
+  if index == 0 {
+    select valid=filter.match_regex(r"^\(timestamp >= [0-9]+\) and \(timestamp < [0-9]+\)$") and span >= 1h and span < 1h + 4ms
+  } else {
+    select valid=span == 24h
+  }
+}

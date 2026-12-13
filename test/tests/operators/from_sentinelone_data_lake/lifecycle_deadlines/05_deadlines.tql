@@ -1,0 +1,18 @@
+// A stalled query, a retry delay and a blocked GET all consume the same budget.
+from_file env("S1_FIXTURE_LRQ_CAPTURE_FILE") { read_ndjson }
+summarize id, query=first(payload?.pq?.query?), calls=collect(this)
+assert calls[0].method == "POST" and calls[-1].method == "DELETE"
+elapsed = calls[-1].time - calls[0].time
+assert elapsed >= 2 and elapsed < 8
+polls = calls.where(c => c.method == "GET")
+assert polls.length() > 0
+if query == "select_running" or query == "select_stalled" {
+  // Poll counts depend on scheduling. The reported progress must stay fixed.
+  expected = 1 if query == "select_stalled" else 0
+  assert polls.where(p => p.step? == expected).length() == polls.length()
+} else {
+  assert polls.length() == 1
+}
+select query
+sort query
+write_lines

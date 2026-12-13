@@ -1,0 +1,4 @@
+from_s3 "s3://bucket/file" {
+  read_json
+}
+write_lines

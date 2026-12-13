@@ -1,0 +1,24 @@
+// Do not return the partial results from the first two polls.
+let $before = now()
+from {}
+each {
+  from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+    token=env("S1_FIXTURE_TOKEN"),
+    query="select_basic", timeout=10s
+}
+summarize ids=collect(event_id)
+assert ids == [42, 43]
+
+each {
+  from_file env("S1_FIXTURE_LRQ_CAPTURE_FILE") { read_ndjson }
+  summarize calls=collect(this)
+  launch = calls[0].payload
+  end = time(launch.endTime)
+  assert $before <= end and end <= now()
+  assert end - time(launch.startTime) == 24h
+  assert launch.tenant == true and not ("accountIds" in launch.keys())
+  assert launch.pq == {query: "select_basic", resultType: "TABLE"}
+  select methods=calls.map(c => c.method),
+    steps=calls.where(c => c.method == "GET").map(c => c.step)
+}
+write_ndjson

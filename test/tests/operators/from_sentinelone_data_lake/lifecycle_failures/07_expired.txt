@@ -1,0 +1,8 @@
+error: erroneous http status: 404
+  --> tests/operators/from_sentinelone_data_lake/lifecycle_failures/07_expired.tql:12:1
+   |
+12 | from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: {"code": "not_found"}
+   = hint: the query expired or was killed by the server

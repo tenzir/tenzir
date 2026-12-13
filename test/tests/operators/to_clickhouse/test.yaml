@@ -1,2 +1,4 @@
+suite: to-clickhouse-mapping
+fixtures: [clickhouse]
 skip:
   on: fixture-unavailable

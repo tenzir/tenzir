@@ -1,0 +1,39 @@
+---
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests:
+        - &request
+          type: LOG
+          query: '(n == 42)'
+          start: "2024-01-01T00:00:00Z"
+          end: "2024-01-02T00:00:00Z"
+        - {<<: *request, query: ''}
+        - {<<: *request, query: '(n == 42) and (missing = *)'}
+        - {<<: *request, query: ''}
+---
+// SentinelOne matches the text "42" against the number 42. A preceding
+// head keeps the comparison local, so the text "42" does not match.
+from {}
+each {
+  numeric_events
+  where n == 42 and addr in 192.0.2.0/24
+  head 2
+  select id
+}
+summarize ids=collect(id)
+assert ids == [1, 2]
+each {
+  numeric_events
+  head 1000
+  where n == 42 and addr in 192.0.2.0/24
+  head 2
+  select id
+}
+summarize ids=collect(id)
+assert ids == [1, 4]
+
+// Both comparisons exclude events without the field.
+each { numeric_events | where n == 42 and missing != null } | check_empty
+each { numeric_events | head 1000 | where n == 42 and missing != null } | check_empty

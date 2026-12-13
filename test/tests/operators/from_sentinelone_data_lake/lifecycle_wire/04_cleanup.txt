@@ -1,0 +1,5 @@
+{"query":"select_basic","final":"DELETE"}
+{"query":"select_batch_boundary","final":"DELETE"}
+{"query":"select_empty","final":"DELETE"}
+{"query":"select_empty","final":"DELETE"}
+{"query":"select_empty","final":"DELETE"}

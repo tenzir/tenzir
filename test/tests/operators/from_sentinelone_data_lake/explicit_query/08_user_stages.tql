@@ -1,0 +1,37 @@
+---
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests:
+        - type: PQ
+          query: "pushdown_capped | filter ((id) >= (995)) | columns __tenzir_column_0 = id | limit 1600000"
+          start: "2024-01-01T00:00:00Z"
+          end: "2024-01-02T00:00:00Z"
+        - type: PQ
+          query: "pushdown_capped | columns __tenzir_column_0 = id | limit 1600000"
+          start: "2024-01-01T00:16:40Z"
+          end: "2024-01-02T00:00:00Z"
+        - type: PQ
+          query: "pushdown_capped_reverse | columns __tenzir_column_0 = id | limit 1600000"
+          start: "2024-01-01T00:00:00Z"
+          end: "2024-01-01T00:00:05Z"
+        - type: PQ
+          query: "pushdown_capped | limit 1001 | columns __tenzir_column_0 = id | limit 1600000"
+          start: "2024-01-01T00:00:00Z"
+          end: "2024-01-02T00:00:00Z"
+---
+
+// Keep user-supplied query stages and request windows intact.
+from {query: "pushdown_capped | filter ((id) >= (995))", start: 2024-01-01, end: 2024-01-02, offset: 995},
+     {query: "pushdown_capped", start: 2024-01-01T00:16:40Z, end: 2024-01-02, offset: 1000},
+     {query: "pushdown_capped_reverse", start: 2024-01-01, end: 2024-01-01T00:00:05Z, offset: 1000},
+     {query: "pushdown_capped | limit 1001", start: 2024-01-01, end: 2024-01-02, offset: 0}
+each parallel=1 {
+  from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+    token=env("S1_FIXTURE_TOKEN"),
+    query=$this.query, start=$this.start, end=$this.end, infer_types=true
+  select id
+  enumerate index
+  summarize rows=count(), ordered=all(id != null and id == index + $this.offset)
+}

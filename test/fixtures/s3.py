@@ -14,6 +14,10 @@ Assertions payload accepted under ``assertions.fixtures.s3``:
 - state: unchanged | removed | renamed
 """
 
+# /// script
+# dependencies = ["boto3"]
+# ///
+
 from __future__ import annotations
 
 import json
@@ -44,13 +48,12 @@ from ._cloud_storage import (
     verify_post_test,
 )
 from ._utils import find_free_port
+from .localstack import TEST_ACCESS_KEY, TEST_REGION, TEST_SECRET_KEY, _aws_client
 
 logger = logging.getLogger(__name__)
 
 # LocalStack configuration
 LOCALSTACK_IMAGE = "docker.io/localstack/localstack:4.4"
-ACCESS_KEY = "test"
-SECRET_KEY = "test"
 STARTUP_TIMEOUT = 60  # seconds
 HEALTH_CHECK_INTERVAL = 1  # seconds
 
@@ -67,9 +70,9 @@ def _start_localstack(runtime: RuntimeSpec, port: int) -> ManagedContainer:
         "-e",
         "SERVICES=s3,sts,iam",
         "-e",
-        f"AWS_ACCESS_KEY_ID={ACCESS_KEY}",
+        f"AWS_ACCESS_KEY_ID={TEST_ACCESS_KEY}",
         "-e",
-        f"AWS_SECRET_ACCESS_KEY={SECRET_KEY}",
+        f"AWS_SECRET_ACCESS_KEY={TEST_SECRET_KEY}",
         LOCALSTACK_IMAGE,
     ]
     logger.info("Starting LocalStack container with %s", runtime.binary)
@@ -118,28 +121,17 @@ def _wait_for_localstack(port: int, timeout: float) -> None:
     logger.info("LocalStack is ready")
 
 
-def _awslocal(container: ManagedContainer, args: list[str], **kwargs) -> str:
-    """Execute an awslocal CLI command inside the LocalStack container."""
-    cmd = ["awslocal"] + args
-    result = container.exec(cmd, **kwargs)
-    if result.returncode != 0:
-        stderr = (result.stderr or "").strip()
-        raise RuntimeError(f"awslocal command failed: {' '.join(cmd)}: {stderr}")
-    return (result.stdout or "").strip()
-
-
-def _setup_localstack_data(container: ManagedContainer) -> None:
-    """Create buckets, upload test data in LocalStack."""
-    # Create buckets
-    _awslocal(container, ["s3", "mb", f"s3://{BUCKET}"])
-    _awslocal(container, ["s3", "mb", f"s3://{PUBLIC_BUCKET}"])
-
-    # Upload test files via stdin
-    for key, content in TEST_FILES.items():
-        _awslocal(
-            container,
-            ["s3", "cp", "-", f"s3://{key}"],
-            input=json.dumps(content) + "\n",
+def _setup_localstack_data(port: int) -> Any:
+    """Seed LocalStack and return the S3 client for post-test checks."""
+    endpoint = f"http://127.0.0.1:{port}"
+    client = _aws_client(endpoint, "s3", TEST_REGION)
+    iam = _aws_client(endpoint, "iam", TEST_REGION)
+    for bucket in (BUCKET, PUBLIC_BUCKET):
+        client.create_bucket(Bucket=bucket)
+    for path, content in TEST_FILES.items():
+        bucket, key = path.split("/", 1)
+        client.put_object(
+            Bucket=bucket, Key=key, Body=(json.dumps(content) + "\n").encode()
         )
 
     # Set public read policy on the public bucket
@@ -164,10 +156,7 @@ def _setup_localstack_data(container: ManagedContainer) -> None:
             ],
         }
     )
-    _awslocal(
-        container,
-        ["s3api", "put-bucket-policy", "--bucket", PUBLIC_BUCKET, "--policy", policy],
-    )
+    client.put_bucket_policy(Bucket=PUBLIC_BUCKET, Policy=policy)
 
     # Create IAM role for STS assume-role tests
     assume_role_policy = json.dumps(
@@ -182,37 +171,18 @@ def _setup_localstack_data(container: ManagedContainer) -> None:
             ],
         }
     )
-    _awslocal(
-        container,
-        [
-            "iam",
-            "create-role",
-            "--role-name",
-            "test-role",
-            "--assume-role-policy-document",
-            assume_role_policy,
-        ],
+    iam.create_role(RoleName="test-role", AssumeRolePolicyDocument=assume_role_policy)
+    iam.attach_role_policy(
+        RoleName="test-role", PolicyArn="arn:aws:iam::aws:policy/AmazonS3FullAccess"
     )
-    _awslocal(
-        container,
-        [
-            "iam",
-            "attach-role-policy",
-            "--role-name",
-            "test-role",
-            "--policy-arn",
-            "arn:aws:iam::aws:policy/AmazonS3FullAccess",
-        ],
-    )
-
-    logger.info("LocalStack test data setup complete")
+    return client
 
 
-def _file_exists(container: ManagedContainer, key: str) -> bool:
-    """Check whether a key exists in the main bucket."""
-    cmd = ["awslocal", "s3api", "head-object", "--bucket", BUCKET, "--key", key]
-    result = container.exec(cmd)
-    return result.returncode == 0
+def _verify_objects(client: Any, assertions: CloudStorageAssertions) -> None:
+    # Take a fresh snapshot after each test, including lifecycle changes.
+    pages = client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET)
+    keys = {obj["Key"] for page in pages for obj in page.get("Contents", [])}
+    verify_post_test(file_exists=keys.__contains__, assertions=assertions)
 
 
 @fixture(assertions=CloudStorageAssertions, tags=("container",))
@@ -230,7 +200,7 @@ def s3() -> FixtureHandle:
     try:
         container = _start_localstack(runtime, port)
         _wait_for_localstack(port, STARTUP_TIMEOUT)
-        _setup_localstack_data(container)
+        client = _setup_localstack_data(port)
     except Exception:
         if container is not None:
             _stop_container(container, "LocalStack")
@@ -265,28 +235,22 @@ def s3() -> FixtureHandle:
         did_run_test_assertions = True
         assertion_config = extract_assertions(assertions)
         try:
-            verify_post_test(
-                file_exists=lambda key: _file_exists(container, key),
-                assertions=assertion_config,
-            )
+            _verify_objects(client, assertion_config)
         except RuntimeError as exc:
             raise AssertionError(f"{test.name}: {exc}") from exc
 
     def _teardown() -> None:
         try:
             if not did_run_test_assertions:
-                verify_post_test(
-                    file_exists=lambda key: _file_exists(container, key),
-                    assertions=suite_assertions,
-                )
+                _verify_objects(client, suite_assertions)
         finally:
             _stop_container(container, "LocalStack")
 
     return FixtureHandle(
         env={
             "S3_ENDPOINT": f"127.0.0.1:{port}",
-            "S3_ACCESS_KEY": ACCESS_KEY,
-            "S3_SECRET_KEY": SECRET_KEY,
+            "S3_ACCESS_KEY": TEST_ACCESS_KEY,
+            "S3_SECRET_KEY": TEST_SECRET_KEY,
             "S3_BUCKET": BUCKET,
             "S3_PUBLIC_BUCKET": PUBLIC_BUCKET,
             "AWS_ENDPOINT_URL_STS": f"http://127.0.0.1:{port}",

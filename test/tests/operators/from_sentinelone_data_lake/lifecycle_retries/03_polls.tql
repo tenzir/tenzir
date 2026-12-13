@@ -1,0 +1,11 @@
+// Group by ID so interleaving between queries cannot affect the checks.
+from_file env("S1_FIXTURE_LRQ_CAPTURE_FILE") { read_ndjson }
+where id? != null
+summarize id, query=first(payload?.pq?.query?), methods=collect(method),
+  statuses=collect(status), times=collect(time)
+if query == "select_retry" {
+  assert times[2] - times[1] >= 1
+}
+select query, methods, statuses
+sort query
+write_ndjson

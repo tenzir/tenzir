@@ -1,0 +1,12 @@
+{"sample":"empty","payload":{"items":[]}}
+{"sample":"numbers","payload":{"items":[1,2]}}
+{"sample":"objects","payload":{"items":[{"name":"a"}]}}
+{"sample":"only_null","payload":{"items":[]}}
+{"sample":"serialized","payload":{"items":[1,null,2]}}
+{"sample":"strings","payload":{"items":["a","b"]}}
+{"sample":"empty","payload":{"items":[]},"extra":{}}
+{"sample":"numbers","payload":{"items":[1,2]},"extra":{}}
+{"sample":"objects","payload":{"items":[{"name":"a"}]},"extra":{}}
+{"sample":"only_null","payload":{"items":[]},"extra":{}}
+{"sample":"serialized","payload":{"items":[1,null,2]},"extra":{}}
+{"sample":"strings","payload":{"items":["a","b"]},"extra":{}}

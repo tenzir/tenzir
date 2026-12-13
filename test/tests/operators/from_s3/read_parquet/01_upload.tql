@@ -1,0 +1,8 @@
+// Copy the fixture bytes unchanged so both scans see the same row groups.
+from_file f"{env("READ_PUSHDOWN_ROOT")}/input" {
+  read_all binary=true
+}
+to_s3 f"s3://{env("S3_PUBLIC_BUCKET")}/scan.parquet?endpoint_override={env("S3_ENDPOINT")}&scheme=http",
+  aws_iam={access_key_id: env("S3_ACCESS_KEY"), secret_access_key: env("S3_SECRET_KEY")} {
+  write_all data
+}

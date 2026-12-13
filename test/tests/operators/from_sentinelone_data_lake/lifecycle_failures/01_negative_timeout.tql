@@ -1,0 +1,11 @@
+---
+error: true
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests: []
+---
+from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+  token=env("S1_FIXTURE_TOKEN"),
+  query="select_basic", timeout=-1s

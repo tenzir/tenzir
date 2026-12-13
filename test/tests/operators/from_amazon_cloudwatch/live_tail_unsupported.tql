@@ -1,0 +1,20 @@
+---
+error: true
+fixtures:
+  - cloudwatch_fake:
+      live_tail_supported: false
+assertions:
+  fixtures:
+    cloudwatch_fake:
+      request_prefix:
+        - operation: StartLiveTail
+---
+
+from_amazon_cloudwatch env("CLOUDWATCH_FAKE_GROUP_ARN"),
+  mode="live",
+  aws_iam={
+    access_key_id: "test",
+    secret_access_key: "test",
+    region: "us-east-1",
+  }
+head 1

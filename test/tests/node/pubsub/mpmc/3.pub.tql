@@ -1,5 +1,13 @@
-  every 10ms {
-    from {id: "mpmc-3"}
+// Only a subscriber that received a probe can acknowledge it via import.
+every 50ms {
+  export
+  where @name == "ready"
+  summarize n=count_distinct(subscriber)
+  if n < 2 {
+    this = {id: "probe"}
+    publish "mpmc"
   }
-  head 1000
-  publish "mpmc"
+}
+head 1
+this = {id: "mpmc-3"}
+publish "mpmc"

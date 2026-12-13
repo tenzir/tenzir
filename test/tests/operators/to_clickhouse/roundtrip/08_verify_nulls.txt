@@ -1,3 +1,5 @@
-total=9999
-null_a=3333 null_b=3333
-ok
+{
+  total: 9999,
+  null_a: 3333,
+  null_b: 3333,
+}

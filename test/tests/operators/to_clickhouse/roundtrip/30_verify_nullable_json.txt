@@ -1,1 +1,4 @@
-ok
+id	Int64
+payload	Nullable(JSON)
+0	0	{"a":1,"b":[2,3]}
+1	1	\N

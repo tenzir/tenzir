@@ -1,0 +1,16 @@
+suite: from-sentinelone-data-lake-lifecycle-failures
+fixtures:
+  - sentinelone
+timeout: 30
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+requires:
+  operators:
+    - from_sentinelone_data_lake
+skip:
+  on:
+    - fixture-unavailable
+    - capability-unavailable
+  reason: requires the from_sentinelone_data_lake plugin

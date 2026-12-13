@@ -1,0 +1,26 @@
+---
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests:
+        - &request
+          type: PQ
+          query: "pushdown_capped | filter (id >= 995) | columns __tenzir_column_0 = id | limit 1600000"
+          start: "2024-01-01T00:00:00Z"
+          end: "2024-01-02T00:00:00Z"
+        - *request
+---
+
+// Filter before applying the default cap.
+from {infer: true}, {infer: false}
+each parallel=1 {
+  from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+    token=env("S1_FIXTURE_TOKEN"),
+    query="pushdown_capped", start=2024-01-01, end=2024-01-02,
+    infer_types=$this.infer
+  where id >= 995
+  select id
+  enumerate index
+  summarize rows=count(), ordered=all(id != null and id == index + 995)
+}

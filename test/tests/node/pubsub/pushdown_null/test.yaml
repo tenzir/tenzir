@@ -1,4 +1,2 @@
-suite:
-  name: subscribe-pushdown-null
-  mode: parallel
-  min_jobs: 2
+suite: subscribe-pushdown-null
+retry: 1

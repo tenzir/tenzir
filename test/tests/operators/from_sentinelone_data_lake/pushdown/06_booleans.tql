@@ -1,0 +1,41 @@
+---
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests:
+        - &request
+          type: LOG
+          query: ''
+          start: "2024-01-01T00:00:00Z"
+          end: "2024-01-02T00:00:00Z"
+        - *request
+        - *request
+        - *request
+---
+// A bare field is a full-text search remotely. Keep it local in both modes.
+from {infer: true}, {infer: false}
+each parallel=1 {
+  from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+    token=env("S1_FIXTURE_TOKEN"),
+    account_ids=["pushdown_booleans"],
+    start=2024-01-01, end=2024-01-02, infer_types=$this.infer
+  where flag
+  select id
+  infer = $this.infer
+}
+summarize events=collect(this)
+assert events == [{id: 1, infer: true}, {id: 2, infer: true}, {id: 1, infer: false}]
+
+// A preceding head forces the filter to stay local.
+each { from {infer: true}, {infer: false} }
+each parallel=1 {
+  from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+    token=env("S1_FIXTURE_TOKEN"),
+    account_ids=["pushdown_booleans"],
+    start=2024-01-01, end=2024-01-02, infer_types=$this.infer
+  head 1000
+  where flag
+  select id
+  infer = $this.infer
+}

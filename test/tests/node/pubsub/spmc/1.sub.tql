@@ -1,3 +1,9 @@
 subscribe "spmc"
+// Count the first probe once, alongside one row per publisher.
 deduplicate
-head 1
+head 2
+if id == "probe" {
+  this = {subscriber: 1}
+  @name = "ready"
+  import
+}

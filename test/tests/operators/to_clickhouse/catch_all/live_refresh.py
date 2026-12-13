@@ -7,26 +7,7 @@ import shlex
 import subprocess
 import time
 
-# /// script
-# ///
-
-
-def query(sql: str) -> str:
-    return subprocess.run(
-        [
-            os.environ["CLICKHOUSE_CONTAINER_RUNTIME"],
-            "exec",
-            os.environ["CLICKHOUSE_CONTAINER_ID"],
-            "clickhouse-client",
-            f"--password={os.environ['CLICKHOUSE_PASSWORD']}",
-            "--multiquery",
-            "--query",
-            sql,
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
+from fixtures.clickhouse import query
 
 
 def wait_for(predicate, writer: subprocess.Popen, description: str) -> None:

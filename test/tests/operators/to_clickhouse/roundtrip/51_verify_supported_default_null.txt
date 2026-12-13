@@ -1,5 +1,4 @@
-total=6
-5 def
-6 def
-7 y
-ok
+6
+5	def
+6	def
+7	y

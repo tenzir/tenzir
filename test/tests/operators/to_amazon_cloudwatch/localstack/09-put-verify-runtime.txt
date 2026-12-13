@@ -1,1 +1,11 @@
-runtime_writes_ok: True
+cw-after-large
+cw-one
+cw-parallel-1
+cw-parallel-2
+cw-parallel-3
+cw-parallel-4
+cw-role
+cw-split-1
+cw-split-2
+cw-split-3
+cw-two

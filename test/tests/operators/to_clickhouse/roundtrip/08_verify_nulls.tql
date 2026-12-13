@@ -1,0 +1,10 @@
+// Each column has one null per three input events.
+let $sql = r#"
+SELECT count() AS total, countIf(a IS NULL) AS null_a, countIf(b IS NULL) AS null_b
+FROM test_nulls
+"#
+from_clickhouse sql=$sql,
+                host=env("CLICKHOUSE_HOST"),
+                port=int(env("CLICKHOUSE_PORT")),
+                password=env("CLICKHOUSE_PASSWORD"),
+                tls=false

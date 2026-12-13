@@ -1,0 +1,14 @@
+// Nulls in the non-nullable column get its default.
+from {sql: "SELECT count() AS total FROM test_supported_default"},
+     {sql: "SELECT id, n FROM test_supported_default WHERE id >= 5 ORDER BY id"}
+each $sql=sql, parallel=1 {
+  from_http f"http://{env("CLICKHOUSE_HOST")}:{env("CLICKHOUSE_HTTP_PORT")}/?wait_end_of_query=1",
+            headers={
+              "X-ClickHouse-User": "default",
+              "X-ClickHouse-Key": env("CLICKHOUSE_PASSWORD"),
+            },
+            body=$sql {
+    read_lines
+  }
+}
+write_lines

@@ -1,0 +1,5 @@
+// The fixture checks that every launch was cancelled. Also reject duplicate deletes.
+from_file env("S1_FIXTURE_LRQ_CAPTURE_FILE") { read_ndjson }
+where method == "DELETE"
+summarize id, deletes=count()
+where deletes != 1

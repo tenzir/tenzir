@@ -1,3 +1,2 @@
-total=3
-present_n=x
-ok
+3
+x

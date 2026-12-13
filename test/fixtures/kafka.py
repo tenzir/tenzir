@@ -65,7 +65,6 @@ IAM_STARTUP_TIMEOUT = 30  # seconds
 IAM_HEALTH_CHECK_INTERVAL = 0.2  # seconds
 HELPER_BUILD_TIMEOUT = 120  # seconds
 HELPER_SHUTDOWN_TIMEOUT = 5  # seconds
-BROKER_SETTLE_SECONDS = 1.0
 LOG_TAIL_LINES = 80
 HELPER_DIR = Path(__file__).resolve().parent / "tools" / "kafka_iam_mock"
 GO_BUILD_PREREQUISITE_MARKERS = (
@@ -99,6 +98,8 @@ class KafkaOptions:
     compression: str = "none"
     payload_file: str = ""
     image: str = KAFKA_IMAGE
+    # Tune short-lived integration brokers without changing throughput benchmarks.
+    fast_start: bool = False
     aws_region: str = "us-east-1"
     access_key_id: str = "AKIA_TEST_ACCESS_KEY"
     secret_access_key: str = "test-secret-key"
@@ -125,7 +126,7 @@ def _resolve_project_relative_path(path: str) -> Path:
 def _start_kafka(
     runtime: RuntimeSpec,
     port: int,
-    image: str,
+    opts: KafkaOptions,
     payload_file: str,
 ) -> ManagedContainer:
     """Start Kafka container and return a managed container."""
@@ -157,6 +158,19 @@ def _start_kafka(
         "-e",
         "KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1",
     ]
+    if opts.fast_start:
+        run_args.extend(
+            [
+                "-e",
+                "KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS=1",
+                # Only the parallel tests need time for multiple consumers to join.
+                "-e",
+                f"KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS={250 if opts.partitions > 1 else 0}",
+                # The broker and the CLI tools are short-lived JVMs.
+                "-e",
+                "KAFKA_JVM_PERFORMANCE_OPTS=-XX:TieredStopAtLevel=1",
+            ]
+        )
     if payload_file:
         run_args.extend(
             [
@@ -164,7 +178,7 @@ def _start_kafka(
                 f"{payload_file}:/tmp/tenzir-payload.log:ro",
             ]
         )
-    run_args.append(image)
+    run_args.append(opts.image)
     logger.info("Starting Kafka container with %s", runtime.binary)
     attempt = 0
     while True:
@@ -197,8 +211,8 @@ def _stop_kafka(container: ManagedContainer) -> None:
         )
 
 
-def _wait_for_kafka(container: ManagedContainer, timeout: float) -> None:
-    """Wait for Kafka to become ready."""
+def _create_topic(container: ManagedContainer, topic: str, partitions: int) -> None:
+    """Create the topic as soon as the broker accepts admin requests."""
 
     def _probe() -> tuple[bool, dict[str, str]]:
         if not container.is_running():
@@ -210,11 +224,18 @@ def _wait_for_kafka(container: ManagedContainer, timeout: float) -> None:
                     "/opt/kafka/bin/kafka-topics.sh",
                     "--bootstrap-server",
                     "localhost:9092",
-                    "--list",
+                    "--create",
+                    "--if-not-exists",
+                    "--topic",
+                    topic,
+                    "--partitions",
+                    str(partitions),
+                    "--replication-factor",
+                    "1",
                 ]
             )
         except ContainerCommandError as exc:
-            logger.debug("Kafka readiness probe command failed: %s", exc)
+            logger.debug("Kafka topic creation failed: %s", exc)
             return False, {"running": "true", "probe_error": str(exc)}
         if result.returncode == 0:
             return True, {"running": "true", "probe_returncode": "0"}
@@ -229,34 +250,13 @@ def _wait_for_kafka(container: ManagedContainer, timeout: float) -> None:
     try:
         wait_until_ready(
             _probe,
-            timeout_seconds=timeout,
+            timeout_seconds=KAFKA_STARTUP_TIMEOUT,
             poll_interval_seconds=KAFKA_HEALTH_CHECK_INTERVAL,
-            timeout_context="Kafka startup",
+            timeout_context=f"creating Kafka topic {topic}",
         )
     except ContainerReadinessTimeout as exc:
         raise RuntimeError(str(exc)) from exc
-    logger.info("Kafka is ready")
-
-
-def _create_topic(container: ManagedContainer, topic: str, partitions: int) -> None:
-    """Create topic for tests."""
-    result = container.exec(
-        [
-            "/opt/kafka/bin/kafka-topics.sh",
-            "--bootstrap-server",
-            "localhost:9092",
-            "--create",
-            "--if-not-exists",
-            "--topic",
-            topic,
-            "--partitions",
-            str(partitions),
-            "--replication-factor",
-            "1",
-        ],
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"Failed to create topic: {result.stderr}")
+    logger.info("Kafka topic %s is ready", topic)
 
 
 def _seed_topic_with_console_producer(
@@ -613,8 +613,7 @@ def kafka() -> Iterator[dict[str, str]]:
         port = find_free_port()
         container: ManagedContainer | None = None
         try:
-            container = _start_kafka(runtime, port, opts.image, payload_file)
-            _wait_for_kafka(container, KAFKA_STARTUP_TIMEOUT)
+            container = _start_kafka(runtime, port, opts, payload_file)
             for topic in [opts.topic, *_parse_extra_topics(opts.extra_topics)]:
                 _create_topic(container, topic, opts.partitions)
                 _seed_topic(
@@ -671,9 +670,6 @@ def kafka() -> Iterator[dict[str, str]]:
         _wait_for_helper(process, http_url, log_path)
         if opts.messages > 0:
             _seed_iam_topic(http_url, opts.topic, opts.messages)
-        # Give librdkafka a short settle window after seed traffic before tests
-        # begin opening SASL/OAUTH connections.
-        time.sleep(BROKER_SETTLE_SECONDS)
         env = {
             "KAFKA_BOOTSTRAP_SERVERS": f"127.0.0.1:{broker_port}",
             "KAFKA_TOPIC": opts.topic,

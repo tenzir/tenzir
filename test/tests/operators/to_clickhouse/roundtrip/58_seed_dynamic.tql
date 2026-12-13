@@ -1,0 +1,12 @@
+from {sql: "CREATE TABLE dyn_a (kind String, payload JSON) ENGINE = MergeTree ORDER BY tuple()"},
+     {sql: "CREATE TABLE dyn_b (kind String, payload String) ENGINE = MergeTree ORDER BY tuple()"}
+each $sql=sql, parallel=1 {
+  from_http f"http://{env("CLICKHOUSE_HOST")}:{env("CLICKHOUSE_HTTP_PORT")}/?wait_end_of_query=1",
+            headers={
+              "X-ClickHouse-User": "default",
+              "X-ClickHouse-Key": env("CLICKHOUSE_PASSWORD"),
+            },
+            body=$sql {
+    read_lines
+  }
+}

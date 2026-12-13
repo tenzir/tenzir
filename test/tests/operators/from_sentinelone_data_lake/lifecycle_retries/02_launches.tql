@@ -1,0 +1,14 @@
+// Rejected launches have no ID. They may wait past the poll keep-alive limit.
+from_file env("S1_FIXTURE_LRQ_CAPTURE_FILE") { read_ndjson }
+where method == "POST"
+assert (id? != null) == (status == 200)
+summarize query=payload.pq.query, statuses=collect(status), times=collect(time)
+elapsed = times[-1] - times[0]
+if query == "select_launch_long_retry" {
+  assert elapsed >= 20
+} else if query == "select_launch_retry" {
+  assert elapsed >= 1
+}
+select query, statuses
+sort query
+write_ndjson

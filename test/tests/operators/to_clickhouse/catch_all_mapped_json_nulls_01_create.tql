@@ -1,0 +1,12 @@
+from {sql: "CREATE TABLE nulls_plain (sample String, payload JSON) ENGINE=Memory"},
+     {sql: "CREATE TABLE nulls_marked (sample String, payload JSON, extra JSON COMMENT 'tenzir:catch_all') ENGINE=Memory"}
+each $sql=sql, parallel=1 {
+  from_http f"http://{env("CLICKHOUSE_HOST")}:{env("CLICKHOUSE_HTTP_PORT")}/?wait_end_of_query=1",
+            headers={
+              "X-ClickHouse-User": "default",
+              "X-ClickHouse-Key": env("CLICKHOUSE_PASSWORD"),
+            },
+            body=$sql {
+    read_lines
+  }
+}

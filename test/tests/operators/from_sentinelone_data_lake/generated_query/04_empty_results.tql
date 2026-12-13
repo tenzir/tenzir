@@ -1,0 +1,37 @@
+---
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests:
+        - type: LOG
+          query: '(timestamp >= 1704067200000000000) and (timestamp < 1704067202000000000)'
+          start: '2023-12-31T23:59:59.999Z'
+          end: '2024-01-01T00:00:02.002Z'
+        - type: LOG
+          query: '(timestamp >= 1704067200000000000) and (timestamp < 1704067200000000000)'
+          start: '2023-12-31T23:59:59.999Z'
+          end: '2024-01-01T00:00:00.002Z'
+---
+// The oversized predicate and everything after it must run locally.
+let $oversized = "a".repeat(10000)
+from {}
+each {
+  lake_events
+  where timestamp >= 2024-01-01T00:00:00Z and timestamp < 2024-01-01T00:00:02Z
+  where message == $oversized and event_id == 42
+  head 1
+} | check_empty
+
+// Neither a zero limit nor a reversed window needs a request.
+each { lake_events | head 0 } | check_empty
+each {
+  lake_events
+  where timestamp >= 2024-01-01T00:00:02Z and timestamp < 2024-01-01T00:00:00Z
+} | check_empty
+
+// Equal bounds round outwards. The filter removes the event at the boundary.
+each {
+  lake_events
+  where timestamp >= 2024-01-01T00:00:00Z and timestamp < 2024-01-01T00:00:00Z
+}

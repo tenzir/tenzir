@@ -1,0 +1,14 @@
+// A non-record payload becomes an empty object.
+from {sql: "SELECT count() AS total FROM test_json"},
+     {sql: "SELECT toString(payload) AS value FROM test_json WHERE id = 3"}
+each $sql=sql, parallel=1 {
+  from_http f"http://{env("CLICKHOUSE_HOST")}:{env("CLICKHOUSE_HTTP_PORT")}/?wait_end_of_query=1",
+            headers={
+              "X-ClickHouse-User": "default",
+              "X-ClickHouse-Key": env("CLICKHOUSE_PASSWORD"),
+            },
+            body=$sql {
+    read_lines
+  }
+}
+write_lines

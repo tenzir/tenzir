@@ -1,0 +1,3 @@
+files parent_dir(env("MOCK_S3_JOURNAL")), recurse=true
+where type == "regular" and path.ends_with(".parquet")
+summarize objects=count()

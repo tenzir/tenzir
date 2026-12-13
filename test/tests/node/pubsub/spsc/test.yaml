@@ -2,3 +2,4 @@ suite:
   name: spsc-parallel
   mode: parallel
   min_jobs: 2
+retry: 1

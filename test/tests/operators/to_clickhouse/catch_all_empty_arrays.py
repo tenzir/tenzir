@@ -1,5 +1,4 @@
 # runner: python
-# fixtures: [clickhouse]
 # timeout: 120
 """Retain empty arrays while rejecting incompatible elements and null arrays."""
 
@@ -8,28 +7,7 @@ import os
 import shlex
 import subprocess
 
-# /// script
-# ///
-
-
-def query(sql: str) -> str:
-    result = subprocess.run(
-        [
-            os.environ["CLICKHOUSE_CONTAINER_RUNTIME"],
-            "exec",
-            os.environ["CLICKHOUSE_CONTAINER_ID"],
-            "clickhouse-client",
-            f"--password={os.environ['CLICKHOUSE_PASSWORD']}",
-            "--multiquery",
-            "--query",
-            sql,
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=30,
-    )
-    return result.stdout.strip()
+from fixtures.clickhouse import query
 
 
 def main() -> None:

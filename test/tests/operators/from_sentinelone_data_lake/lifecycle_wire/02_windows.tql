@@ -1,0 +1,45 @@
+---
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests:
+        - type: PQ
+          query: select_empty
+          start: "2024-01-01T00:00:00.000000001Z"
+          end: "2024-01-02T00:00:00.123456789Z"
+        - type: PQ
+          query: select_empty
+          start: "2024-01-01T00:00:00Z"
+          end: "2024-01-02T00:00:00Z"
+        - type: PQ
+          query: select_empty
+          start: "2024-01-01T00:00:00Z"
+---
+// Preserve nanoseconds on the wire and infer missing bounds independently.
+from {}
+each {
+  from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+    token=env("S1_FIXTURE_TOKEN"),
+    query="select_empty", account_ids=["a", "b"],
+    start=2024-01-01T00:00:00.000000001Z, end=2024-01-02T00:00:00.123456789Z
+}
+summarize count()
+each {
+  from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+    token=env("S1_FIXTURE_TOKEN"),
+    query="select_empty", end=2024-01-02
+}
+summarize count()
+each {
+  from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+    token=env("S1_FIXTURE_TOKEN"),
+    query="select_empty", start=2024-01-01
+}
+summarize count()
+each {
+  from_file env("S1_FIXTURE_LRQ_CAPTURE_FILE") { read_ndjson }
+  where method == "POST" and payload.pq.query == "select_empty"
+  select tenant=payload.tenant, accounts=payload.accountIds?
+}
+write_ndjson

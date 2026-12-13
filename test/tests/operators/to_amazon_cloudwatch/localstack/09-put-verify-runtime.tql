@@ -1,0 +1,8 @@
+from_amazon_cloudwatch env("LOCALSTACK_CLOUDWATCH_LOG_GROUP"),
+  mode="replay",
+  stream=env("LOCALSTACK_CLOUDWATCH_LOG_STREAM_WRITE"),
+  from_start=true,
+  aws_region="us-east-1"
+select message
+sort message
+write_lines

@@ -1,4 +1,11 @@
 subscribe "many-schemas"
 where index >= 0
-head 1024
+// Expect one distinct probe and all 1024 data rows, regardless of how many
+// probes the publisher sends before it sees the acknowledgement.
+deduplicate index
+head 1025
+if index == 1024 {
+  @name = "ready"
+  import
+}
 summarize count()

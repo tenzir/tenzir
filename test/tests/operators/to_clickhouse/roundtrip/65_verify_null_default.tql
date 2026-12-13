@@ -1,0 +1,22 @@
+// Apply defaults to nulls, including lists and JSON. Drop the row missing a required value.
+from {sql: r#"
+SELECT id, lit, expr, name, arrayStringConcat(tags, ',') AS tags_csv, toString(meta) AS metadata
+FROM test_null_default ORDER BY id
+"#},
+     {sql: r#"
+SELECT class_uid, activity_id, severity_id, arrayStringConcat(tags, ',') AS tags_csv,
+       toString(event) AS event_json
+FROM test_null_default_catch_all ORDER BY time
+"#},
+     {sql: "SELECT id, req FROM test_null_required ORDER BY id"}
+each $sql=sql, parallel=1 {
+  from_http f"http://{env("CLICKHOUSE_HOST")}:{env("CLICKHOUSE_HTTP_PORT")}/?wait_end_of_query=1",
+            headers={
+              "X-ClickHouse-User": "default",
+              "X-ClickHouse-Key": env("CLICKHOUSE_PASSWORD"),
+            },
+            body=$sql {
+    read_lines
+  }
+}
+write_lines

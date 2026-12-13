@@ -21,7 +21,6 @@ import shutil
 import subprocess
 import tempfile
 import threading
-import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -114,16 +113,13 @@ def _wait_for_mysql(container: ManagedContainer, timeout: float) -> None:
             logger.debug("Container not running yet")
             return False, {"running": "false"}
         try:
-            result = container.exec(
-                [
-                    "mysqladmin",
-                    "ping",
-                    "-h",
-                    "127.0.0.1",
-                    "-uroot",
-                    f"-p{MYSQL_ROOT_PASSWORD}",
-                    "--silent",
-                ]
+            # Wait for the test account and database as well as the TCP listener.
+            result = _exec_mysql_sql(
+                container,
+                user=MYSQL_USER,
+                password=MYSQL_PASSWORD,
+                database=MYSQL_DATABASE,
+                sql="SELECT 1;",
             )
         except ContainerCommandError as exc:
             logger.debug("MySQL readiness probe command failed: %s", exc)
@@ -148,8 +144,6 @@ def _wait_for_mysql(container: ManagedContainer, timeout: float) -> None:
     except ContainerReadinessTimeout as exc:
         raise RuntimeError(str(exc)) from exc
     logger.info("MySQL is ready")
-    # Give extra time for full initialization
-    time.sleep(5)
 
 
 def _create_test_data(container: ManagedContainer) -> None:

@@ -1,0 +1,9 @@
+let $sql = r#"
+CREATE TABLE test_json_nullable (id Int64, payload Nullable(JSON))
+  ENGINE = MergeTree ORDER BY id
+"#
+from_clickhouse sql=$sql,
+                host=env("CLICKHOUSE_HOST"),
+                port=int(env("CLICKHOUSE_PORT")),
+                password=env("CLICKHOUSE_PASSWORD"),
+                tls=false

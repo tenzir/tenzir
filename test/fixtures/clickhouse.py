@@ -5,6 +5,7 @@ Provides a ClickHouse server instance with password authentication.
 Environment variables yielded:
 - CLICKHOUSE_HOST: Server hostname (127.0.0.1)
 - CLICKHOUSE_PORT: Native protocol port (dynamically allocated)
+- CLICKHOUSE_HTTP_PORT: HTTP port for test queries
 - CLICKHOUSE_PASSWORD: Password for the default user
 - CLICKHOUSE_CONTAINER_ID: Container ID for exec operations
 - CLICKHOUSE_CONTAINER_RUNTIME: Container runtime binary
@@ -12,14 +13,15 @@ Environment variables yielded:
 
 from __future__ import annotations
 
+import http.client
 import logging
+import os
 import uuid
 from typing import Iterator
 
 from tenzir_test import fixture
 from tenzir_test.fixtures import FixtureUnavailable
 from tenzir_test.fixtures.container_runtime import (
-    ContainerCommandError,
     ContainerReadinessTimeout,
     ManagedContainer,
     RuntimeSpec,
@@ -35,10 +37,12 @@ logger = logging.getLogger(__name__)
 CLICKHOUSE_IMAGE = "docker.io/clickhouse/clickhouse-server:26.7.1.1315"
 CLICKHOUSE_PASSWORD = "tenzir"
 STARTUP_TIMEOUT = 60
-HEALTH_CHECK_INTERVAL = 2
+HEALTH_CHECK_INTERVAL = 0.1
 
 
-def _start_clickhouse(runtime: RuntimeSpec, port: int) -> ManagedContainer:
+def _start_clickhouse(
+    runtime: RuntimeSpec, port: int, http_port: int
+) -> ManagedContainer:
     """Start ClickHouse container and return a managed container."""
     container_name = f"tenzir-test-clickhouse-{uuid.uuid4().hex[:8]}"
     run_args = [
@@ -47,6 +51,8 @@ def _start_clickhouse(runtime: RuntimeSpec, port: int) -> ManagedContainer:
         container_name,
         "-p",
         f"{port}:9000",
+        "-p",
+        f"127.0.0.1:{http_port}:8123",
         "-e",
         f"CLICKHOUSE_PASSWORD={CLICKHOUSE_PASSWORD}",
         # Lets tests create users with their own settings profiles.
@@ -72,34 +78,41 @@ def _stop_clickhouse(container: ManagedContainer) -> None:
         )
 
 
-def _wait_for_clickhouse(container: ManagedContainer, timeout: float) -> None:
-    """Wait for ClickHouse to become ready."""
+def _query(port: int, password: str, sql: str) -> str:
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    try:
+        # Buffer the result so late query errors also set the HTTP status.
+        connection.request(
+            "POST",
+            "/?wait_end_of_query=1",
+            sql.encode(),
+            {"X-ClickHouse-User": "default", "X-ClickHouse-Key": password},
+        )
+        response = connection.getresponse()
+        body = response.read().decode().strip()
+        if response.status != 200:
+            raise RuntimeError(f"ClickHouse returned {response.status}: {body}")
+        return body
+    finally:
+        connection.close()
+
+
+def query(sql: str) -> str:
+    """Run one SQL statement against the active ClickHouse fixture."""
+    return _query(
+        int(os.environ["CLICKHOUSE_HTTP_PORT"]), os.environ["CLICKHOUSE_PASSWORD"], sql
+    )
+
+
+def _wait_for_clickhouse(http_port: int, timeout: float) -> None:
+    """Wait for ClickHouse to accept authenticated queries."""
 
     def _probe() -> tuple[bool, dict[str, str]]:
-        running = container.is_running()
-        if not running:
-            logger.debug("Container not running yet")
-            return False, {"running": "false"}
         try:
-            result = container.exec(
-                [
-                    "clickhouse-client",
-                    f"--password={CLICKHOUSE_PASSWORD}",
-                    "--query=SELECT 1",
-                ]
-            )
-        except ContainerCommandError as exc:
-            logger.debug("ClickHouse readiness probe failed: %s", exc)
-            return False, {"running": "true", "probe_error": str(exc)}
-        if result.returncode == 0:
-            return True, {"running": "true", "probe_returncode": "0"}
-        stderr = result.stderr.strip()
-        logger.debug("ClickHouse not ready yet: %s", stderr)
-        return False, {
-            "running": "true",
-            "probe_returncode": str(result.returncode),
-            "probe_stderr": stderr,
-        }
+            result = _query(http_port, CLICKHOUSE_PASSWORD, "SELECT 1")
+        except (OSError, http.client.HTTPException, RuntimeError) as exc:
+            return False, {"probe_error": str(exc)}
+        return result == "1", {"result": result}
 
     try:
         wait_until_ready(
@@ -122,13 +135,15 @@ def clickhouse() -> Iterator[dict[str, str]]:
             "container runtime (docker/podman) required but not found"
         )
     port = find_free_port()
+    http_port = find_free_port()
     container: ManagedContainer | None = None
     try:
-        container = _start_clickhouse(runtime, port)
-        _wait_for_clickhouse(container, STARTUP_TIMEOUT)
+        container = _start_clickhouse(runtime, port, http_port)
+        _wait_for_clickhouse(http_port, STARTUP_TIMEOUT)
         env: dict[str, str] = {
             "CLICKHOUSE_HOST": "127.0.0.1",
             "CLICKHOUSE_PORT": str(port),
+            "CLICKHOUSE_HTTP_PORT": str(http_port),
             "CLICKHOUSE_PASSWORD": CLICKHOUSE_PASSWORD,
             "CLICKHOUSE_CONTAINER_ID": container.container_id,
             "CLICKHOUSE_CONTAINER_RUNTIME": runtime.binary,

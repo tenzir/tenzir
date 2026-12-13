@@ -1,0 +1,7 @@
+error: query timed out
+  --> tests/operators/from_sentinelone_data_lake/lifecycle_deadlines/02_stalled.tql:12:1
+   |
+12 | from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = hint: narrow the query or increase `timeout`

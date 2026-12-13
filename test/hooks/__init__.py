@@ -17,6 +17,13 @@ _LOGGER = logging.getLogger("tenzir_test.cli")
 
 
 @hooks.startup
+def disable_ec2_metadata(ctx):
+    # Integration tests use local services. Do not query the host's EC2
+    # metadata service for credentials or region information.
+    ctx.env["AWS_EC2_METADATA_DISABLED"] = "true"
+
+
+@hooks.startup
 def use_v7_parser_inference(ctx):
     # Shared references and option spellings target v7, also in v6 releases.
     # The compatibility shell test unsets this to check the shipped behavior.

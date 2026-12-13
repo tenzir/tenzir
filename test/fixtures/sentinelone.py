@@ -929,6 +929,31 @@ def _base(payload: dict) -> str:
         return payload["pq"]["query"]
 
 
+def _requires_poll(query: str, text: str, scope: str) -> bool:
+    # Launch and delete retries can use a complete response at launch.
+    # Malformed JSON needs a separate poll so the client has a query ID.
+    if query in {
+        "select_scope",
+        "select_echo_times",
+        "select_launch_retry",
+        "select_launch_long_retry",
+        "select_delete_retry",
+    }:
+        return False
+    if query.startswith("select_"):
+        return query == "select_basic" or not isinstance(
+            _STATIC_RESPONSES.get(query), dict
+        )
+    return (
+        "poll_error" in text
+        or query.startswith("pushdown_auth_error")
+        # Oversized integers would prevent parsing the launch ID.
+        or scope in {"hybrid_numeric_positive", "hybrid_numeric_negative"}
+        or scope in {"hybrid_retry", "hybrid_timeout"}
+        or ("| group" in text and scope.startswith("aggregate_"))
+    )
+
+
 def _validate_add_events_payload(payload: object) -> str | None:
     if not isinstance(payload, dict):
         return "payload must be a JSON object"
@@ -1058,6 +1083,12 @@ def _make_handler(
                 return
             try:
                 _check_query(payload)
+                # The API can return the completed result at launch. Only
+                # simulate polling for scenarios that exercise its protocol.
+                scope = payload.get("accountIds", [""])[0]
+                result = None
+                if not _requires_poll(query, text, scope):
+                    result = self._result(payload, scope)
             except QueryError as exc:
                 capture(method="POST", payload=payload, status=400, rejected=str(exc))
                 self._respond(400, {"message": str(exc)})
@@ -1088,25 +1119,10 @@ def _make_handler(
                 self._respond(503, {"error": "response failed after query creation"})
                 return
             capture(method="POST", payload=payload, status=200, id=qid)
-            if payload.get("accountIds") == ["hybrid_inline"]:
-                self._respond(
-                    200,
-                    {
-                        "id": qid,
-                        "stepsCompleted": 2,
-                        "stepsTotal": 2,
-                        "data": _log_page(
-                            _evaluate_log(payload, "hybrid_inline"), payload
-                        ),
-                    },
-                    {"X-Dataset-Query-Forward-Tag": tag},
-                )
-                return
-            self._respond(
-                200,
-                {"id": qid, "stepsCompleted": 0, "stepsTotal": 2},
-                {"X-Dataset-Query-Forward-Tag": tag},
-            )
+            response = {"id": qid, "stepsCompleted": 0, "stepsTotal": 2}
+            if result is not None:
+                response.update(stepsCompleted=2, data=result)
+            self._respond(200, response, {"X-Dataset-Query-Forward-Tag": tag})
 
         def _validate_launch(self, payload: dict[str, Any]) -> str | None:
             if payload.get("queryType") not in {"PQ", "LOG"}:
@@ -1307,21 +1323,23 @@ def _make_handler(
                 )
                 return
             try:
-                if state["payload"]["queryType"] == "LOG":
-                    data = {"rows": _evaluate_log(state["payload"], scope)}
-                else:
-                    data = _evaluate_pq(state["payload"], scope)
+                data = self._result(state["payload"], scope)
             except QueryError as exc:
                 capture(method="GET", id=qid, status=400, rejected=str(exc))
                 self._respond(400, {"message": str(exc)})
                 return
             if isinstance(data, str):
-                # Keep malformed JSON fixtures byte-for-byte to retain their
-                # parser diagnostics while exercising cleanup after a poll.
+                # Preserve malformed JSON verbatim for parser diagnostics.
                 self._respond(200, data)
                 return
-            if state["payload"]["queryType"] == "LOG":
-                data = _log_page(data["rows"], state["payload"])
+            self._respond(
+                200, {"stepsCompleted": step, "stepsTotal": total, "data": data}
+            )
+
+        def _result(self, payload: dict, scope: str) -> dict | str:
+            if payload["queryType"] == "LOG":
+                data = _log_page(_evaluate_log(payload, scope), payload)
+                continuation = "cursor" in payload["log"]
                 if scope == "hybrid_mixed":
                     for match in data["matches"]:
                         values = match["values"]
@@ -1351,10 +1369,10 @@ def _make_handler(
                         values = match["values"]
                         for name in [k for k, v in values.items() if v is None]:
                             del values[name]
-                self._respond(
-                    200, {"stepsCompleted": step, "stepsTotal": total, "data": data}
-                )
-                return
+                return data
+            data = _evaluate_pq(payload, scope)
+            if isinstance(data, str):
+                return data
             data = dict(data)
             data["columns"] = [
                 dict(column, cellType="UNKNOWN", decimalPlaces=0)
@@ -1363,9 +1381,7 @@ def _make_handler(
             data["matchCount"] = len(data["values"])
             if scope in {"hybrid_partial", "aggregate_partial"}:
                 data["omittedEvents"] = 1.0
-            self._respond(
-                200, {"stepsCompleted": step, "stepsTotal": total, "data": data}
-            )
+            return data
 
         def do_DELETE(self) -> None:
             active = self._active_query()
@@ -1504,7 +1520,7 @@ def sentinelone() -> FixtureHandle:
             errors = [call for call in calls if "error" in call]
             assert not errors, errors
             # Only acknowledged launches expose an ID that can be cancelled.
-            # Ambiguous launches are checked for non-replay by lifecycle.py.
+            # The lifecycle_failures suite checks for replay of ambiguous launches.
             launched = {
                 call["id"]
                 for call in calls

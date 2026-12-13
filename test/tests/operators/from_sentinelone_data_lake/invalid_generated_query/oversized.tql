@@ -1,0 +1,4 @@
+let $oversized = "a".repeat(10000)
+from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+  token=env("S1_FIXTURE_TOKEN")
+where message == $oversized

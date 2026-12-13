@@ -1,0 +1,19 @@
+// Structured arrays omit null elements. Serialized JSON keeps them.
+from {sample: "empty", payload: {items: []}},
+     {sample: "only_null", payload: {items: [null]}},
+     {sample: "numbers", payload: {items: [1, null, 2]}},
+     {sample: "strings", payload: {items: ["a", null, "b"]}},
+     {sample: "objects", payload: {items: [{name: "a"}, null]}},
+     {sample: "serialized", payload: r#"{"items":[1,null,2]}"#}
+fork {
+  to_clickhouse table="nulls_plain",
+                host=env("CLICKHOUSE_HOST"),
+                port=int(env("CLICKHOUSE_PORT")),
+                password=env("CLICKHOUSE_PASSWORD"),
+                tls=false, _jobs=1
+}
+to_clickhouse table="nulls_marked",
+              host=env("CLICKHOUSE_HOST"),
+              port=int(env("CLICKHOUSE_PORT")),
+              password=env("CLICKHOUSE_PASSWORD"),
+              tls=false, _jobs=1

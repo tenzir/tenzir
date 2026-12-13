@@ -1,6 +1,7 @@
 suite: from-kafka-json
 fixtures:
   - kafka:
+      fast_start: true
       topic: from_kafka_json_test
       partitions: 1
       messages: 3

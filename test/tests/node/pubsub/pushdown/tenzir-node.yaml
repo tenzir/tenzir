@@ -1,2 +1,14 @@
 tenzir:
   nova: true
+  # Let suite teardown stop the publisher when the subscribers finish.
+  # A probe handler in front of their filters would block pushdown.
+  pipelines:
+    publisher:
+      definition: |
+        every 50ms {
+          from {value: 0, text: "yes", nested: {keep: "rejected-value", drop: 1}, unused: true},
+               {value: 1, text: "no", nested: {keep: "rejected-text", drop: 1}, unused: true},
+               {value: 2, text: "yes", nested: {keep: "yes", drop: 1}, unused: true},
+               {value: 3, text: "yes", nested: {keep: "yes", drop: 1}, unused: true}
+          publish "pushdown"
+        }

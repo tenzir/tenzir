@@ -1,0 +1,7 @@
+---
+error: true
+---
+
+from_s3 "s3://bucket/file" {
+  pass
+}

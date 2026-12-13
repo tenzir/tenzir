@@ -1,0 +1,30 @@
+{
+  timestamp: 2024-01-01T00:00:00Z,
+  severity: 3,
+  threadId: "worker",
+  message: "resolved",
+  event: {
+    type: "DNS Resolved",
+  },
+  account: {
+    id: "a1",
+  },
+  dataSource: {
+    name: "SentinelOne",
+  },
+}
+{
+  timestamp: 2024-01-01T00:00:02Z,
+  severity: 3,
+  threadId: "worker",
+  message: "resolved",
+  event: {
+    type: "DNS Resolved",
+  },
+  account: {
+    id: "a2",
+  },
+  dataSource: {
+    name: "SentinelOne",
+  },
+}

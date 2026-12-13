@@ -1,0 +1,59 @@
+---
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests:
+        - &request
+          type: LOG
+          query: '(x == "hello")'
+          start: "2024-01-01T00:00:00Z"
+          end: "2024-01-02T00:00:00Z"
+        - {<<: *request, query: '(x == "a\"b\\c")'}
+        - {<<: *request, query: '(x == 42)'}
+        - {<<: *request, query: '(x == true)'}
+        - {<<: *request, query: '(x == false)'}
+        - {<<: *request, query: '(x in (true, false))'}
+        - {<<: *request, query: '(x > 9007199254740992)'}
+        - {<<: *request, query: '(x > -42)'}
+        - {<<: *request, query: '(x >= 1.5)'}
+        - {<<: *request, query: '(x < 42)'}
+        - {<<: *request, query: '(42 >= x)'}
+        - {<<: *request, query: '(x < "ascii")'}
+        - {<<: *request, query: '(x in ("a", 1))'}
+        - {<<: *request, query: '(x starts_with:matchcase "pre")'}
+        - {<<: *request, query: '(x ends_with:matchcase "post")'}
+        - {<<: *request, query: '(event._id2 == 42)'}
+        - {<<: *request, query: '(x == 9007199254740992)'}
+        - {<<: *request, query: '(x != 42)'}
+        - {<<: *request, query: '!((x == 42))'}
+        - {<<: *request, query: '!(x = *)'}
+        - {<<: *request, query: '(x = *)'}
+        - {<<: *request, query: '(x > "é")'}
+        - {<<: *request, query: '(x == y)'}
+---
+// Keep the wire spelling of each predicate, including escapes and null checks.
+from {}
+each { empty_events | where x == "hello" } | check_empty
+each { empty_events | where x == "a\"b\\c" } | check_empty
+each { empty_events | where x == 42 } | check_empty
+each { empty_events | where x == true } | check_empty
+each { empty_events | where x == false } | check_empty
+each { empty_events | where x in [true, false] } | check_empty
+each { empty_events | where x > 9007199254740992 } | check_empty
+each { empty_events | where x > -42 } | check_empty
+each { empty_events | where x >= 1.5 } | check_empty
+each { empty_events | where x < 42 } | check_empty
+each { empty_events | where 42 >= x } | check_empty
+each { empty_events | where x < "ascii" } | check_empty
+each { empty_events | where x in ["a", 1] } | check_empty
+each { empty_events | where x.starts_with("pre") } | check_empty
+each { empty_events | where x.ends_with("post") } | check_empty
+each { empty_events | where event._id2 == 42 } | check_empty
+each { empty_events | where x == 9007199254740992 } | check_empty
+each { empty_events | where x != 42 } | check_empty
+each { empty_events | where not (x == 42) } | check_empty
+each { empty_events | where x == null } | check_empty
+each { empty_events | where x != null } | check_empty
+each { empty_events | where x > "é" } | check_empty
+each { empty_events | where x == y } | check_empty

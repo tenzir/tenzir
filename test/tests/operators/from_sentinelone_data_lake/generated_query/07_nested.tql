@@ -1,0 +1,15 @@
+---
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests:
+        - type: PQ
+          query: '| filter (timestamp >= 1704067200000000000) | filter (timestamp < 1704067202000000000) | filter (event.type == "DNS") | columns __tenzir_column_0 = event | limit 1600000'
+        - type: LOG
+          query: '(timestamp >= 1704067200000000000) and (timestamp < 1704067202000000000)'
+---
+// Only the supported predicate permits pushing down the projection of event.
+from {}
+each { window_events | where event.type == "DNS" | select event } | check_empty
+each { window_events | where event.type.length_bytes() == 3 | select event }

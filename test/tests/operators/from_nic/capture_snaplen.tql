@@ -16,4 +16,4 @@ from_nic env("NIC_INTERFACE"), snaplen=48,
 }
 head 1
 select truncated = original_packet_length > captured_packet_length,
-       valid_data = data.length() == 48
+       valid_data = data.encode_hex().length_bytes() == 2 * captured_packet_length

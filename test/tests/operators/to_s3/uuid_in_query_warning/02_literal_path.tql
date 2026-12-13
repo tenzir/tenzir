@@ -1,0 +1,4 @@
+let $root = parent_dir(env("MOCK_S3_JOURNAL"))
+files f"{$root}/{env("MOCK_S3_BUCKET")}", recurse=true
+where type == "regular"
+select key = path.replace(f"{$root}/{env("MOCK_S3_BUCKET")}/", "")

@@ -1,0 +1,7 @@
+{"sample":"fields","payload":{"items":[{"large":9007199254740993,"ratio":1.5}]}}
+{"sample":"lists","payload":{"items":[{"large":[9007199254740993],"ratio":[1.5]}]}}
+{"sample":"nested","payload":{"items":[{"a":{"value":9007199254740993},"b":{"value":1.5}}]}}
+{"sample":"dotted","payload":{"items":[{"a.b":9007199254740993,"a":{"b":1.5}}]},"extra":{"unmapped":{"items":[{"a.b":9007199254740993,"a":{"b":1.5}}]}}}
+{"sample":"fields","payload":{"items":[{"large":9007199254740993,"ratio":1.5}]},"extra":{"unmapped":{"items":[{"large":9007199254740993,"ratio":1.5}]}}}
+{"sample":"lists","payload":{"items":[{"large":[9007199254740993],"ratio":[1.5]}]},"extra":{"unmapped":{"items":[{"large":[9007199254740993],"ratio":[1.5]}]}}}
+{"sample":"nested","payload":{"items":[{"a":{"value":9007199254740993},"b":{"value":1.5}}]},"extra":{"unmapped":{"items":[{"a":{"value":9007199254740993},"b":{"value":1.5}}]}}}

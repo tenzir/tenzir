@@ -1,0 +1,6 @@
+error: `timeout` must be greater than zero
+  --> tests/operators/from_sentinelone_data_lake/lifecycle_failures/01_negative_timeout.tql:11:33
+   |
+11 |   query="select_basic", timeout=-1s
+   |                                 ^^^
+   |

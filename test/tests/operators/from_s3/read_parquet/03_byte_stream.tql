@@ -1,0 +1,9 @@
+from_s3 f"s3://{env("S3_PUBLIC_BUCKET")}/scan.parquet?endpoint_override={env("S3_ENDPOINT")}&scheme=http",
+  anonymous=true {
+  split_bytes 97
+  read_parquet
+}
+where nested.x >= 54
+select id
+head 2
+write_json compact=true

@@ -62,6 +62,7 @@ class CloudWatchFakeOptions:
     reject_phrases: list[str] = field(default_factory=list)
     # Whether Live Tail marks its update as sampled.
     sampled: bool = False
+    live_tail_supported: bool = True
 
 
 @dataclass(frozen=True)
@@ -238,6 +239,14 @@ def run() -> FixtureHandle:
             )
 
         def _start_live_tail(self, body: dict[str, Any]) -> None:
+            if not options.live_tail_supported:
+                # A service without Live Tail returns 501. Let the client exhaust
+                # its retries immediately, without sleeping between attempts.
+                self.send_response(501)
+                self.send_header("Retry-After", "0")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             pattern = body.get("logEventFilterPattern")
             results = [
                 {
@@ -319,7 +328,6 @@ def run() -> FixtureHandle:
     return FixtureHandle(
         env={
             "AWS_ENDPOINT_URL_LOGS": f"http://{_HOST}:{server.server_port}",
-            "AWS_EC2_METADATA_DISABLED": "true",
             "CLOUDWATCH_FAKE_GROUP_ARN": _GROUP_ARN,
         },
         teardown=teardown,

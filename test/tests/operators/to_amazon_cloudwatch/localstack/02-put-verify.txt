@@ -1,1 +1,1 @@
-has_cw_one: True
+cw-one

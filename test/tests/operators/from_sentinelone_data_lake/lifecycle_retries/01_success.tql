@@ -1,0 +1,15 @@
+// Keep the full 20-second launch retry while the other queries make progress.
+// Each fixture scenario has its own retry state and query ID.
+from {query: "select_launch_retry"},
+     {query: "select_launch_long_retry"},
+     {query: "select_retry"},
+     {query: "select_transport_retry"},
+     {query: "select_delete_retry"}
+each parallel=5 {
+  from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+    token=env("S1_FIXTURE_TOKEN"), query=$this.query
+  query = $this.query
+}
+summarize query, ids=collect(event_id)
+sort query
+write_ndjson

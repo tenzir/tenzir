@@ -1,3 +1,4 @@
-total=3
-default_tag=3
-ok
+{
+  total: 3,
+  default_tag: 3,
+}

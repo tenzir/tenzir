@@ -1,6 +1,7 @@
 suite: from-kafka-configured-pipeline-fairness
 fixtures:
   - kafka:
+      fast_start: true
       topic: from_kafka_configured_pipeline_fairness
       partitions: 1
       messages: 0

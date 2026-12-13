@@ -1,0 +1,26 @@
+---
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests:
+        - &request
+          type: PQ
+          query: "pushdown_capped | limit 1"
+          start: "2024-01-01T00:00:00Z"
+          end: "2024-01-02T00:00:00Z"
+        - *request
+---
+
+// A single whole event also keeps the projection local.
+from {infer: true}, {infer: false}
+each parallel=1 {
+  from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+    token=env("S1_FIXTURE_TOKEN"),
+    query="pushdown_capped", start=2024-01-01, end=2024-01-02,
+    infer_types=$this.infer
+  head 1
+  select id
+  enumerate index
+  summarize rows=count(), ordered=all(id != null and id == index)
+}

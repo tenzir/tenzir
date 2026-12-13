@@ -1,0 +1,6 @@
+error: failed to make http request: proxygen::coro::HTTPError: Error receiving response headers, err=HTTP source aborted err=TRANSPORT_EOF
+  --> tests/operators/from_sentinelone_data_lake/lifecycle_failures/03_transport.tql:13:1
+   |
+13 | from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |

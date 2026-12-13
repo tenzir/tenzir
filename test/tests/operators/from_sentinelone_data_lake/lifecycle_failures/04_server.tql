@@ -1,0 +1,15 @@
+---
+error: true
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests:
+        - type: PQ
+          query: select_launch_server_error
+          status: 503
+---
+// The server created the query but never returned its ID.
+from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+  token=env("S1_FIXTURE_TOKEN"),
+  query="select_launch_server_error"

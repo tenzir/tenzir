@@ -1,0 +1,7 @@
+error: invalid `Retry-After` response header
+  --> tests/operators/from_sentinelone_data_lake/lifecycle_failures/02_invalid.tql:12:1
+   |
+12 | from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: received `invalid`

@@ -1,0 +1,7 @@
+error: retry delay exceeds the query keep-alive window
+  --> tests/operators/from_sentinelone_data_lake/lifecycle_failures/08_slow_retry.tql:12:1
+   |
+12 | from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: {"error": "rate limited"}

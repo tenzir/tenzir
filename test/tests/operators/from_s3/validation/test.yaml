@@ -1,2 +1,4 @@
 suite: from-s3-validation
 fixtures: []
+runner: dump-plan
+timeout: 10

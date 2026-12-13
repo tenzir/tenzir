@@ -1,5 +1,4 @@
 # runner: python
-# fixtures: [clickhouse]
 # timeout: 120
 """Adding a catch-all must not redirect serialized JSON from a mapped column."""
 
@@ -8,33 +7,14 @@ import os
 import shlex
 import subprocess
 
-# /// script
-# ///
-
-
-def query(sql: str) -> str:
-    result = subprocess.run(
-        [
-            os.environ["CLICKHOUSE_CONTAINER_RUNTIME"],
-            "exec",
-            os.environ["CLICKHOUSE_CONTAINER_ID"],
-            "clickhouse-client",
-            f"--password={os.environ['CLICKHOUSE_PASSWORD']}",
-            "--multiquery",
-            "--query",
-            sql,
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=30,
-    )
-    return result.stdout.strip()
+from fixtures.clickhouse import query
 
 
 def main() -> None:
     query("""
-CREATE TABLE json_plain (id Int64, payload JSON) ENGINE=Memory;
+CREATE TABLE json_plain (id Int64, payload JSON) ENGINE=Memory
+""")
+    query("""
 CREATE TABLE json_catch_all (
   id Int64, payload JSON, extra JSON COMMENT 'tenzir:catch_all'
 ) ENGINE=Memory;

@@ -1,0 +1,7 @@
+error: operator does not accept nova_events
+ --> tests/operators/from_s3/validation/error_upstream.tql:6:1
+  |
+6 | from_s3 "s3://bucket/file" {
+  | ^^^^^^^
+  |
+  = docs: https://tenzir.com/docs/reference/operators/from_s3

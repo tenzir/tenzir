@@ -1,1 +1,6 @@
-ok
+id	Int64
+name	LowCardinality(String)
+ts	DateTime64(3, \'UTC\')
+0	alpha	2024-01-01 12:00:00.123
+1	beta	2024-06-15 08:30:00.000
+2	alpha	2024-12-31 23:59:59.999

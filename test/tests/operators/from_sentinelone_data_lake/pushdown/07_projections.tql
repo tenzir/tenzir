@@ -1,0 +1,54 @@
+---
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests:
+        - &request
+          type: PQ
+          query: '| filter (event.type == "DNS Resolved") | columns __tenzir_column_0 = event.type, __tenzir_column_1 = account.id | limit 1600000'
+          start: "2024-01-01T00:00:00Z"
+          end: "2024-01-02T00:00:00Z"
+        - {<<: *request, type: 'LOG', query: ''}
+        - {<<: *request, query: '| filter (dataSource.name == "SentinelOne") | columns __tenzir_column_0 = dataSource.name, __tenzir_column_1 = account.id | limit 1600000'}
+        - {<<: *request, query: '| columns __tenzir_column_0 = dataSource.name | limit 1600000'}
+        - {<<: *request, type: 'LOG', query: '(event.type == "DNS Resolved")'}
+---
+from {}
+each {
+  projection_events
+  where event.type == "DNS Resolved"
+  select event.type, account.id
+}
+summarize events=collect(this)
+assert events == [
+  {event: {type: "DNS Resolved"}, account: {id: "a1"}},
+  {event: {type: "DNS Resolved"}, account: {id: "a2"}},
+]
+
+// A local filter keeps the projection local.
+each {
+  projection_events
+  where event.type.length_bytes() == 12
+  select account.id
+}
+summarize events=collect(this)
+assert events == [{account: {id: "a1"}}, {account: {id: "a2"}}]
+
+// The field dataSource resembles a command name.
+each {
+  projection_events
+  where dataSource.name == "SentinelOne"
+  select dataSource.name, account.id
+}
+summarize events=collect(this)
+assert events == [
+  {dataSource: {name: "SentinelOne"}, account: {id: "a1"}},
+  {dataSource: {name: "SentinelOne"}, account: {id: "a2"}},
+]
+each { projection_events | select dataSource.name }
+summarize names=collect(dataSource.name)
+assert names == ["SentinelOne", "Other", "SentinelOne"]
+
+// Without a projection, retain even the attributes the filter never mentions.
+each { projection_events | where event.type == "DNS Resolved" }

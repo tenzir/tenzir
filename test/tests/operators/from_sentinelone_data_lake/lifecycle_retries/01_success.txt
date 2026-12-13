@@ -1,0 +1,5 @@
+{"query":"select_delete_retry","ids":[42,43]}
+{"query":"select_launch_long_retry","ids":[42,43]}
+{"query":"select_launch_retry","ids":[42,43]}
+{"query":"select_retry","ids":[42,43]}
+{"query":"select_transport_retry","ids":[42,43]}

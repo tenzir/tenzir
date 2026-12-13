@@ -206,6 +206,9 @@ def _start_hlc_server(
                     + "\n"
                 )
             self.send_response(status)
+            if status == 500:
+                # Exercise retry exhaustion without waiting through exponential backoff.
+                self.send_header("Retry-After", "0")
             self.end_headers()
 
         def log_message(self, fmt: str, *args: object) -> None:
@@ -397,7 +400,6 @@ def run() -> FixtureHandle:
             "AWS_SECRET_ACCESS_KEY": TEST_SECRET_KEY,
             "AWS_REGION": TEST_REGION,
             "AWS_DEFAULT_REGION": TEST_REGION,
-            "AWS_EC2_METADATA_DISABLED": "true",
             "LOCALSTACK_CLOUDWATCH_LOG_GROUP": group,
             "LOCALSTACK_CLOUDWATCH_LOG_GROUP_ARN": group_arn,
             "LOCALSTACK_CLOUDWATCH_LOG_STREAM_FILTER": filter_stream,

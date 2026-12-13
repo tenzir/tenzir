@@ -1,0 +1,15 @@
+// Only the JSON destination should serialize its payload.
+from {sql: "DESCRIBE dyn_a SETTINGS describe_compact_output=1"},
+     {sql: "SELECT toString(payload) AS json_value FROM dyn_a ORDER BY json_value"},
+     {sql: "SELECT payload FROM dyn_b ORDER BY payload"}
+each $sql=sql, parallel=1 {
+  from_http f"http://{env("CLICKHOUSE_HOST")}:{env("CLICKHOUSE_HTTP_PORT")}/?wait_end_of_query=1",
+            headers={
+              "X-ClickHouse-User": "default",
+              "X-ClickHouse-Key": env("CLICKHOUSE_PASSWORD"),
+            },
+            body=$sql {
+    read_lines
+  }
+}
+write_lines

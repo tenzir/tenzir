@@ -1,0 +1,96 @@
+---
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests:
+        - type: LOG
+          query: '(timestamp >= 1704067200000000000) and (timestamp < 1704067202000000000) and (event_id == 42)'
+          start: '2023-12-31T23:59:59.999Z'
+          end: '2024-01-01T00:00:02.002Z'
+        - type: PQ
+          query: '| filter (timestamp >= 1704067200000000000) | filter (timestamp < 1704067202000000000) | filter (message starts_with:matchcase "login") | columns __tenzir_column_0 = event_id | limit 1600000'
+          start: '2023-12-31T23:59:59.999Z'
+          end: '2024-01-01T00:00:02.002Z'
+        - type: LOG
+          query: '(timestamp >= 1704067200000000000) and (timestamp < 1704067202000000000) and (event_id > 40)'
+          start: '2023-12-31T23:59:59.999Z'
+          end: '2024-01-01T00:00:02.002Z'
+        - type: PQ
+          query: '| filter (timestamp >= 1704067200000000000) | filter (timestamp < 1704067202000000000) | columns __tenzir_column_0 = event_id | limit 1600000'
+          start: '2023-12-31T23:59:59.999Z'
+          end: '2024-01-01T00:00:02.002Z'
+        - type: PQ
+          query: '| filter (timestamp >= 1704067200000000000) | filter (timestamp < 1704067202000000000) | columns __tenzir_column_0 = event_id | limit 1600000'
+          start: '2023-12-31T23:59:59.999Z'
+          end: '2024-01-01T00:00:02.002Z'
+        - type: PQ
+          query: '| filter (timestamp >= 1704067200000000000) | filter (timestamp < 1704067202000000000) | columns __tenzir_column_0 = event_id | limit 1600000'
+          start: '2024-01-01T00:00:00.500Z'
+          end: '2024-01-01T00:00:02Z'
+        - type: LOG
+          query: ''
+---
+// A limit keeps the projection local. A supported projection uses PowerQuery.
+from {}
+each {
+  lake_events
+  where timestamp >= 2024-01-01T00:00:00Z and timestamp < 2024-01-01T00:00:02Z
+  where event_id == 42
+  head 1
+  select event_id
+}
+summarize events=collect(this)
+assert events == [{event_id: 42}]
+each {
+  lake_events
+  where timestamp >= 2024-01-01T00:00:00Z and timestamp < 2024-01-01T00:00:02Z
+  where message.starts_with("login")
+  select event_id
+}
+summarize events=collect(this)
+assert events == [{event_id: 42}]
+each {
+  lake_events
+  where timestamp >= 2024-01-01T00:00:00Z and timestamp < 2024-01-01T00:00:02Z
+  where event_id > 40 and message.length_bytes() == 13
+  head 1
+  select event_id
+}
+summarize events=collect(this)
+assert events == [{event_id: 42}]
+each {
+  lake_events
+  where timestamp >= 2024-01-01T00:00:00Z and timestamp < 2024-01-01T00:00:02Z
+  select event_id
+}
+summarize events=collect(this)
+assert events == [{event_id: 42}, {event_id: 43}]
+
+// A constant expression produces the same bounds as the literal window.
+each {
+  let $end = 2024-01-01T00:00:02Z
+  lake_events
+  where timestamp >= $end - 2s and timestamp < $end
+  select event_id
+}
+summarize events=collect(this)
+assert events == [{event_id: 42}, {event_id: 43}]
+
+// Explicit bounds constrain the scan, including when filtering locally.
+each {
+  from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+    token=env("S1_FIXTURE_TOKEN"),
+    start=2024-01-01T00:00:00.5Z, end=2024-01-01T00:00:02Z
+  where timestamp >= 2024-01-01T00:00:00Z and timestamp < 2024-01-01T00:00:02Z
+  select event_id
+}
+summarize events=collect(this)
+assert events == [{event_id: 43}]
+each {
+  from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+    token=env("S1_FIXTURE_TOKEN"),
+    start=2024-01-01T00:00:00Z, end=2024-01-01T00:00:02Z
+  where message.length_bytes() == 13
+  select event_id
+}

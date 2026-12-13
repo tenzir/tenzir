@@ -1,0 +1,24 @@
+warning: binary operator `in` does not accept the argument type combination `(string, subnet)`
+  --> tests/operators/from_sentinelone_data_lake/pushdown/05_numeric_strings.tql:21:21
+   |
+21 |   where n == 42 and addr in 192.0.2.0/24
+   |                     ~~~~~~~~~~~~~~~~~~~~
+   |
+
+warning: binary operator `in` does not accept the argument type combination `(string, subnet)`
+  --> tests/operators/from_sentinelone_data_lake/pushdown/05_numeric_strings.tql:30:21
+   |
+30 |   where n == 42 and addr in 192.0.2.0/24
+   |                     ~~~~~~~~~~~~~~~~~~~~
+   |
+
+warning: event does not have field
+  --> tests/operators/from_sentinelone_data_lake/pushdown/05_numeric_strings.tql:39:55
+   |
+39 | each { numeric_events | head 1000 | where n == 42 and missing != null } | check_empty
+   |                                                       ~~~~~~~
+   |
+   = hint: append `?` to suppress this warning
+{
+  rows: 0,
+}

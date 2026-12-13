@@ -1,0 +1,36 @@
+from {sql: r#"
+CREATE TABLE test_null_default (
+    id Int64,
+    lit Int64 DEFAULT 7,
+    expr Int64 DEFAULT id * 10,
+    name String DEFAULT concat('id-', toString(id)),
+    tags Array(Nullable(String)) DEFAULT ['x'],
+    meta JSON DEFAULT '{"k":"d"}'
+) ENGINE = MergeTree ORDER BY id
+"#},
+     {sql: r#"
+CREATE TABLE test_null_default_catch_all (
+    time DateTime64(9, 'UTC'),
+    class_uid Int32 DEFAULT 0,
+    activity_id Int32 DEFAULT 0,
+    severity_id Int32 DEFAULT class_uid % 1000,
+    tags Array(Nullable(String)) DEFAULT ['x'],
+    event JSON COMMENT 'tenzir:catch_all'
+) ENGINE = MergeTree ORDER BY (class_uid, time)
+"#},
+     {sql: r#"
+CREATE TABLE test_null_required (
+    id Int64,
+    req Int64
+) ENGINE = MergeTree ORDER BY id
+"#}
+each $sql=sql, parallel=1 {
+  from_http f"http://{env("CLICKHOUSE_HOST")}:{env("CLICKHOUSE_HTTP_PORT")}/?wait_end_of_query=1",
+            headers={
+              "X-ClickHouse-User": "default",
+              "X-ClickHouse-Key": env("CLICKHOUSE_PASSWORD"),
+            },
+            body=$sql {
+    read_lines
+  }
+}

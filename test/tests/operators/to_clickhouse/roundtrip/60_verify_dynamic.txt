@@ -1,1 +1,6 @@
-ok
+kind	String
+payload	JSON
+{"x":1}
+{"y":[1,2]}
+hello
+world

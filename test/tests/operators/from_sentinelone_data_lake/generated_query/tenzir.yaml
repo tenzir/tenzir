@@ -1,0 +1,17 @@
+tenzir:
+  nova: true
+  operators:
+    lake_events: |
+      from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+        token=env("S1_FIXTURE_TOKEN")
+    empty_events: |
+      from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+        token=env("S1_FIXTURE_TOKEN"),
+        account_ids=["pushdown_empty"]
+    window_events: |
+      empty_events
+      where timestamp >= 2024-01-01T00:00:00Z and timestamp < 2024-01-01T00:00:02Z
+    # Feed the next each one event without pushing a count into the query.
+    check_empty: |
+      summarize rows=count()
+      assert rows == 0

@@ -1,0 +1,4 @@
+// No poll, cancellation or replay is possible without an acknowledged ID.
+from_file env("S1_FIXTURE_LRQ_CAPTURE_FILE") { read_ndjson }
+select method, query=payload?.pq?.query?, status, created=id? != null
+write_ndjson

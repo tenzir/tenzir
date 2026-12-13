@@ -1,0 +1,6 @@
+error: StartLiveTail returned HTTP 501
+  --> tests/operators/from_amazon_cloudwatch/live_tail_unsupported.tql:13:1
+   |
+13 | from_amazon_cloudwatch env("CLOUDWATCH_FAKE_GROUP_ARN"),
+   | ^^^^^^^^^^^^^^^^^^^^^^
+   |

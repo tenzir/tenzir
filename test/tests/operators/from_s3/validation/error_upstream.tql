@@ -1,0 +1,9 @@
+---
+error: true
+---
+
+from {x: 1}
+from_s3 "s3://bucket/file" {
+  read_lines
+}
+write_lines

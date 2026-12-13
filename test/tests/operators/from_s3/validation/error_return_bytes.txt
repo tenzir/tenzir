@@ -1,0 +1,6 @@
+error: pipeline must not return bytes
+ --> tests/operators/from_s3/validation/error_return_bytes.tql:5:28
+  |
+5 | from_s3 "s3://bucket/file" {
+  |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |

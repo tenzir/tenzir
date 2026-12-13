@@ -1,0 +1,6 @@
+// Every launched query must end with its own DELETE.
+from_file env("S1_FIXTURE_LRQ_CAPTURE_FILE") { read_ndjson }
+summarize id, query=first(payload?.pq?.query?), final=last(method)
+select query, final
+sort query
+write_ndjson

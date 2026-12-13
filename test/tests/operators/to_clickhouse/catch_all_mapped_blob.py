@@ -1,5 +1,4 @@
 # runner: python
-# fixtures: [clickhouse]
 # timeout: 120
 """Adding a catch-all must preserve blob writes to Array(UInt8)."""
 
@@ -8,28 +7,7 @@ import os
 import shlex
 import subprocess
 
-# /// script
-# ///
-
-
-def query(sql: str) -> str:
-    result = subprocess.run(
-        [
-            os.environ["CLICKHOUSE_CONTAINER_RUNTIME"],
-            "exec",
-            os.environ["CLICKHOUSE_CONTAINER_ID"],
-            "clickhouse-client",
-            f"--password={os.environ['CLICKHOUSE_PASSWORD']}",
-            "--multiquery",
-            "--query",
-            sql,
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=30,
-    )
-    return result.stdout.strip()
+from fixtures.clickhouse import query
 
 
 def main() -> None:
@@ -40,7 +18,7 @@ def main() -> None:
         ("boundaries", '"AH+A/w==".decode_base64()', [0, 127, 128, 255]),
     ):
         for catch_all in (False, True):
-            table = f"mapped_{case}_{int(catch_all)}"
+            table = f"mapped_blob_{case}_{int(catch_all)}"
             extra = ", extra JSON COMMENT 'tenzir:catch_all'" if catch_all else ""
             query(f"CREATE TABLE {table} (payload Array(UInt8){extra}) ENGINE=Memory")
             program = f'''from {{payload:{expression}}}

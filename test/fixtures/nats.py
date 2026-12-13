@@ -160,13 +160,23 @@ def _seed_stream(
     container: ManagedContainer,
     opts: NatsOptions,
 ) -> None:
-    for index in range(1, opts.messages + 1):
-        _run_nats_cli(
-            runtime,
-            container,
-            opts.cli_image,
-            ["pub", opts.subject, f"message-{index:04d}"],
-        )
+    if not opts.messages:
+        return
+    # Publish in one CLI container and wait for JetStream to acknowledge each
+    # message before the test starts. Count is one-based.
+    _run_nats_cli(
+        runtime,
+        container,
+        opts.cli_image,
+        [
+            "pub",
+            "--jetstream",
+            "--count",
+            str(opts.messages),
+            opts.subject,
+            'message-{{printf "%04d" Count}}',
+        ],
+    )
 
 
 @fixture(options=NatsOptions, tags=("container",))

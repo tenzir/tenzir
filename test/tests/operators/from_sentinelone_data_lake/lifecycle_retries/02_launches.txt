@@ -1,0 +1,5 @@
+{"query":"select_delete_retry","statuses":[200]}
+{"query":"select_launch_long_retry","statuses":[429,200]}
+{"query":"select_launch_retry","statuses":[429,200]}
+{"query":"select_retry","statuses":[200]}
+{"query":"select_transport_retry","statuses":[200]}

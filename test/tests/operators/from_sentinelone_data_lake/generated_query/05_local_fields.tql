@@ -1,0 +1,23 @@
+---
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests:
+        - &request
+          type: LOG
+          query: '(timestamp >= 1704067200000000000) and (timestamp < 1704067202000000000)'
+        - *request
+        - *request
+        - *request
+        - *request
+        - *request
+---
+// Only the time filter can run remotely.
+from {}
+each { window_events | where this["a.b"] == 1 } | check_empty
+each { window_events | where this["not"] == 1 } | check_empty
+each { window_events | where this["a-b"] == 1 } | check_empty
+each { window_events | where this[key] == 1 } | check_empty
+each { window_events | where event[key] == 1 } | check_empty
+each { window_events | where "event_id" in this.keys() } | check_empty

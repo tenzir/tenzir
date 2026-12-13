@@ -1,0 +1,3 @@
+{"tenant":false,"accounts":["a","b"]}
+{"tenant":true,"accounts":null}
+{"tenant":true,"accounts":null}

@@ -1,0 +1,15 @@
+---
+error: true
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests:
+        - type: LOG
+          query: '(poll_error == 1)'
+          status: 200
+---
+// A rejected generated query must not fall back to another launch.
+from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+  token=env("S1_FIXTURE_TOKEN")
+where poll_error == 1

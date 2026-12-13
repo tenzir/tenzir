@@ -1,3 +1,4 @@
-total=3
-dropped=0
-ok
+{
+  total: 3,
+  dropped: 0,
+}

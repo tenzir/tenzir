@@ -1,0 +1,6 @@
+// The second append doubles the initial 10,000 rows.
+from_clickhouse sql="SELECT count() AS total FROM test_basic",
+                host=env("CLICKHOUSE_HOST"),
+                port=int(env("CLICKHOUSE_PORT")),
+                password=env("CLICKHOUSE_PASSWORD"),
+                tls=false

@@ -555,8 +555,6 @@ def run() -> Iterator[dict[str, str]]:
             "AWS_SECRET_ACCESS_KEY": TEST_SECRET_KEY,
             "AWS_REGION": TEST_REGION,
             "AWS_DEFAULT_REGION": TEST_REGION,
-            # Disable EC2 instance metadata lookup (causes timeouts when not on EC2)
-            "AWS_EC2_METADATA_DISABLED": "true",
             # Test resource identifiers
             "LOCALSTACK_S3_BUCKET": resources["bucket_name"],
             "LOCALSTACK_S3_TEST_URI": f"s3://{resources['bucket_name']}/test.json",

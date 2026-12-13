@@ -1,0 +1,94 @@
+---
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests:
+        - type: LOG
+          query: '(timestamp >= 1704110400123456789) and (timestamp < 1704114000123456789)'
+          start: "2024-01-01T12:00:00.122Z"
+          end: "2024-01-01T13:00:00.125Z"
+        - type: LOG
+          query: '(timestamp > 1704110400000000000) and (timestamp <= 1704114000000000000)'
+          start: '2024-01-01T11:59:59.999Z'
+          end: '2024-01-01T13:00:00.002Z'
+        - type: LOG
+          query: '(1704110400000000000 <= timestamp) and (1704114000000000000 > timestamp)'
+          start: '2024-01-01T11:59:59.999Z'
+          end: '2024-01-01T13:00:00.002Z'
+        - type: LOG
+          query: '(timestamp >= 1672531200000000000) and (timestamp < 1735689600000000000)'
+          start: '2024-01-01T00:00:00Z'
+          end: '2024-01-02T00:00:00Z'
+        - type: LOG
+          query: '(timestamp >= 1672531200000000000) and (timestamp < 1735689600000000000)'
+          start: '2022-12-31T23:59:59.999Z'
+          end: '2024-01-02T00:00:00Z'
+        - type: LOG
+          query: '((timestamp < 1704110400000000000) or (timestamp > 1704114000000000000))'
+          start: '2024-01-01T00:00:00Z'
+          end: '2024-01-02T00:00:00Z'
+        - type: LOG
+          query: '(timestamp >= 1704110400123456789)'
+          start: '2024-01-01T12:00:00.123456789Z'
+          end: '2024-01-02T00:00:00Z'
+        - type: LOG
+          query: '(timestamp <= 1704114000123456789)'
+          start: '2024-01-01T00:00:00Z'
+          end: '2024-01-01T13:00:00.123456789Z'
+        - type: PQ
+          query: 'pushdown_empty | group n=count()'
+          start: "2024-01-01T00:00:00Z"
+          end: "2024-01-01T00:00:00Z"
+---
+// Round the request outwards, preserving nanoseconds in the filter.
+// Explicit bounds constrain the request. Contradictory filters skip it.
+from {}
+each {
+  empty_events
+  where timestamp >= 2024-01-01T12:00:00.123456789Z and timestamp < 2024-01-01T13:00:00.123456789Z
+} | check_empty
+each {
+  empty_events
+  where timestamp > 2024-01-01T12:00:00Z and timestamp <= 2024-01-01T13:00:00Z
+} | check_empty
+each {
+  empty_events
+  where 2024-01-01T12:00:00Z <= timestamp and 2024-01-01T13:00:00Z > timestamp
+} | check_empty
+each { empty_events | where timestamp >= 2023-01-01 and timestamp < 2025-01-01 } | check_empty
+each {
+  from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+    token=env("S1_FIXTURE_TOKEN"),
+    account_ids=["pushdown_empty"],
+    end=2024-01-02T00:00:00Z
+  where timestamp >= 2023-01-01 and timestamp < 2025-01-01
+} | check_empty
+each { empty_events | where timestamp < 2024-01-01T12:00:00Z or timestamp > 2024-01-01T13:00:00Z } | check_empty
+each {
+  empty_events
+  where timestamp > 2024-01-01T13:00:00Z and timestamp < 2024-01-01T12:00:00Z
+} | check_empty
+each {
+  from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+    token=env("S1_FIXTURE_TOKEN"),
+    account_ids=["pushdown_empty"],
+    start=2024-01-01T12:00:00.123456789Z, end=2024-01-02T00:00:00Z
+  where timestamp >= 2024-01-01T12:00:00.123456789Z
+} | check_empty
+each {
+  from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+    token=env("S1_FIXTURE_TOKEN"),
+    account_ids=["pushdown_empty"],
+    start=2024-01-01T00:00:00Z, end=2024-01-01T13:00:00.123456789Z
+  where timestamp <= 2024-01-01T13:00:00.123456789Z
+} | check_empty
+
+// Even an empty explicit window can produce a row for an aggregate.
+each {
+  from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+    token=env("S1_FIXTURE_TOKEN"),
+    account_ids=["pushdown_empty"],
+    query="pushdown_empty | group n=count()",
+    start=2024-01-01T00:00:00Z, end=2024-01-01T00:00:00Z
+}

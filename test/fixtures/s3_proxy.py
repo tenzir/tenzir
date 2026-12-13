@@ -1,5 +1,9 @@
 """S3 proxy fixtures for sink fault injection tests."""
 
+# /// script
+# dependencies = ["boto3"]
+# ///
+
 from __future__ import annotations
 
 import http.client
@@ -15,9 +19,8 @@ from tenzir_test.fixtures.container_runtime import detect_runtime
 
 from ._cloud_storage import BUCKET, PUBLIC_BUCKET
 from ._utils import find_free_port
+from .localstack import TEST_ACCESS_KEY, TEST_SECRET_KEY
 from .s3 import (
-    ACCESS_KEY,
-    SECRET_KEY,
     STARTUP_TIMEOUT,
     _setup_localstack_data,
     _start_localstack,
@@ -188,7 +191,7 @@ def s3_fail_complete() -> FixtureHandle:
     container = _start_localstack(runtime, upstream_port)
     try:
         _wait_for_localstack(upstream_port, STARTUP_TIMEOUT)
-        _setup_localstack_data(container)
+        _setup_localstack_data(upstream_port)
         proxy, _, proxy_port = _start_proxy(
             _ProxyConfig(
                 upstream_port=upstream_port,
@@ -209,8 +212,8 @@ def s3_fail_complete() -> FixtureHandle:
     return FixtureHandle(
         env={
             "S3_ENDPOINT": f"127.0.0.1:{proxy_port}",
-            "S3_ACCESS_KEY": ACCESS_KEY,
-            "S3_SECRET_KEY": SECRET_KEY,
+            "S3_ACCESS_KEY": TEST_ACCESS_KEY,
+            "S3_SECRET_KEY": TEST_SECRET_KEY,
             "S3_BUCKET": BUCKET,
             "S3_PUBLIC_BUCKET": PUBLIC_BUCKET,
             "S3_CONTAINER_RUNTIME": runtime.binary,

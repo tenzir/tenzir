@@ -102,7 +102,6 @@ def run() -> FixtureHandle:
     return FixtureHandle(
         env={
             "AWS_ENDPOINT_URL_LOGS": f"http://127.0.0.1:{port}",
-            "AWS_EC2_METADATA_DISABLED": "true",
         },
         teardown=teardown,
         hooks={"assert_test": assert_test},

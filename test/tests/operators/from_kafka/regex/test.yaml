@@ -1,6 +1,7 @@
 suite: from-kafka-regex
 fixtures:
   - kafka:
+      fast_start: true
       topic: regex_topic_a
       extra_topics: regex_topic_b
       partitions: 1

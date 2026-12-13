@@ -1,11 +1,18 @@
-// Keep publishing for about ten seconds, like the other parallel pub/sub
-// suites, so that the subscriber gets its events however late it attaches.
-every 100ms {
-  from {}
-  repeat 1024
-  enumerate index
-  @name = "schema" + index.string()
-  batch 1024
+// Probe with a single row until the subscriber attaches, then send all
+// schemas exactly once.
+every 50ms {
+  export
+  where @name == "ready"
+  summarize n=count()
+  if n == 0 {
+    this = {index: 1024}
+    publish "many-schemas"
+  }
 }
-head 102400
+head 1
+this = {}
+repeat 1024
+enumerate index
+@name = "schema" + index.string()
+batch 1024
 publish "many-schemas"

@@ -1,0 +1,15 @@
+// A failed poll must still release its query. Only transient errors retry.
+from_file env("S1_FIXTURE_LRQ_CAPTURE_FILE") { read_ndjson }
+where id? != null and not (method == "POST" and status != 200)
+summarize id, query=first(payload?.pq?.query?), methods=collect(method),
+  statuses=collect(status), times=collect(time)
+if query == "select_retry_exhausted" {
+  // Entry zero is the launch. The five GETs use exponential backoff.
+  assert times[2] - times[1] >= 0.5
+  assert times[3] - times[2] >= 1
+  assert times[4] - times[3] >= 2
+  assert times[5] - times[4] >= 4
+}
+select query, methods, statuses
+sort query
+write_ndjson

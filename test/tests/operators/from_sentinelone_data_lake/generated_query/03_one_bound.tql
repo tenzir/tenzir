@@ -1,0 +1,20 @@
+---
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests:
+        - type: LOG
+          query: '(timestamp >= 1704067200000000000)'
+          start: '2023-12-31T23:59:59.999Z'
+        - type: LOG
+          query: '(timestamp < 1704067202000000000)'
+          start: '2023-12-31T00:00:02.002Z'
+          end: '2024-01-01T00:00:02.002Z'
+---
+// Infer either endpoint independently and fill in the missing bound.
+from {}
+each { lake_events | where timestamp >= 2024-01-01T00:00:00Z }
+summarize count()
+each { lake_events | where timestamp < 2024-01-01T00:00:02Z }
+select event_id

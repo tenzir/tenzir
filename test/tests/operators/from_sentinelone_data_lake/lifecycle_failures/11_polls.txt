@@ -1,0 +1,5 @@
+{"query":"select_expired","methods":["POST","GET","DELETE"],"statuses":[200,404,404]}
+{"query":"select_poll_error","methods":["POST","GET","DELETE"],"statuses":[200,400,200]}
+{"query":"select_poll_retry_overflow","methods":["POST","GET","DELETE"],"statuses":[200,429,200]}
+{"query":"select_retry_exhausted","methods":["POST","GET","GET","GET","GET","GET","DELETE"],"statuses":[200,503,503,503,503,503,200]}
+{"query":"select_slow_retry","methods":["POST","GET","DELETE"],"statuses":[200,429,200]}

@@ -1,0 +1,7 @@
+error: cannot construct a SentinelOne query from TQL
+ --> tests/operators/from_sentinelone_data_lake/invalid_generated_query/hyphenated_field.tql:1:1
+  |
+1 | from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = hint: add a supported `where`, `head`, or `summarize`, or specify `query`, `start`, or `end`

@@ -1,0 +1,43 @@
+---
+assertions:
+  fixtures:
+    sentinelone:
+      queries_cancelled: true
+      expected_requests:
+        - &request
+          type: LOG
+          query: ''
+          start: "2024-01-01T00:00:00Z"
+          end: "2024-01-02T00:00:00Z"
+        - *request
+        - *request
+        - *request
+        - *request
+        - *request
+        - *request
+        - *request
+        - *request
+        - *request
+        - *request
+        - *request
+        - *request
+        - *request
+        - *request
+---
+// Unsupported predicates read all events and run locally.
+from {}
+each { empty_events | where x } | check_empty
+each { empty_events | where not x } | check_empty
+each { empty_events | where x in [] } | check_empty
+each { empty_events | where x in [1, null] } | check_empty
+each { empty_events | where x == 9007199254740993 } | check_empty
+each { empty_events | where x == "a\nb" } | check_empty
+each { empty_events | where x.starts_with("") } | check_empty
+each { empty_events | where "needle" in x } | check_empty
+each { empty_events | where "" in x } | check_empty
+each { empty_events | where x.starts_with("a", ignore_case=true) } | check_empty
+each { empty_events | where x.match_regex("") } | check_empty
+each { empty_events | where x == 192.0.2.1 } | check_empty
+each { empty_events | where x in 192.0.2.0/24 } | check_empty
+each { empty_events | where x.length_bytes() > 0 } | check_empty
+each { empty_events | where x + 1 > 0 } | check_empty

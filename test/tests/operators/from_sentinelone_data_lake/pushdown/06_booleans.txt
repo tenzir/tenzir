@@ -1,0 +1,25 @@
+warning: expected `bool`
+  --> tests/operators/from_sentinelone_data_lake/pushdown/06_booleans.tql:23:9
+   |
+23 |   where flag
+   |         ~~~~
+   |
+
+warning: expected `bool`
+  --> tests/operators/from_sentinelone_data_lake/pushdown/06_booleans.tql:38:9
+   |
+38 |   where flag
+   |         ~~~~
+   |
+{
+  id: 1,
+  infer: true,
+}
+{
+  id: 2,
+  infer: true,
+}
+{
+  id: 1,
+  infer: false,
+}

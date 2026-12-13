@@ -1,0 +1,6 @@
+{"method":"POST","query":"select_launch_retry_beyond_unsigned","status":429,"created":false}
+{"method":"POST","query":"select_launch_retry_invalid","status":429,"created":false}
+{"method":"POST","query":"select_launch_retry_signed_overflow","status":429,"created":false}
+{"method":"POST","query":"select_launch_retry_unsigned_max","status":429,"created":false}
+{"method":"POST","query":"select_launch_transport_error","status":0,"created":true}
+{"method":"POST","query":"select_launch_server_error","status":503,"created":true}

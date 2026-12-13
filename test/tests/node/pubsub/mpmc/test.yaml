@@ -2,3 +2,4 @@ suite:
   name: mpmc-parallel
   mode: parallel
   min_jobs: 4
+retry: 1

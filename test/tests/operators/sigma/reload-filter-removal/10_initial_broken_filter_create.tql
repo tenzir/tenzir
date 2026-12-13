@@ -1,6 +1,15 @@
-// Coalesce findings to limit backpressure from short-lived subscriptions.
+// Send one batch per tick so a short subscription can sample many events.
 api "/pipeline/create", {
   id: "00000000-0000-0000-0000-000000001712",
-  definition: "every 20ms {\n  from {Image: \"c:\\\\evil.exe\", User: \"adm_alice\"}\n}\nsigma path=\"" + env("FILE_ROOT") + "/initial-broken-filter.yaml\", mapping=\"direct\", refresh_interval=50ms\nselect title=finding_info.title, user=evidences[0].data.User\nbatch 100\npublish \"sigma-initial-broken-filter\"",
+  definition: r#"every 50ms {
+  from {Image: "c:\\evil.exe", User: "adm_alice"}
+  repeat 20
+  batch 100
+}
+sigma path=""# + env("FILE_ROOT") + r#"/initial-broken-filter.yaml",
+      mapping="direct", refresh_interval=50ms
+select title=finding_info.title, user=evidences[0].data.User
+publish "sigma-initial-broken-filter"
+"#,
 }
 discard

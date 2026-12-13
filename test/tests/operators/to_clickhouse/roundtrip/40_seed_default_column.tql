@@ -1,0 +1,41 @@
+from {sql: r#"
+CREATE TABLE test_default_col (
+    id Int64,
+    tag IPv4 DEFAULT toIPv4('1.2.3.4')
+) ENGINE = MergeTree ORDER BY id
+"#},
+     {sql: r#"
+CREATE TABLE test_no_default_col (
+    id Int64,
+    tag IPv4
+) ENGINE = MergeTree ORDER BY id
+"#},
+     {sql: r#"
+CREATE TABLE test_supported_default (
+    id Int64,
+    n String DEFAULT 'def'
+) ENGINE = MergeTree ORDER BY id
+"#},
+     {sql: r#"
+CREATE TABLE test_all_default (
+    a Int64 DEFAULT 1,
+    b String DEFAULT 'x'
+) ENGINE = MergeTree ORDER BY a
+"#},
+     {sql: r#"
+CREATE TABLE test_generated (
+    id Int64,
+    m Int64 MATERIALIZED id * 2,
+    al Int64 ALIAS id + 1
+) ENGINE = MergeTree ORDER BY id
+"#}
+each $sql=sql, parallel=1 {
+  from_http f"http://{env("CLICKHOUSE_HOST")}:{env("CLICKHOUSE_HTTP_PORT")}/?wait_end_of_query=1",
+            headers={
+              "X-ClickHouse-User": "default",
+              "X-ClickHouse-Key": env("CLICKHOUSE_PASSWORD"),
+            },
+            body=$sql {
+    read_lines
+  }
+}

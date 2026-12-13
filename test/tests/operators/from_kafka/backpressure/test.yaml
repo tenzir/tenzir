@@ -4,6 +4,7 @@ skip:
 suite: from-kafka-backpressure
 fixtures:
   - kafka:
+      fast_start: true
       topic: from_kafka_backpressure_test
       partitions: 1
       messages: 200000

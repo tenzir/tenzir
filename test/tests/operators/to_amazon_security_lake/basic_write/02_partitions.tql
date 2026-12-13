@@ -1,0 +1,7 @@
+// The file names contain random IDs. Check the full partition path for each file.
+let $root = parent_dir(env("MOCK_S3_JOURNAL"))
+files $root, recurse=true
+where type == "regular" and path.ends_with(".parquet")
+select partition = parent_dir(path).replace(f"{$root}/", "")
+sort partition
+write_lines

@@ -1,2 +1,12 @@
 tenzir:
   nova: true
+  # Let suite teardown stop the publisher when the subscribers finish.
+  # A probe handler in front of their filters would block pushdown.
+  pipelines:
+    publisher:
+      definition: |
+        every 50ms {
+          from {flag: true}, {flag: null}
+          batch 1
+          publish "pushdown-null"
+        }

@@ -1,0 +1,23 @@
+tenzir:
+  nova: true
+  operators:
+    empty_events: |
+      from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+        token=env("S1_FIXTURE_TOKEN"),
+        account_ids=["pushdown_empty"],
+        start=2024-01-01, end=2024-01-02, infer_types=true
+    # Turn an empty result into one input event for the next each.
+    # Summarize outside each so the aggregate cannot be pushed down.
+    check_empty: |
+      summarize rows=count()
+      assert rows == 0
+    numeric_events: |
+      from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+        token=env("S1_FIXTURE_TOKEN"),
+        account_ids=["pushdown_semantics"],
+        start=2024-01-01, end=2024-01-02, infer_types=true
+    projection_events: |
+      from_sentinelone_data_lake env("S1_FIXTURE_URL"),
+        token=env("S1_FIXTURE_TOKEN"),
+        account_ids=["pushdown_projection"],
+        start=2024-01-01, end=2024-01-02, infer_types=true

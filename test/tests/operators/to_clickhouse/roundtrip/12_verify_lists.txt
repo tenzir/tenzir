@@ -1,6 +1,4 @@
-total=5000
+5000	3
 id	Int64
 tags	Array(Nullable(String))
 scores	Array(Nullable(Float64))
-avg_tags_length=3.0
-ok

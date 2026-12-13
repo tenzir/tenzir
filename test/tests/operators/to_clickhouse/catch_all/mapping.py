@@ -6,27 +6,7 @@ import os
 import shlex
 import subprocess
 
-# /// script
-# ///
-
-
-def query(sql: str) -> str:
-    result = subprocess.run(
-        [
-            os.environ["CLICKHOUSE_CONTAINER_RUNTIME"],
-            "exec",
-            os.environ["CLICKHOUSE_CONTAINER_ID"],
-            "clickhouse-client",
-            f"--password={os.environ['CLICKHOUSE_PASSWORD']}",
-            "--multiquery",
-            "--query",
-            sql,
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return result.stdout.strip()
+from fixtures.clickhouse import query
 
 
 def run(
@@ -67,11 +47,15 @@ def main() -> None:
 CREATE TABLE sa_first (
   extra JSON COMMENT 'tenzir:catch_all', id Int64,
   `src.port` UInt32, n UInt8, payload JSON
-) ENGINE=MergeTree ORDER BY id;
+) ENGINE=MergeTree ORDER BY id
+""")
+    query("""
 CREATE TABLE sa_last (
   id Int64, `src.port` UInt32, n UInt8, payload JSON,
   extra JSON COMMENT 'tenzir:catch_all'
-) ENGINE=MergeTree ORDER BY id;
+) ENGINE=MergeTree ORDER BY id
+""")
+    query("""
 CREATE TABLE sa_plain (id Int64, payload String) ENGINE=MergeTree ORDER BY id;
 """)
     for table in ("sa_first", "sa_last"):
@@ -138,7 +122,9 @@ CREATE TABLE sa_default (
     }, row
     # Keep the OCSF table example in the operator reference executable.
     query("""
-CREATE DATABASE IF NOT EXISTS security;
+CREATE DATABASE IF NOT EXISTS security
+""")
+    query("""
 CREATE TABLE security.events (
   time DateTime64(9), class_uid UInt32,
   class_name LowCardinality(String), severity_id UInt8,

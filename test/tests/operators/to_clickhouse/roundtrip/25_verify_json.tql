@@ -1,0 +1,14 @@
+// ClickHouse drops null-valued paths from JSON objects.
+from {sql: "DESCRIBE test_json SETTINGS describe_compact_output=1"},
+     {sql: "SELECT id, toString(payload) AS value FROM test_json ORDER BY id"}
+each $sql=sql, parallel=1 {
+  from_http f"http://{env("CLICKHOUSE_HOST")}:{env("CLICKHOUSE_HTTP_PORT")}/?wait_end_of_query=1",
+            headers={
+              "X-ClickHouse-User": "default",
+              "X-ClickHouse-Key": env("CLICKHOUSE_PASSWORD"),
+            },
+            body=$sql {
+    read_lines
+  }
+}
+write_lines

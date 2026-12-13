@@ -1,0 +1,9 @@
+● {input}
+│
+● from_s3
+╎
+● write_lines
+│
+● save_stdout
+│
+● {output}

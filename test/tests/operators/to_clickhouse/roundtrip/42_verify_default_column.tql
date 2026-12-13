@@ -1,0 +1,9 @@
+let $sql = r#"
+SELECT count() AS total, countIf(tag = toIPv4('1.2.3.4')) AS default_tag
+FROM test_default_col
+"#
+from_clickhouse sql=$sql,
+                host=env("CLICKHOUSE_HOST"),
+                port=int(env("CLICKHOUSE_PORT")),
+                password=env("CLICKHOUSE_PASSWORD"),
+                tls=false

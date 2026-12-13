@@ -1,0 +1,5 @@
+{"query":"select_delete_retry","methods":["POST","DELETE","DELETE"],"statuses":[200,503,200]}
+{"query":"select_launch_long_retry","methods":["POST","DELETE"],"statuses":[200,200]}
+{"query":"select_launch_retry","methods":["POST","DELETE"],"statuses":[200,200]}
+{"query":"select_retry","methods":["POST","GET","GET","GET","GET","DELETE"],"statuses":[200,429,200,200,200,200]}
+{"query":"select_transport_retry","methods":["POST","GET","GET","GET","GET","DELETE"],"statuses":[200,0,200,200,200,200]}

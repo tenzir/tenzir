@@ -1,0 +1,20 @@
+// Separate JSON paths must not share numeric precision checks. The integer
+// cannot be represented exactly as a double.
+from {sample: "fields", payload: {items: [{large: 9007199254740993, ratio: 1.5}]}},
+     {sample: "nested", payload: {items: [{a: {value: 9007199254740993}, b: {value: 1.5}}]}},
+     {sample: "lists", payload: {items: [{large: [9007199254740993], ratio: [1.5]}]}},
+     {sample: "dotted", payload: {items: [{"a.b": 9007199254740993, a: {b: 1.5}}]}}
+fork {
+  where sample != "dotted"
+  to_clickhouse table="numeric_plain",
+                host=env("CLICKHOUSE_HOST"),
+                port=int(env("CLICKHOUSE_PORT")),
+                password=env("CLICKHOUSE_PASSWORD"),
+                tls=false, _jobs=1
+}
+unmapped = payload
+to_clickhouse table="numeric_marked",
+              host=env("CLICKHOUSE_HOST"),
+              port=int(env("CLICKHOUSE_PORT")),
+              password=env("CLICKHOUSE_PASSWORD"),
+              tls=false, _jobs=1

@@ -1,6 +1,7 @@
 suite: from-kafka-parallel
 fixtures:
   - kafka:
+      fast_start: true
       topic: from_kafka_parallel_test
       partitions: 4
       messages: 8
