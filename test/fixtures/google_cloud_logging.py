@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
+import atexit
 import base64
 import dataclasses
 import json
-import os
 import socket
-import subprocess
-import sys
 import tempfile
 import threading
 from concurrent import futures
+from functools import cache
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
@@ -28,9 +27,13 @@ except ImportError:
 
 try:
     import trustme
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
 except ImportError:
     trustme = None  # type: ignore[assignment]
 
+_setup_lock = threading.Lock()
 _HOST = "127.0.0.1"
 _EXPECTED_TOKEN = "test-token-gcl-12345"
 _EXPECTED_SCOPE = "https://www.googleapis.com/auth/logging.write"
@@ -49,9 +52,8 @@ class GoogleCloudLoggingAssertions:
 # ==============================================================================
 
 # We bundle the logging-specific proto files in test/fixtures/protos/ and rely
-# on grpc_tools for the common google/api/* and google/protobuf/* protos. At
-# fixture startup we compile them into a temp directory and import the generated
-# stubs dynamically.
+# on grpc_tools for the common google/api/* and google/protobuf/* protos. Compile
+# and import the stubs once per runner process.
 
 
 def _compile_protos(output_dir: str) -> None:
@@ -92,42 +94,32 @@ def _compile_protos(output_dir: str) -> None:
         raise RuntimeError(f"protoc failed with exit code {rc}")
 
 
-def _import_logging_stubs(stub_dir: str):  # type: ignore[no-untyped-def]
-    """Import the compiled logging gRPC stubs from stub_dir.
+@cache
+def _logging_stubs():  # type: ignore[no-untyped-def]
+    """Compile the stubs once and keep their import path alive until exit."""
+    directory = tempfile.TemporaryDirectory(prefix="gcl-stubs-")
+    atexit.register(directory.cleanup)
+    stub_dir = directory.name
+    _compile_protos(stub_dir)
 
-    Returns (logging_pb2, logging_pb2_grpc, log_entry_pb2).
-    """
     # The generated stubs use standard imports like
     #   from google.logging.v2 import log_entry_pb2
     # so we need them importable as real packages. The `google` package is
     # already a namespace package (from protobuf, googleapis-common-protos,
     # etc.), so we extend its __path__ to also search our stub directory
     # rather than creating __init__.py files that would shadow google.protobuf.
-    for subdir in [
-        os.path.join(stub_dir, "google", "logging"),
-        os.path.join(stub_dir, "google", "logging", "v2"),
-        os.path.join(stub_dir, "google", "logging", "type"),
-    ]:
-        init = os.path.join(subdir, "__init__.py")
-        if not os.path.exists(init):
-            os.makedirs(subdir, exist_ok=True)
-            with open(init, "w") as f:
-                pass  # empty init for sub-packages
+    stub_google = Path(stub_dir) / "google"
+    logging = stub_google / "logging"
+    for package in (logging, logging / "v2", logging / "type"):
+        (package / "__init__.py").touch()
 
-    # Extend the existing google namespace to include our stubs.
     import google
 
-    stub_google = os.path.join(stub_dir, "google")
-    if stub_google not in list(google.__path__):
-        google.__path__ = [stub_google] + list(google.__path__)
+    google.__path__ = [str(stub_google), *google.__path__]
 
-    from google.logging.type import log_severity_pb2 as _ls  # noqa: F401
-    from google.logging.type import http_request_pb2 as _hr  # noqa: F401
-    from google.logging.v2 import log_entry_pb2
-    from google.logging.v2 import logging_pb2
-    from google.logging.v2 import logging_pb2_grpc
+    from google.logging.v2 import logging_pb2, logging_pb2_grpc
 
-    return logging_pb2, logging_pb2_grpc, log_entry_pb2
+    return logging_pb2, logging_pb2_grpc
 
 
 # ==============================================================================
@@ -157,25 +149,16 @@ def _generate_tls_material(temp_dir: Path) -> dict[str, Path]:
 # ==============================================================================
 
 
-def _generate_rsa_keypair() -> tuple[str, bytes]:
-    """Generate an RSA key pair. Returns (private_key_pem, public_key_der)."""
-    try:
-        result = subprocess.run(
-            ["openssl", "genrsa", "2048"],
-            capture_output=True,
-            check=True,
-        )
-        private_pem = result.stdout.decode()
-        result = subprocess.run(
-            ["openssl", "rsa", "-pubout", "-outform", "DER"],
-            input=result.stdout,
-            capture_output=True,
-            check=True,
-        )
-    except (FileNotFoundError, subprocess.CalledProcessError) as e:
-        raise FixtureUnavailable(f"openssl unavailable: {e}")
-    public_der = result.stdout
-    return private_pem, public_der
+@cache
+def _generate_rsa_keypair() -> tuple[str, rsa.RSAPublicKey]:
+    """Reuse the mock service account key across its isolated endpoints."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    return pem.decode("ascii"), key.public_key()
 
 
 def _build_service_account_json(
@@ -213,37 +196,19 @@ def _b64url_decode(data: str) -> bytes:
     return base64.urlsafe_b64decode(data)
 
 
-def _verify_rs256(public_der: bytes, message: bytes, signature: bytes) -> bool:
-    """Verify an RS256 signature using openssl."""
+def _verify_rs256(
+    public_key: rsa.RSAPublicKey, message: bytes, signature: bytes
+) -> bool:
     try:
-        with tempfile.TemporaryDirectory() as directory:
-            pub_file = Path(directory) / "key.der"
-            sig_file = Path(directory) / "signature.bin"
-            pub_file.write_bytes(public_der)
-            sig_file.write_bytes(signature)
-            result = subprocess.run(
-                [
-                    "openssl",
-                    "dgst",
-                    "-sha256",
-                    "-verify",
-                    str(pub_file),
-                    "-keyform",
-                    "DER",
-                    "-signature",
-                    str(sig_file),
-                ],
-                input=message,
-                capture_output=True,
-            )
-            return result.returncode == 0
-    except Exception:
+        public_key.verify(signature, message, padding.PKCS1v15(), hashes.SHA256())
+    except InvalidSignature:
         return False
+    return True
 
 
 def _make_oauth_handler(
     client_email: str,
-    public_der: bytes,
+    public_key: rsa.RSAPublicKey,
 ) -> type[BaseHTTPRequestHandler]:
     class OAuthHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:
@@ -273,7 +238,7 @@ def _make_oauth_handler(
                 header = json.loads(_b64url_decode(parts[0]))
                 claims = json.loads(_b64url_decode(parts[1]))
                 sig = _b64url_decode(parts[2])
-            except Exception as e:
+            except ValueError as e:
                 self._error(400, f"failed to decode JWT: {e}")
                 return
             if header.get("alg") != "RS256" or header.get("typ") != "JWT":
@@ -317,7 +282,7 @@ def _make_oauth_handler(
                 self._error(400, f"aud mismatch: {claims['aud']}")
                 return
             message = f"{parts[0]}.{parts[1]}".encode()
-            if not _verify_rs256(public_der, message, sig):
+            if not _verify_rs256(public_key, message, sig):
                 self._error(400, "invalid JWT signature")
                 return
             self._json_response(
@@ -349,7 +314,7 @@ def _make_oauth_handler(
 
 
 def _make_grpc_servicer(
-    capture_path: str, public_der: bytes, logging_pb2, logging_pb2_grpc
+    capture_path: str, public_key: rsa.RSAPublicKey, logging_pb2, logging_pb2_grpc
 ):  # type: ignore[no-untyped-def]
     """Create a LoggingServiceV2 servicer that captures WriteLogEntries requests."""
     from google.protobuf import json_format
@@ -379,7 +344,7 @@ def _make_grpc_servicer(
                 return logging_pb2.WriteLogEntriesResponse()
             message = f"{parts[0]}.{parts[1]}".encode()
             sig = _b64url_decode(parts[2])
-            if not _verify_rs256(public_der, message, sig):
+            if not _verify_rs256(public_key, message, sig):
                 context.abort(grpc.StatusCode.UNAUTHENTICATED, "invalid JWT signature")
                 return logging_pb2.WriteLogEntriesResponse()
             # Convert the protobuf request to a JSON-serializable dict and
@@ -432,7 +397,7 @@ class _ByteCountingRelay:
     def __init__(self, target_port: int) -> None:
         self._target = (_HOST, target_port)
         self._listener = socket.create_server((_HOST, 0))
-        self._listener.settimeout(0.2)
+        self._listener.settimeout(0.02)
         self.port = self._listener.getsockname()[1]
         self._lock = threading.Lock()
         self._client_bytes = 0
@@ -529,26 +494,23 @@ def google_cloud_logging() -> FixtureHandle:
         if grpc_server is not None:
             grpc_server.stop(grace=2)
         if oauth_server is not None:
-            oauth_server.shutdown()
-        if oauth_thread is not None:
-            oauth_thread.join(timeout=2)
+            if oauth_thread is not None and oauth_thread.is_alive():
+                oauth_server.shutdown()
+                oauth_thread.join(timeout=2)
+            oauth_server.server_close()
         # Leave temp_dir for debugging; the OS cleans /tmp eventually.
 
     try:
-        # --- Proto compilation ---
-        stub_dir = str(temp_dir / "stubs")
-        os.makedirs(stub_dir, exist_ok=True)
-        try:
-            _compile_protos(stub_dir)
-            logging_pb2, logging_pb2_grpc, _ = _import_logging_stubs(stub_dir)
-        except ModuleNotFoundError as e:
-            raise FixtureUnavailable(
-                f"missing proto dependency: {e}; "
-                "install with: pip install googleapis-common-protos"
-            )
-
-        # --- RSA keypair + service account JSON ---
-        private_pem, public_der = _generate_rsa_keypair()
+        # Serialize first use so concurrent suites populate both caches once.
+        with _setup_lock:
+            try:
+                logging_pb2, logging_pb2_grpc = _logging_stubs()
+            except ModuleNotFoundError as e:
+                raise FixtureUnavailable(
+                    f"missing proto dependency: {e}; "
+                    "install with: pip install googleapis-common-protos"
+                ) from e
+            private_pem, public_key = _generate_rsa_keypair()
 
         # --- TLS certificates ---
         tls = _generate_tls_material(temp_dir)
@@ -556,7 +518,7 @@ def google_cloud_logging() -> FixtureHandle:
         # --- OAuth HTTP server ---
         # Bind with port 0 directly to avoid a TOCTOU race where another
         # process could claim the port between discovery and rebind.
-        oauth_handler = _make_oauth_handler(client_email, public_der)
+        oauth_handler = _make_oauth_handler(client_email, public_key)
         oauth_server = HTTPServer((_HOST, 0), oauth_handler)
         oauth_port = oauth_server.server_port
 
@@ -566,12 +528,16 @@ def google_cloud_logging() -> FixtureHandle:
         with open(sa_path, "w") as f:
             f.write(sa_json)
 
-        oauth_thread = threading.Thread(target=oauth_server.serve_forever, daemon=True)
+        oauth_thread = threading.Thread(
+            target=oauth_server.serve_forever,
+            kwargs={"poll_interval": 0.02},
+            daemon=True,
+        )
         oauth_thread.start()
 
         # --- gRPC server ---
         servicer = _make_grpc_servicer(
-            capture_path, public_der, logging_pb2, logging_pb2_grpc
+            capture_path, public_key, logging_pb2, logging_pb2_grpc
         )
         grpc_server, grpc_port = _start_grpc_server(servicer, logging_pb2_grpc, tls)
         relay = _ByteCountingRelay(grpc_port)
