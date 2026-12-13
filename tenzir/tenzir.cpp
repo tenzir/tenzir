@@ -8,6 +8,7 @@
 
 #include "tenzir/application.hpp"
 #include "tenzir/async_secret_resolution.hpp"
+#include "tenzir/aws_sdk.hpp"
 #include "tenzir/concept/convertible/to.hpp"
 #include "tenzir/default_configuration.hpp"
 #include "tenzir/detail/posix.hpp"
@@ -33,9 +34,6 @@
 #include "tenzir/tql2/resolve.hpp"
 #include "tenzir/tql2/tokens.hpp"
 
-#if TENZIR_HAS_AWS_SDK
-#  include <aws/core/Aws.h>
-#endif
 #include <arrow/compute/api.h>
 #include <arrow/util/compression.h>
 #include <arrow/util/utf8.h>
@@ -96,22 +94,6 @@ auto emit_diagnostic(tenzir::diagnostic diag, bool is_server) -> void {
   }
 }
 
-#if TENZIR_HAS_AWS_SDK
-class aws_sdk_guard {
-public:
-  aws_sdk_guard() {
-    Aws::InitAPI(options_);
-  }
-
-  ~aws_sdk_guard() {
-    Aws::ShutdownAPI(options_);
-  }
-
-private:
-  Aws::SDKOptions options_;
-};
-#endif
-
 } // namespace
 
 auto tenzir::engine_main(int argc, char** argv) -> int try {
@@ -129,6 +111,7 @@ auto tenzir::engine_main(int argc, char** argv) -> int try {
   // Some Folly builds use strict mode, even though that is not the default. In
   // that case, we need to call `folly::Init` before using its singletons.
   auto folly_init = tenzir::folly_init_guard{argv};
+  auto aws = amazon::SdkGuard{};
   // Setup a guard that cancels the process local secret cache cleanup task.
   auto secret_cache_guard = detail::scope_guard([]() noexcept {
     SecretCache::cancel_source.requestCancellation();
@@ -152,9 +135,6 @@ auto tenzir::engine_main(int argc, char** argv) -> int try {
     fmt::print(stderr, "failed to initialize proxy settings: {}\n", err);
     return EXIT_FAILURE;
   }
-#if TENZIR_HAS_AWS_SDK
-  auto aws_sdk = aws_sdk_guard{};
-#endif
   auto loaded_plugin_paths = plugins::load({TENZIR_BUNDLED_PLUGINS}, cfg);
   if (not loaded_plugin_paths) {
     fmt::print(stderr, "{}\n", loaded_plugin_paths.error());

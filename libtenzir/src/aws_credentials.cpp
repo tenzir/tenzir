@@ -7,6 +7,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <tenzir/aws_credentials.hpp>
+#include <tenzir/aws_sdk.hpp>
 #include <tenzir/detail/env.hpp>
 #include <tenzir/diagnostics.hpp>
 #include <tenzir/logger.hpp>
@@ -26,6 +27,7 @@ namespace tenzir {
 
 auto make_default_aws_credentials_provider_chain()
   -> std::shared_ptr<Aws::Auth::AWSCredentialsProvider> {
+  amazon::ensure_sdk();
   auto config
     = Aws::Client::ClientConfiguration::CredentialProviderConfiguration{};
   // Bound IMDS latency in interactive paths while keeping EC2 instance-profile
@@ -253,6 +255,7 @@ public:
 auto make_aws_credentials_provider(const Option<resolved_aws_credentials>& creds,
                                    const Option<std::string>& region)
   -> caf::expected<std::shared_ptr<Aws::Auth::AWSCredentialsProvider>> {
+  amazon::ensure_sdk();
   if (not creds) {
     return make_default_aws_credentials_provider_chain();
   }

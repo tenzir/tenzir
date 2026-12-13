@@ -34,13 +34,6 @@ TenzirTargetEnableTooling(tenzir-engine)
 target_link_libraries(tenzir-engine PRIVATE tenzir::internal tenzir::libtenzir)
 TenzirTargetLinkWholeArchive(tenzir-engine PRIVATE tenzir::libtenzir_builtins)
 
-if (TARGET AWS::aws-cpp-sdk-core)
-  target_link_libraries(tenzir-engine PRIVATE AWS::aws-cpp-sdk-core)
-  target_compile_definitions(tenzir-engine PRIVATE TENZIR_HAS_AWS_SDK=1)
-else ()
-  target_compile_definitions(tenzir-engine PRIVATE TENZIR_HAS_AWS_SDK=0)
-endif ()
-
 # Keep the engine beside the other private executables in both the build and
 # install trees.
 set_target_properties(

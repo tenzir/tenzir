@@ -6,6 +6,7 @@
 // SPDX-FileCopyrightText: (c) 2018 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+#include "tenzir/aws_sdk.hpp"
 #include "tenzir/configuration.hpp"
 #include "tenzir/detail/env.hpp"
 #include "tenzir/detail/scope_guard.hpp"
@@ -52,6 +53,7 @@ int main(int argc, char** argv) {
   // folly facilities like coroutine timeouts. Wrapped in libtenzir so the
   // folly headers and link dependency don't leak into consuming plugins.
   auto folly_init = tenzir::folly_init_guard{argv};
+  auto aws = tenzir::amazon::SdkGuard{};
   TENZIR_ASSERT(tenzir::detail::setenv("TENZIR_ABORT_ON_PANIC", "1")
                 == caf::none);
   TENZIR_ASSERT(tenzir::detail::setenv("TENZIR_BARE_MODE", "true")

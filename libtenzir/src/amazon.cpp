@@ -14,6 +14,7 @@
 #include "tenzir/amazon.hpp"
 
 #include "tenzir/async/blocking_executor.hpp"
+#include "tenzir/aws_sdk.hpp"
 #include "tenzir/detail/env.hpp"
 #include "tenzir/diagnostics.hpp"
 
@@ -45,6 +46,7 @@ auto from_aws_string(Aws::String const& value) -> std::string {
 }
 
 auto aws_partition_dns_suffix(std::string_view region) -> std::string {
+  ensure_sdk();
   auto partitions = Aws::Utils::Json::JsonValue{Aws::String{
     Aws::Endpoint::AWSPartitions::GetPartitionsBlob(),
     Aws::Endpoint::AWSPartitions::PartitionsBlobStrLen,
@@ -86,6 +88,7 @@ auto service_endpoint_url(std::string_view service, std::string_view region,
 auto resolve_region(Option<std::string> explicit_region,
                     Option<resolved_aws_credentials> const& credentials)
   -> std::string {
+  ensure_sdk();
   if (explicit_region and not explicit_region->empty()) {
     return *std::move(explicit_region);
   }
@@ -208,6 +211,7 @@ SignedHttpClient::SignedHttpClient(SignedHttpClientConfig config)
     region_{std::move(config.region)},
     endpoint_{url_origin(config.endpoint)},
     base_path_{url_relative(config.endpoint)} {
+  ensure_sdk();
   if (base_path_ == "/") {
     base_path_.clear();
   } else if (base_path_.ends_with("/")) {

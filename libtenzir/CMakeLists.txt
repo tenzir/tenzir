@@ -692,6 +692,16 @@ dependency_summary("Apache Arrow" ${ARROW_LIBRARY} "Dependencies")
 # makes these names resolve on their end.
 if (ARROW_S3)
   target_link_libraries(libtenzir PUBLIC ${AWSSDK_LINK_LIBRARIES})
+  if (ARROW_VERSION VERSION_GREATER_EQUAL "26.0.0")
+    find_package(ArrowS3 REQUIRED CONFIG)
+    string(APPEND TENZIR_FIND_DEPENDENCY_LIST
+           "\nfind_package(ArrowS3 REQUIRED CONFIG)")
+    if (BUILD_SHARED_LIBS)
+      target_link_libraries(libtenzir PUBLIC ArrowS3::arrow_s3_shared)
+    else ()
+      target_link_libraries(libtenzir PUBLIC ArrowS3::arrow_s3_static)
+    endif ()
+  endif ()
 endif ()
 
 # Link against Azure SDK (for direct Azure blob deletion without directory markers).

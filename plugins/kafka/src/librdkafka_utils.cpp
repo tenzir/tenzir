@@ -9,6 +9,7 @@
 #include "kafka/librdkafka_utils.hpp"
 
 #include "tenzir/aws_credentials.hpp"
+#include "tenzir/aws_sdk.hpp"
 #include "tenzir/detail/base64.hpp"
 #include "tenzir/detail/env.hpp"
 
@@ -83,9 +84,7 @@ public:
   auto oauthbearer_token_refresh_cb(RdKafka::Handle* handle, std::string const&)
     -> void override {
     constexpr auto valid_for = std::chrono::seconds{900};
-    // AWS SDK initialization is process-scoped in tenzir/tenzir.cpp.
-    // The AWS C++ SDK does not expose a public runtime "is initialized" probe,
-    // so this callback relies on that process-level initialization contract.
+    amazon::ensure_sdk();
     TENZIR_ASSERT(creds_ and not creds_->region.empty());
     auto const& region = creds_->region;
     auto const has_explicit_creds = not creds_->access_key_id.empty();

@@ -11,6 +11,7 @@
 #include "tenzir/plugins/iceberg/detail/file_io.hpp"
 
 #include <tenzir/atomic.hpp>
+#include <tenzir/aws_sdk.hpp>
 #include <tenzir/detail/assert.hpp>
 #include <tenzir/detail/narrow.hpp>
 #include <tenzir/detail/string.hpp>
@@ -432,6 +433,10 @@ auto make_aws_auth_manager(
 auto make_s3_file_io(
   std::unordered_map<std::string, std::string> const& properties)
   -> ice::Result<std::unique_ptr<ice::FileIO>> {
+  if (auto status = amazon::ensure_s3(); not status.ok()) {
+    return ice::IOError("failed to initialize the S3 subsystem: {}",
+                        status.ToString());
+  }
   auto const handle
     = properties.find(std::string{aws_credentials_handle_property});
   if (handle == properties.end()) {
@@ -441,10 +446,6 @@ auto make_s3_file_io(
   auto provider = lookup_aws_credentials(handle->second);
   if (not provider) {
     return ice::IOError("stale S3 credentials provider handle");
-  }
-  if (auto status = arrow::fs::EnsureS3Initialized(); not status.ok()) {
-    return ice::IOError("failed to initialize the S3 subsystem: {}",
-                        status.ToString());
   }
   auto options = arrow::fs::S3Options::Defaults();
   options.credentials_provider = std::move(provider);

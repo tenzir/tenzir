@@ -1,2 +1,4 @@
 tenzir:
   nova: true
+  # Signing must work without either Arrow S3 plugin.
+  disable-plugins: [s3, to_amazon_security_lake]
