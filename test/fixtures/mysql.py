@@ -255,14 +255,13 @@ def _extract_tls_files(container: ManagedContainer, dest_dir: str) -> dict[str, 
     }
     paths = {}
     for name, filename in files.items():
-        local_path = str(Path(dest_dir) / filename)
-        result = container.copy_from(
-            f"/var/lib/mysql/{filename}", local_path, check=False
-        )
-        if result.returncode != 0:
-            raise RuntimeError(f"Failed to extract {filename}: {result.stderr}")
+        # Docker cp cannot read the tmpfs mount. Read the PEM inside the container.
+        result = container.exec(["cat", f"/var/lib/mysql/{filename}"], check=True)
+        local_path = Path(dest_dir) / filename
+        local_path.touch(mode=0o600)
+        local_path.write_text(result.stdout, encoding="ascii")
         logger.info("Extracted %s to %s", filename, local_path)
-        paths[name] = local_path
+        paths[name] = str(local_path)
     return paths
 
 
