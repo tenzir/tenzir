@@ -19,6 +19,8 @@ from urllib.parse import parse_qs
 from tenzir_test import FixtureHandle, fixture
 from tenzir_test.fixtures import FixtureUnavailable
 
+from ._utils import start_http_server
+
 try:
     import grpc
     from grpc_tools import protoc as grpc_protoc
@@ -528,12 +530,7 @@ def google_cloud_logging() -> FixtureHandle:
         with open(sa_path, "w") as f:
             f.write(sa_json)
 
-        oauth_thread = threading.Thread(
-            target=oauth_server.serve_forever,
-            kwargs={"poll_interval": 0.02},
-            daemon=True,
-        )
-        oauth_thread.start()
+        oauth_thread = start_http_server(oauth_server)
 
         # --- gRPC server ---
         servicer = _make_grpc_servicer(

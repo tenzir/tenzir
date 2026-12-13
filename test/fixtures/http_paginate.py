@@ -40,6 +40,8 @@ from typing import Iterator
 
 from tenzir_test import fixture
 
+from ._utils import start_http_server
+
 _CHAIN_PREFIX = "/paginate/chain/"
 _CHAIN_LAST = 5
 _NONE_PAGE = "/paginate/none/1"
@@ -444,8 +446,7 @@ class _Handler(BaseHTTPRequestHandler):
 def run() -> Iterator[dict[str, str]]:
     _Handler.retry_flaky_attempts = 0
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-    worker = threading.Thread(target=server.serve_forever, daemon=True)
-    worker.start()
+    worker = start_http_server(server)
     try:
         port = server.server_address[1]
         base = f"http://127.0.0.1:{port}"

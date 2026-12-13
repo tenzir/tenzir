@@ -8,7 +8,6 @@ import shutil
 import socket
 import ssl
 import tempfile
-import threading
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,7 +16,7 @@ from typing import Iterator
 
 from tenzir_test import current_assertions, current_options, fixture
 
-from ._utils import generate_self_signed_cert
+from ._utils import generate_self_signed_cert, start_http_server
 from .microsoft_graph import (
     _ACCESS_TOKEN,
     _CLIENT_ID,
@@ -851,11 +850,7 @@ def _run(
         _serve_tls(token, token_cert, token_key, client_ca, ssl.CERT_OPTIONAL)
     graph.rows = options.rows if options else None
     graph.project = options.project if options else None
-    threads = [
-        threading.Thread(target=s.serve_forever, daemon=True) for s in (token, graph)
-    ]
-    for thread in threads:
-        thread.start()
+    threads = [start_http_server(token), start_http_server(graph)]
     try:
         yield {
             **_plugin_env(),

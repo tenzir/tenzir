@@ -14,6 +14,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from tenzir_test import FixtureHandle, fixture
 
+from ._utils import start_http_server
+
 
 _HOST = "127.0.0.1"
 _TENANT_ID = "11111111-2222-3333-4444-555555555555"
@@ -413,12 +415,8 @@ def _plugin_env() -> dict[str, str]:
 def run() -> FixtureHandle:
     token_server = _TokenServer((_HOST, 0), _TokenHandler)
     activity_server = _ActivityServer((_HOST, 0), _ActivityHandler)
-    token_thread = threading.Thread(target=token_server.serve_forever, daemon=True)
-    activity_thread = threading.Thread(
-        target=activity_server.serve_forever, daemon=True
-    )
-    token_thread.start()
-    activity_thread.start()
+    token_thread = start_http_server(token_server)
+    activity_thread = start_http_server(activity_server)
     env = {
         "MS_ACTIVITY_FIXTURE_BASE_URL": (
             f"http://{_HOST}:{activity_server.server_port}"

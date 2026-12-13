@@ -55,7 +55,7 @@ from urllib.parse import parse_qs, urlsplit
 from tenzir_test import fixture
 from tenzir_test.fixtures import current_options
 
-from ._utils import generate_self_signed_cert
+from ._utils import generate_self_signed_cert, start_http_server
 
 _GZIP_EMPTY = "/content-encoding/gzip-empty"
 _GZIP_JSON = "/content-encoding/gzip-json"
@@ -751,8 +751,7 @@ def run() -> Iterator[dict[str, str]]:
             keyfile=tls_env["HTTP_FIXTURE_TLS_KEYFILE"],
         )
         server.socket = context.wrap_socket(server.socket, server_side=True)
-    worker = threading.Thread(target=server.serve_forever, daemon=True)
-    worker.start()
+    worker = start_http_server(server)
     try:
         port = server.server_address[1]
         scheme = "https" if opts.tls else "http"
