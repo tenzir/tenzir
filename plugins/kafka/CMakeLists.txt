@@ -29,13 +29,19 @@ if (NOT RdKafka_FOUND)
 endif ()
 
 if (TENZIR_ENABLE_STATIC_EXECUTABLE)
-  # rdkafka doesn't resolve transitive dependencies of cyrus_sasl correctly.
-  # This is really CMake's fault for not providing a seamlesss integration
-  # with pkg-config.
+  # The imported target omits the private dependencies of static Cyrus SASL.
   set_property(
     TARGET RdKafka::rdkafka
     APPEND
     PROPERTY INTERFACE_LINK_LIBRARIES "db")
+  if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(kafka_gssapi QUIET mit-krb5-gssapi)
+    if (kafka_gssapi_FOUND)
+      target_link_libraries(RdKafka::rdkafka
+                            INTERFACE ${kafka_gssapi_STATIC_LIBRARIES})
+    endif ()
+  endif ()
 endif ()
 
 dependency_summary("rdkafka" RdKafka::rdkafka++ "Dependencies")
