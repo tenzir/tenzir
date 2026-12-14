@@ -28,6 +28,7 @@
 
 #ifdef TENZIR_LOKI_S3
 #  include <tenzir/aws_credentials.hpp>
+#  include <tenzir/aws_sdk.hpp>
 
 #  include <arrow/filesystem/s3fs.h>
 #endif
@@ -1396,7 +1397,7 @@ auto ArchiveStorage::open(std::string_view url, StorageAuth const& auth,
   if (scheme == "s3") {
     TRY(validate_storage_auth(StorageBackend::s3, url, auth));
 #ifdef TENZIR_LOKI_S3
-    if (auto status = arrow::fs::EnsureS3Initialized(); not status.ok()) {
+    if (auto status = amazon::ensure_s3(); not status.ok()) {
       return Err{std::string{"failed to initialize S3 storage client"}};
     }
     auto path = std::string{};

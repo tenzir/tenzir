@@ -12,8 +12,6 @@
 #include "tenzir/option.hpp"
 #include "tenzir/test/test.hpp"
 
-#include <aws/core/Aws.h>
-
 #include <algorithm>
 #include <ranges>
 #include <string>
@@ -24,10 +22,6 @@ using namespace tenzir;
 namespace {
 
 struct env_fixture {
-  env_fixture() {
-    Aws::InitAPI(aws_options);
-  }
-
   auto set(std::string_view key, std::string_view value) -> void {
     remember(key);
     REQUIRE_EQUAL(detail::setenv(key, value), caf::none);
@@ -43,7 +37,6 @@ struct env_fixture {
       auto error = value ? detail::setenv(key, *value) : detail::unsetenv(key);
       TENZIR_ASSERT(error == caf::none);
     }
-    Aws::ShutdownAPI(aws_options);
   }
 
   auto remember(std::string_view key) -> void {
@@ -57,7 +50,6 @@ struct env_fixture {
   }
 
   std::vector<std::pair<std::string, Option<std::string>>> previous;
-  Aws::SDKOptions aws_options;
 };
 
 auto find_header(std::vector<http::Header> const& headers,

@@ -9,6 +9,7 @@
 #include <tenzir/arrow_fs.hpp>
 #include <tenzir/aws_credentials.hpp>
 #include <tenzir/aws_iam.hpp>
+#include <tenzir/aws_sdk.hpp>
 #include <tenzir/operator_plugin.hpp>
 #include <tenzir/plugin/register.hpp>
 #include <tenzir/proxy_settings.hpp>
@@ -61,6 +62,7 @@ protected:
         .emit(dh);
       co_return failure::promise();
     }
+    CO_TRY(amazon::ensure_s3(args_.url.get_location(), dh));
     auto path = std::string{};
     auto opts_result = arrow::fs::S3Options::FromUri(uri, &path);
     if (not opts_result.ok()) {

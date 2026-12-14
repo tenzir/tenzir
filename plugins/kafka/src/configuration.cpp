@@ -9,6 +9,7 @@
 #include "kafka/configuration.hpp"
 
 #include "tenzir/aws_credentials.hpp"
+#include "tenzir/aws_sdk.hpp"
 #include "tenzir/detail/base64.hpp"
 #include "tenzir/detail/env.hpp"
 #include "tenzir/diagnostics.hpp"
@@ -36,6 +37,7 @@ namespace tenzir::plugins::kafka {
 
 auto configuration::aws_iam_callback::oauthbearer_token_refresh_cb(
   RdKafka::Handle* handle, const std::string&) -> void {
+  amazon::ensure_sdk();
   const auto valid_for = std::chrono::seconds{900};
   // Region is required for Kafka MSK - validated at parse time.
   // Use resolved region from creds_ since options_.region is a secret.

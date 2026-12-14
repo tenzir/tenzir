@@ -24,6 +24,7 @@
 #include <folly/coro/Baton.h>
 #include <folly/coro/BoundedQueue.h>
 #include <folly/coro/Error.h>
+#include <folly/coro/Nothrow.h>
 #include <folly/io/IOBuf.h>
 #include <folly/io/async/AsyncPipe.h>
 #include <folly/io/async/AsyncSocketException.h>
@@ -283,7 +284,7 @@ public:
   }
 
   auto await_task(diagnostic_handler&) const -> Task<Any> override {
-    co_return co_await queue_->dequeue();
+    co_return co_await folly::coro::co_nothrow(queue_->dequeue());
   }
 
   auto process_task(Any result, OpCtx& ctx) -> Task<void> override {
@@ -394,7 +395,7 @@ public:
   }
 
   auto await_task(diagnostic_handler&) const -> Task<Any> override {
-    co_return co_await queue_->dequeue();
+    co_return co_await folly::coro::co_nothrow(queue_->dequeue());
   }
 
   auto process_task(Any result, OpCtx& ctx) -> Task<void> override {

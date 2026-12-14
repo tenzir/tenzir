@@ -1,2 +1,4 @@
 tenzir:
   nova: true
+  # Security Lake must be able to use Arrow S3 independently.
+  disable-plugins: [s3]

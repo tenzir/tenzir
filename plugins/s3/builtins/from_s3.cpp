@@ -11,6 +11,7 @@
 #include <tenzir/async/blocking_executor.hpp>
 #include <tenzir/aws_credentials.hpp>
 #include <tenzir/aws_iam.hpp>
+#include <tenzir/aws_sdk.hpp>
 #include <tenzir/operator_plugin.hpp>
 #include <tenzir/pipeline.hpp>
 #include <tenzir/plugin/register.hpp>
@@ -59,6 +60,7 @@ protected:
 
   auto make_filesystem(arrow::util::Uri const& uri, diagnostic_handler& dh)
     -> Task<failure_or<MakeFilesystemResult>> override {
+    CO_TRY(amazon::ensure_s3(args_.url.get_location(), dh));
     auto path = std::string{};
     auto opts_result = arrow::fs::S3Options::FromUri(uri, &path);
     if (not opts_result.ok()) {
