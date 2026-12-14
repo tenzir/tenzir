@@ -2022,6 +2022,11 @@ public:
 
   auto print_slice(Input const& input) const -> chunk_ptr {
     if constexpr (std::same_as<Input, nova::Events>) {
+      if (not args_.arrays_of_objects) {
+        if (auto lines = nova::json_printer::try_print_lines(input, opts_)) {
+          return lines;
+        }
+      }
       auto printer = nova::json_printer{opts_};
       auto buffer = std::string{};
       for (auto row : nova::storage::true_bits(input.mask)) {

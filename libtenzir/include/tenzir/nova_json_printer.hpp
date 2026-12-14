@@ -50,6 +50,11 @@ public:
     print_row(row);
   }
 
+  /// Prints a batch of compact JSON lines, or returns a null chunk when
+  /// the caller should use the general row printer instead.
+  static auto try_print_lines(Events const& input,
+                              json_printer_options const& options) -> chunk_ptr;
+
   /// Whether the last print replaced NaN or infinity with JSON null.
   auto replaced_non_finite() const noexcept -> bool {
     return replaced_non_finite_;
@@ -71,6 +76,8 @@ public:
   }
 
 private:
+  class RecordWriter;
+
   static auto is_styled(json_style const& style) -> bool {
     auto const styled = [](fmt::text_style const& x) {
       return x.has_foreground() or x.has_background() or x.has_emphasis();

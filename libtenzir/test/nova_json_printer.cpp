@@ -8,8 +8,11 @@
 
 #include "tenzir/nova_json_printer.hpp"
 
+#include "tenzir/chunk.hpp"
 #include "tenzir/data.hpp"
+#include "tenzir/nova/bitmap_iteration.hpp"
 #include "tenzir/nova/data_array_builder.hpp"
+#include "tenzir/nova/events.hpp"
 #include "tenzir/test/test.hpp"
 
 #include <cmath>
@@ -23,10 +26,11 @@ using namespace std::chrono_literals;
 namespace {
 
 /// One row with every kind of value.
-auto sample() -> data {
+auto sample() -> nova::Data {
+  using namespace tenzir::nova;
   auto const address = ip::v4(uint32_t{0x0a000001});
-  return record{
-    {"null", data{}},
+  return Record{
+    {"null", Null{}},
     {"bool", true},
     {"int", int64_t{-42}},
     {"uint", uint64_t{42}},
@@ -35,22 +39,22 @@ auto sample() -> data {
     {"nan", std::numeric_limits<double>::quiet_NaN()},
     {"negative_zero", -0.0},
     {"fraction", 0.25},
-    {"string", "quote\" backslash\\ newline\n tab\t ctrl\x01 utf8 \xc3\xa4"},
+    {"string",
+     String{"quote\" backslash\\ newline\n tab\t ctrl\x01 utf8 \xc3\xa4"}},
     {"blob", blob{std::byte{0x00}, std::byte{0x61}, std::byte{0xff}}},
     {"ip", address},
     {"subnet", subnet{address, 104}},
     {"time", tenzir::time{1'700'000'000s}},
     {"duration", duration{1500ms}},
-    {"list", list{int64_t{1}, data{}, "two", list{}, record{}}},
-    {"record", record{{"nested", record{{"x", int64_t{1}}, {"y", data{}}}},
-                      {"not an identifier", "z"}}},
+    {"list", List{int64_t{1}, Null{}, String{"two"}, List{}, Record{}}},
+    {"record", Record{{"nested", Record{{"x", int64_t{1}}, {"y", Null{}}}},
+                      {"not an identifier", String{"z"}}}},
   };
 }
 
 auto print(json_printer_options options) -> std::string {
-  auto dh = collecting_diagnostic_handler{};
   auto builder = nova::ArrayBuilder<nova::Data>{};
-  nova::append_legacy_data(builder, sample(), dh);
+  nova::append_data(builder, sample());
   auto array = builder.finish();
   auto printer = nova::json_printer{std::move(options)};
   printer.print(array.get(0));
@@ -517,6 +521,52 @@ TEST("print stringifies the elements of a heterogeneous list") {
                           // A stringified element keeps its verbatim
                           // rendering, however heterogeneous it is itself.
                           R"(,"nested":["[1,\"x\"]","true"]})");
+}
+
+TEST("compact batches match the row printer across shapes and nulls") {
+  auto builder = nova::ArrayBuilder<nova::Data>{};
+  auto mask = nova::storage::BitMap::Builder{};
+  for (auto i = 0; i < 140; ++i) {
+    mask.emplace_back(i % 5 != 1);
+    if (i % 3 == 0) {
+      nova::append_data(builder, sample());
+    } else if (i % 3 == 1) {
+      auto row = builder.record();
+      row.field("record").null();
+      row.field("int").data("mixed");
+      row.field("uint").null();
+      row.field("").data(int64_t{i});
+    } else {
+      auto row = builder.record();
+      row.field("uint").data(uint64_t{0});
+      row.field("int").null();
+      row.field("record").record().field("x").null();
+      row.field("a\x7f\x0b").data("\x0b\x7f");
+    }
+  }
+  auto records = builder.finish().try_as<nova::Record>().unwrap();
+  auto input = nova::Events{std::move(records), mask.finish(),
+                            nova::Events::Meta::make_empty(140)};
+  for (auto strip : {false, true}) {
+    auto options = plain(true);
+    options.omit_null_fields = strip;
+    auto printer = nova::json_printer{options};
+    auto expected = std::string{};
+    for (auto row : nova::storage::true_bits(input.mask)) {
+      printer.print(input.data.get(row));
+      auto const bytes = printer.bytes();
+      expected.append(reinterpret_cast<char const*>(bytes.data()),
+                      bytes.size());
+      expected += '\n';
+    }
+    auto lines = nova::json_printer::try_print_lines(input, options);
+    REQUIRE(lines);
+    CHECK_EQUAL(lines->metadata().content_type.unwrap(),
+                "application/x-ndjson");
+    auto actual = std::string_view{reinterpret_cast<char const*>(lines->data()),
+                                   lines->size()};
+    CHECK_EQUAL(actual, expected);
+  }
 }
 
 TEST("print replaces the previous row") {
