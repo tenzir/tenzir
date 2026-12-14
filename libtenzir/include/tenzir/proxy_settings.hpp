@@ -66,7 +66,7 @@ auto parse_proxy_url(std::string_view name, std::string const& url)
 /// user-provided bypass entries. After resolving, the function mirrors the
 /// result back into the process environment (`HTTP_PROXY`, `HTTPS_PROXY`,
 /// `NO_PROXY` and lowercase variants) so AWS SDK, gRPC, and libcurl-backed
-/// cloud SDKs (Arrow GCS, Arrow Azure, Snowflake ADBC) see the same proxy
+/// cloud SDKs (Arrow GCS, Arrow Azure) see the same proxy
 /// without the user touching env vars.
 ///
 /// The proxy URL is validated: it must parse and include an explicit

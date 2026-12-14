@@ -46,7 +46,13 @@ public:
     } else {
       builder_.clear();
     }
+    replaced_non_finite_ = false;
     print_row(row);
+  }
+
+  /// Whether the last print replaced NaN or infinity with JSON null.
+  auto replaced_non_finite() const noexcept -> bool {
+    return replaced_non_finite_;
   }
 
   auto bytes() const noexcept -> std::span<const std::byte> {
@@ -126,6 +132,7 @@ private:
     switch (std::fpclassify(x)) {
       case FP_NAN:
       case FP_INFINITE:
+        replaced_non_finite_ = true;
         put(options_.style.null_, "null");
         return;
       default:
@@ -297,6 +304,7 @@ private:
     options.stringify_heterogeneous_lists = false;
     auto printer = json_printer{std::move(options)};
     printer.print(row);
+    replaced_non_finite_ |= printer.replaced_non_finite();
     auto const bytes = printer.bytes();
     put_string(options_.style.string,
                std::string_view{reinterpret_cast<char const*>(bytes.data()),
@@ -380,6 +388,7 @@ private:
 
   json_printer_options options_;
   bool styled_;
+  bool replaced_non_finite_ = false;
   /// The output of styled printing.
   std::string buffer_;
   /// The output of unstyled printing.

@@ -1,0 +1,2 @@
+error: cannot send NaN or infinity to Snowflake as JSON
+  = hint: replace non-finite numbers before `to_snowflake`

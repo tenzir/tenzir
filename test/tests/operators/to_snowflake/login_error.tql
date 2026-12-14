@@ -1,0 +1,11 @@
+---
+assertions:
+  fixtures:
+    snowflake:
+      calls: [rejected]
+error: true
+---
+// The server echoes the password in the error message.
+from {id: 1}
+to_snowflake account_identifier="org-test", user_name="test", password="bad-password",
+  database="DB", schema="PUBLIC", table="events"
