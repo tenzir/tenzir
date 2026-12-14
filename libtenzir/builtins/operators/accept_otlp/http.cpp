@@ -240,7 +240,7 @@ auto start_http_server(AcceptOtlpArgs const& args, Arc<MessageQueue> queue,
   if (not endpoint) {
     co_return None{};
   }
-  auto config = http_server::make_config(
+  auto config = co_await http_server::make_config(
     *endpoint, args.endpoint.get_location(), args.tls, cfg, ctx.dh());
   if (not config) {
     co_return None{};

@@ -6,6 +6,7 @@
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+#include <tenzir/async/dns.hpp>
 #include <tenzir/async/stream.hpp>
 #include <tenzir/async/tcp.hpp>
 #include <tenzir/compile_ctx.hpp>
@@ -52,7 +53,7 @@ struct TcpTo {
     TENZIR_ASSERT(ep);
     TENZIR_ASSERT(ep->port);
     TENZIR_ASSERT(not ep->host.empty());
-    address_.setFromHostPort(ep->host, ep->port->number());
+    port_ = ep->port->number();
     host_ = ep->host;
     if (args_.tls) {
       tls_ = tls_options{*args_.tls, {.is_server = false}};
@@ -73,6 +74,16 @@ struct TcpTo {
         tls_context_ = std::move(*context);
       }
     }
+    auto result = co_await resolve_tcp_addresses(host_, port_);
+    if (result.is_err()) {
+      diagnostic::error("failed to resolve remote endpoint")
+        .primary(args_.endpoint.source)
+        .note("host: {}", host_)
+        .note("reason: {}", result.unwrap_err())
+        .emit(ctx);
+      co_return false;
+    }
+    addresses_ = std::move(result).unwrap();
     co_return true;
   }
 
@@ -101,12 +112,12 @@ struct TcpTo {
   }
 
   auto connect(folly::EventBase* evb) -> Task<folly::coro::Transport> {
-    TENZIR_DEBUG("to_tcp: connecting to {}", address_.describe());
+    TENZIR_DEBUG("to_tcp: connecting to {}", args_.endpoint.inner);
     auto transport = co_await connect_tcp_client(
-      evb, address_,
+      evb, addresses_,
       std::chrono::duration_cast<std::chrono::milliseconds>(connect_timeout),
       tls_context_, host_);
-    TENZIR_DEBUG("to_tcp: connected to {}", address_.describe());
+    TENZIR_DEBUG("to_tcp: connected to {}", args_.endpoint.inner);
     co_return transport;
   }
 
@@ -114,7 +125,7 @@ struct TcpTo {
                           uint32_t max_retry_count,
                           diagnostic_handler& dh) const -> void {
     auto diag
-      = diagnostic::error("failed to connect to {}: {}", address_.describe(),
+      = diagnostic::error("failed to connect to {}: {}", args_.endpoint.inner,
                           describe_socket_error(ex))
           .primary(args_.endpoint.source)
           .note("gave up after {} {}", max_retry_count,
@@ -126,7 +137,7 @@ struct TcpTo {
   auto emit_connect_warning(folly::AsyncSocketException const& ex,
                             diagnostic_handler& dh) const -> void {
     auto diag
-      = diagnostic::warning("failed to connect to {}: {}", address_.describe(),
+      = diagnostic::warning("failed to connect to {}: {}", args_.endpoint.inner,
                             describe_socket_error(ex))
           .primary(args_.endpoint.source)
           .hint("ensure a TCP server is listening on this endpoint");
@@ -136,7 +147,7 @@ struct TcpTo {
 
   auto emit_write_warning(folly::AsyncSocketException const& ex,
                           diagnostic_handler& dh) const -> void {
-    diagnostic::warning("failed to write to {}", address_.describe())
+    diagnostic::warning("failed to write to {}", args_.endpoint.inner)
       .primary(args_.endpoint.source)
       .note("reason: {}", ex.what())
       .note("retrying after reconnect")
@@ -149,7 +160,8 @@ private:
   }
 
   Args args_;
-  folly::SocketAddress address_;
+  uint16_t port_ = 0;
+  std::vector<folly::SocketAddress> addresses_;
   std::string host_;
   Option<tls_options> tls_;
   std::shared_ptr<folly::SSLContext> tls_context_;

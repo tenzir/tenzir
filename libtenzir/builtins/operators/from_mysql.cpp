@@ -11,7 +11,9 @@
 #include <tenzir/any.hpp>
 #include <tenzir/as_bytes.hpp>
 #include <tenzir/async.hpp>
+#include <tenzir/async/dns.hpp>
 #include <tenzir/async/generator.hpp>
+#include <tenzir/async/tcp.hpp>
 #include <tenzir/async/tls.hpp>
 #include <tenzir/concept/parseable/numeric/real.hpp>
 #include <tenzir/detail/byteswap.hpp>
@@ -653,13 +655,18 @@ public:
   async_connection() = default;
 
   /// Connect to MySQL server asynchronously.
-  static auto connect(folly::EventBase* evb, std::string const& host,
-                      uint16_t port, MetricsCounter bytes_read_counter,
-                      std::chrono::milliseconds timeout
-                      = std::chrono::seconds{30}) -> Task<async_connection> {
-    auto addr = folly::SocketAddress{host, port};
-    auto transport = co_await co_withExecutor(
-      evb, folly::coro::Transport::newConnectedSocket(evb, addr, timeout));
+  static auto
+  connect(folly::EventBase* evb, std::string const& host, uint16_t port,
+          MetricsCounter bytes_read_counter,
+          std::chrono::milliseconds timeout = std::chrono::seconds{30})
+    -> Task<MysqlResult<async_connection>> {
+    auto addresses = co_await resolve_tcp_addresses(host, port);
+    if (addresses.is_err()) {
+      co_return Err{mysql_error{0, fmt::format("failed to resolve {}: {}", host,
+                                               addresses.unwrap_err())}};
+    }
+    auto transport
+      = co_await connect_tcp_client(evb, addresses.unwrap(), timeout);
     co_return async_connection{std::move(transport), evb, bytes_read_counter};
   }
 
@@ -1561,8 +1568,10 @@ public:
     -> Task<MysqlResult<Box<async_client>>> {
     auto conn = async_connection{};
     try {
-      conn = co_await async_connection::connect(evb, config.host, config.port,
-                                                bytes_read_counter);
+      CO_TRY(auto connected,
+             co_await async_connection::connect(evb, config.host, config.port,
+                                                bytes_read_counter));
+      conn = std::move(connected);
     } catch (folly::AsyncSocketException const& e) {
       co_return Err{
         mysql_error{0, fmt::format("connect failed: {}", e.what())}};

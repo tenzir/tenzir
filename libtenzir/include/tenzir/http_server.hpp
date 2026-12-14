@@ -74,7 +74,7 @@ auto make_config(std::string_view endpoint, location endpoint_location,
                  Option<located<data>> const& tls,
                  caf::actor_system_config const& cfg, diagnostic_handler& dh,
                  std::string_view argument_name = "endpoint")
-  -> failure_or<proxygen::coro::HTTPServer::Config>;
+  -> Task<failure_or<proxygen::coro::HTTPServer::Config>>;
 
 auto make_response(uint16_t status, const std::string& content_type,
                    std::string body) -> proxygen::coro::HTTPSourceHolder;

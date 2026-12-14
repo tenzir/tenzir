@@ -7,6 +7,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <tenzir/arc.hpp>
+#include <tenzir/async/dns.hpp>
 #include <tenzir/async/metrics.hpp>
 #include <tenzir/async/mutex.hpp>
 #include <tenzir/async/semaphore.hpp>
@@ -158,14 +159,6 @@ public:
       max_connections_{args_.max_connections ? args_.max_connections->inner
                                              : uint64_t{128}},
       connection_slots_{detail::narrow<size_t>(max_connections_)} {
-    auto ep = to<Endpoint>(args_.endpoint.inner);
-    TENZIR_ASSERT(ep);
-    TENZIR_ASSERT(ep->port);
-    if (ep->host.empty()) {
-      address_.setFromLocalPort(ep->port->number());
-    } else {
-      address_.setFromHostPort(ep->host, ep->port->number());
-    }
     if (args_.tls) {
       tls_ = tls_options{*args_.tls, {.is_server = true}};
     }
@@ -187,6 +180,19 @@ public:
         tls_context_ = std::move(*context);
       }
     }
+    auto ep = to<Endpoint>(args_.endpoint.inner);
+    TENZIR_ASSERT(ep and ep->port);
+    auto resolver = shared_forward_dns();
+    auto bind = co_await resolver->resolve_bind_address(std::move(*ep));
+    if (bind.is_err()) {
+      diagnostic::error("failed to resolve listen address")
+        .primary(args_.endpoint)
+        .note("reason: {}", bind.unwrap_err())
+        .emit(ctx);
+      co_await request_stop();
+      co_return;
+    }
+    address_ = std::move(bind).unwrap();
     evb_ = ctx.io_executor()->getEventBase();
     TENZIR_ASSERT(evb_);
     auto socket = folly::AsyncServerSocket::newSocket(evb_);
@@ -557,14 +563,6 @@ public:
       max_connections_{args_.max_connections ? args_.max_connections->inner
                                              : uint64_t{128}},
       connection_slots_{detail::narrow<size_t>(max_connections_)} {
-    auto ep = to<Endpoint>(args_.endpoint.inner);
-    TENZIR_ASSERT(ep);
-    TENZIR_ASSERT(ep->port);
-    if (ep->host.empty()) {
-      address_.setFromLocalPort(ep->port->number());
-    } else {
-      address_.setFromHostPort(ep->host, ep->port->number());
-    }
     if (args_.tls) {
       tls_ = tls_options{*args_.tls, {.is_server = true}};
     }
@@ -587,6 +585,19 @@ public:
         tls_context_ = std::move(*context);
       }
     }
+    auto ep = to<Endpoint>(args_.endpoint.inner);
+    TENZIR_ASSERT(ep and ep->port);
+    auto resolver = shared_forward_dns();
+    auto bind = co_await resolver->resolve_bind_address(std::move(*ep));
+    if (bind.is_err()) {
+      diagnostic::error("failed to resolve listen address")
+        .primary(args_.endpoint)
+        .note("reason: {}", bind.unwrap_err())
+        .emit(ctx);
+      co_await request_stop();
+      co_return;
+    }
+    address_ = std::move(bind).unwrap();
     evb_ = ctx.io_executor()->getEventBase();
     TENZIR_ASSERT(evb_);
     auto socket = folly::AsyncServerSocket::newSocket(evb_);

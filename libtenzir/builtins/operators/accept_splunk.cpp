@@ -653,7 +653,7 @@ public:
       lifecycle_ = Lifecycle::done;
       co_return;
     }
-    auto config = make_config(ctx);
+    auto config = co_await make_config(ctx);
     if (not config) {
       lifecycle_ = Lifecycle::done;
       co_return;
@@ -988,15 +988,14 @@ private:
   static constexpr auto drain_timeout = std::chrono::seconds{5};
 
   auto make_config(OpCtx& ctx) const
-    -> Option<proxygen::coro::HTTPServer::Config> {
-    auto config
-      = http_server::make_config(args_.endpoint.inner, args_.endpoint.source,
-                                 args_.tls, ctx.actor_system().config(),
-                                 ctx.dh());
+    -> Task<Option<proxygen::coro::HTTPServer::Config>> {
+    auto config = co_await http_server::make_config(
+      args_.endpoint.inner, args_.endpoint.source, args_.tls,
+      ctx.actor_system().config(), ctx.dh());
     if (not config) {
-      return None{};
+      co_return None{};
     }
-    return std::move(*config);
+    co_return std::move(*config);
   }
 
   auto force_stop() -> void {
@@ -1345,7 +1344,7 @@ public:
       lifecycle_ = Lifecycle::done;
       co_return;
     }
-    auto config = make_config(ctx);
+    auto config = co_await make_config(ctx);
     if (not config) {
       lifecycle_ = Lifecycle::done;
       co_return;
@@ -1674,15 +1673,14 @@ private:
   static constexpr auto drain_timeout = std::chrono::seconds{5};
 
   auto make_config(OpCtx& ctx) const
-    -> Option<proxygen::coro::HTTPServer::Config> {
-    auto config
-      = http_server::make_config(args_.endpoint.inner, args_.endpoint.source,
-                                 args_.tls, ctx.actor_system().config(),
-                                 ctx.dh());
+    -> Task<Option<proxygen::coro::HTTPServer::Config>> {
+    auto config = co_await http_server::make_config(
+      args_.endpoint.inner, args_.endpoint.source, args_.tls,
+      ctx.actor_system().config(), ctx.dh());
     if (not config) {
-      return None{};
+      co_return None{};
     }
-    return std::move(*config);
+    co_return std::move(*config);
   }
 
   auto force_stop() -> void {
