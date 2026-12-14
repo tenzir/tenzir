@@ -31,6 +31,8 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from tenzir_test import FixtureHandle, current_options, fixture
 
+from ._utils import start_http_server
+
 logger = logging.getLogger(__name__)
 
 _HOST = "127.0.0.1"
@@ -966,10 +968,8 @@ def run() -> FixtureHandle:
         token_server.server_close()
         raise
     graph_server.options = options
-    token_thread = threading.Thread(target=token_server.serve_forever, daemon=True)
-    graph_thread = threading.Thread(target=graph_server.serve_forever, daemon=True)
-    token_thread.start()
-    graph_thread.start()
+    token_thread = start_http_server(token_server)
+    graph_thread = start_http_server(graph_server)
     base_url = f"http://{_HOST}:{graph_server.server_port}"
     env = {
         "MS_GRAPH_FIXTURE_BASE_URL_V1": f"{base_url}/v1.0/",

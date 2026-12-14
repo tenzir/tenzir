@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 import threading
+from http.server import HTTPServer
 from pathlib import Path
 
 _COMMON_NAME = "tenzir-node.example.org"
@@ -18,6 +19,17 @@ _PORT_RANGE_START = 20_000
 _PORT_RANGE_END = 29_999
 _PORT_ALLOCATION_LOCK = threading.Lock()
 _NEXT_PORT = _PORT_RANGE_START
+
+
+def start_http_server(server: HTTPServer) -> threading.Thread:
+    """Run a fixture server until its owner calls shutdown()."""
+    # shutdown() waits for the next poll. The default 500 ms interval can
+    # take longer than the entire pipeline for each short-lived fixture.
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+    )
+    thread.start()
+    return thread
 
 
 def _is_port_available(port: int, sock_type: int) -> bool:

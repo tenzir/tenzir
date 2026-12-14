@@ -16,6 +16,8 @@ from urllib.parse import parse_qs
 
 from tenzir_test import FixtureHandle, current_options, fixture
 
+from ._utils import start_http_server
+
 _QUERY = '  SecurityEvent\n| project Message = "azüre", TimeGenerated  '
 _WORKSPACE = "01234567-89ab-cdef-0123-456789abcdef"
 _COLUMNS = [
@@ -512,8 +514,7 @@ def run() -> FixtureHandle:
     options = current_options("azure_log_analytics")
     assert isinstance(options, Options)
     server = Server(options)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    thread = start_http_server(server)
     url = f"http://127.0.0.1:{server.server_port}"
     env = {
         "AZLOG_URL": url,

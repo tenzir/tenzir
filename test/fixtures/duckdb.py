@@ -1,8 +1,7 @@
 """DuckDB fixture for the `from_duckdb` and `to_duckdb` operators.
 
-Creates a temporary directory for database files and seeds one database
-through the `duckdb` CLI, so that reads exercise types and storage that
-Tenzir did not write itself.
+Seed a database once through the `duckdb` CLI so that reads exercise types
+and storage that Tenzir did not write itself. Each fixture gets a private copy.
 
 Environment variables yielded:
 - DUCKDB_ROOT: Absolute path to the temporary directory.
@@ -12,16 +11,18 @@ Environment variables yielded:
 
 from __future__ import annotations
 
-import logging
 import shutil
 import subprocess
 import tempfile
+import threading
+from collections.abc import Iterator
+from functools import cache
 from pathlib import Path
 
-from tenzir_test import FixtureHandle, fixture
+from tenzir_test import fixture
 from tenzir_test.fixtures import FixtureUnavailable
 
-logger = logging.getLogger(__name__)
+_seed_lock = threading.Lock()
 
 SEED_SQL = r"""
 CREATE TABLE events (
@@ -84,42 +85,40 @@ INSERT INTO fns VALUES
 """
 
 
+@cache
+def _seed_database(cli: str) -> bytes:
+    with tempfile.TemporaryDirectory() as directory:
+        seed = Path(directory) / "seed.duckdb"
+        try:
+            subprocess.run(
+                [cli, str(seed)],
+                input=SEED_SQL,
+                text=True,
+                check=True,
+                capture_output=True,
+            )
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError(f"failed to seed DuckDB database: {exc.stderr}") from exc
+        return seed.read_bytes()
+
+
 @fixture()
-def duckdb() -> FixtureHandle:
+def duckdb() -> Iterator[dict[str, str]]:
     cli = shutil.which("duckdb")
     if cli is None:
         raise FixtureUnavailable(
             "The duckdb fixture requires the `duckdb` CLI on the PATH."
         )
-    # Resolve symlinks so that paths in diagnostics are canonical. On macOS,
-    # /tmp is a symlink to /private/tmp.
-    root = Path(tempfile.mkdtemp(prefix="tenzir-test-duckdb-")).resolve()
-    seed = root / "seed.duckdb"
-    try:
-        subprocess.run(
-            [cli, str(seed)],
-            input=SEED_SQL,
-            text=True,
-            check=True,
-            capture_output=True,
-        )
-    except subprocess.CalledProcessError as exc:
-        shutil.rmtree(root, ignore_errors=True)
-        raise RuntimeError(f"failed to seed DuckDB database: {exc.stderr}") from exc
-    except Exception:
-        shutil.rmtree(root, ignore_errors=True)
-        raise
-    logger.info("Seeded DuckDB database at %s", seed)
-
-    def _teardown() -> None:
-        shutil.rmtree(root, ignore_errors=True)
-        logger.info("Cleaned up temp directory: %s", root)
-
-    return FixtureHandle(
-        env={
+    # Concurrent cache misses would otherwise launch one CLI per worker.
+    with _seed_lock:
+        data = _seed_database(cli)
+    with tempfile.TemporaryDirectory(prefix="tenzir-test-duckdb-") as directory:
+        # Keep paths in diagnostics canonical on macOS, where /tmp is a symlink.
+        root = Path(directory).resolve()
+        seed = root / "seed.duckdb"
+        seed.write_bytes(data)
+        yield {
             "DUCKDB_ROOT": str(root),
             "DUCKDB_SEED": str(seed),
             "DUCKDB_CLI": cli,
-        },
-        teardown=_teardown,
-    )
+        }

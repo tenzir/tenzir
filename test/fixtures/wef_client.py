@@ -13,6 +13,10 @@ of the connection, like Windows hosts in a domain do.
 Both the declarative `wef` fixture and Python-runner tests use this module.
 """
 
+# /// script
+# dependencies = ["trustme"]
+# ///
+
 from __future__ import annotations
 
 import hashlib
@@ -30,14 +34,18 @@ import tempfile
 import threading
 import time
 import uuid
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Mapping
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape, quoteattr
 
 from . import wef_kerberos
+
+if TYPE_CHECKING:
+    import trustme
 
 NS = {
     "s": "http://www.w3.org/2003/05/soap-envelope",
@@ -67,16 +75,6 @@ SOAP_CONTENT_TYPE = "application/soap+xml;charset=UTF-16"
 # -- PKI ----------------------------------------------------------------------
 
 
-def _openssl(*args: str, cwd: Path) -> None:
-    subprocess.run(
-        ["openssl", *args],
-        cwd=cwd,
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-    )
-
-
 @dataclass
 class Pki:
     """Certificates for a collector and its clients.
@@ -87,25 +85,12 @@ class Pki:
     """
 
     directory: Path
-    ca_name: str = "Tenzir WEF Test CA"
-    intermediate: bool = False
+    client_ca: trustme.CA
     clients: dict[str, tuple[Path, Path]] = field(default_factory=dict)
 
     @property
     def ca_cert(self) -> Path:
         return self.directory / "ca.pem"
-
-    @property
-    def ca_key(self) -> Path:
-        return self.directory / "ca-key.pem"
-
-    @property
-    def intermediate_cert(self) -> Path:
-        return self.directory / "intermediate.pem"
-
-    @property
-    def intermediate_key(self) -> Path:
-        return self.directory / "intermediate-key.pem"
 
     @property
     def server_cert(self) -> Path:
@@ -123,125 +108,32 @@ class Pki:
         *,
         intermediate: bool = False,
     ) -> Pki:
+        import trustme
+
         directory.mkdir(parents=True, exist_ok=True)
-        pki = cls(directory=directory, ca_name=ca_name, intermediate=intermediate)
-        _openssl(
-            "req",
-            "-x509",
-            "-newkey",
-            "rsa:2048",
-            "-nodes",
-            "-days",
-            "1",
-            "-subj",
-            f"/CN={ca_name}",
-            "-addext",
-            "basicConstraints=critical,CA:TRUE",
-            "-addext",
-            "keyUsage=critical,keyCertSign,cRLSign",
-            "-keyout",
-            str(pki.ca_key),
-            "-out",
-            str(pki.ca_cert),
-            cwd=directory,
-        )
-        if intermediate:
-            pki._issue(
-                "intermediate",
-                f"{ca_name} Intermediate",
-                "basicConstraints=critical,CA:TRUE,pathlen:0\n",
-                issuer=(pki.ca_cert, pki.ca_key),
-                key_usage="keyCertSign,cRLSign",
-            )
-        pki._issue(
-            "server",
-            "localhost",
-            "subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n",
-            issuer=(pki.ca_cert, pki.ca_key),
-        )
+        ca = trustme.CA(organization_unit_name=ca_name)
+        pki = cls(directory, ca.create_child_ca() if intermediate else ca)
+        ca.cert_pem.write_to_path(pki.ca_cert)
+        server = ca.issue_cert("localhost", "127.0.0.1", common_name="localhost")
+        server.cert_chain_pems[0].write_to_path(pki.server_cert)
+        server.private_key_pem.write_to_path(pki.server_key)
         return pki
 
-    def _issue(
-        self,
-        stem: str,
-        common_name: str,
-        extensions: str,
-        *,
-        issuer: tuple[Path, Path],
-        key_usage: str = "digitalSignature,keyEncipherment",
-    ) -> tuple[Path, Path]:
-        cert = self.directory / f"{stem}.pem"
-        key = self.directory / f"{stem}-key.pem"
-        csr = self.directory / f"{stem}.csr"
-        ext = self.directory / f"{stem}.ext"
-        ext.write_text(
-            extensions
-            + f"keyUsage=critical,{key_usage}\n"
-            + "authorityKeyIdentifier=keyid,issuer\n"
-            + "subjectKeyIdentifier=hash\n"
-        )
-        _openssl(
-            "req",
-            "-newkey",
-            "rsa:2048",
-            "-nodes",
-            "-subj",
-            f"/CN={common_name}",
-            "-keyout",
-            str(key),
-            "-out",
-            str(csr),
-            cwd=self.directory,
-        )
-        _openssl(
-            "x509",
-            "-req",
-            "-in",
-            str(csr),
-            "-CA",
-            str(issuer[0]),
-            "-CAkey",
-            str(issuer[1]),
-            "-CAcreateserial",
-            "-days",
-            "1",
-            "-extfile",
-            str(ext),
-            "-out",
-            str(cert),
-            cwd=self.directory,
-        )
-        return cert, key
-
     def client(self, name: str) -> tuple[Path, Path]:
-        """Returns the certificate chain and key of a client, issuing them
-        first."""
+        """Issue one certificate per client, including any intermediate CA."""
         if name not in self.clients:
             stem = f"client-{len(self.clients)}"
-            if self.intermediate:
-                cert, key = self._issue(
-                    stem,
-                    name,
-                    "extendedKeyUsage=clientAuth\n",
-                    issuer=(self.intermediate_cert, self.intermediate_key),
-                )
-                chain = self.directory / f"{stem}-chain.pem"
-                chain.write_text(cert.read_text() + self.intermediate_cert.read_text())
-                self.clients[name] = (chain, key)
-            else:
-                self.clients[name] = self._issue(
-                    stem,
-                    name,
-                    "extendedKeyUsage=clientAuth\n",
-                    issuer=(self.ca_cert, self.ca_key),
-                )
+            cert = self.directory / f"{stem}.pem"
+            key = self.directory / f"{stem}-key.pem"
+            client = self.client_ca.issue_cert(common_name=name)
+            cert.write_bytes(b"".join(pem.bytes() for pem in client.cert_chain_pems))
+            client.private_key_pem.write_to_path(key)
+            self.clients[name] = (cert, key)
         return self.clients[name]
 
     def issuer_thumbprint(self) -> str:
-        """The SHA-1 thumbprint of the CA that issues client certificates as
-        lowercase hex."""
-        issuer = self.intermediate_cert if self.intermediate else self.ca_cert
-        der = ssl.PEM_cert_to_DER_cert(issuer.read_text())
+        """Return the SHA-1 thumbprint of the client certificate issuer."""
+        der = ssl.PEM_cert_to_DER_cert(self.client_ca.cert_pem.bytes().decode())
         return hashlib.sha1(der).hexdigest()
 
 

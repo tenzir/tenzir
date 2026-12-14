@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import os
 import tempfile
-import threading
 from email.message import Message
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,6 +30,8 @@ from typing import Iterator
 from urllib.parse import urlsplit
 
 from tenzir_test import fixture
+
+from ._utils import start_http_server
 
 _LINK_BASIC_PAGE_1 = "/link-pagination/basic/1"
 _LINK_BASIC_PAGE_2 = "/link-pagination/basic/2"
@@ -303,8 +304,7 @@ def run() -> Iterator[dict[str, str]]:
     capture_path = Path(capture_path_str)
     handler = _make_handler(capture_path)
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    worker = threading.Thread(target=server.serve_forever, daemon=True)
-    worker.start()
+    worker = start_http_server(server)
 
     try:
         port = server.server_address[1]
