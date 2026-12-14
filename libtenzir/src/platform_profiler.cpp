@@ -59,6 +59,14 @@ constexpr auto max_retry_delay = std::chrono::seconds{5};
 // The longest wait between attempts that the platform may ask for with
 // `Retry-After`. A batch that waits longer is too old to send anyway.
 constexpr auto max_retry_after = std::chrono::seconds{max_batch_age};
+// How long nothing goes out after the platform refused the deployment key,
+// doubling with each refusal in a row. A revoked key would otherwise cost
+// requests every second, and the platform counts refused keys against the
+// address that sends them, which other clients on it share. A key that changes
+// in the key file lifts the wait at once.
+constexpr auto min_rejected_delay = std::chrono::seconds{10};
+constexpr auto max_rejected_delay
+  = std::chrono::seconds{std::chrono::minutes{5}};
 // How long one attempt waits for the platform to answer. One batch is in
 // flight at a time, so a sender that waits for the answer slows down with the
 // platform rather than adding to its load. Well past the platform's usual
@@ -120,16 +128,21 @@ auto count(uint64_t value) -> Count {
     .expect("bounded telemetry count");
 }
 
-/// `nominal` scaled by a random factor around one, within the retry delays.
+/// `nominal` scaled by a random factor around one, within `low` and `high`.
 /// The jitter keeps deployments from retrying in lockstep when the platform
 /// comes back.
-auto jittered(std::chrono::milliseconds nominal) -> std::chrono::milliseconds {
+auto jittered(std::chrono::milliseconds nominal, std::chrono::milliseconds low,
+              std::chrono::milliseconds high) -> std::chrono::milliseconds {
   auto rng = folly::ThreadLocalPRNG{};
   auto factor = std::exp(std::normal_distribution<double>{0.0, 0.1}(rng));
   auto scaled = std::chrono::milliseconds{
     static_cast<std::chrono::milliseconds::rep>(nominal.count() * factor)};
-  return std::clamp(scaled, std::chrono::milliseconds{min_retry_delay},
-                    std::chrono::milliseconds{max_retry_delay});
+  return std::clamp(scaled, low, high);
+}
+
+/// The same, within the retry delays.
+auto jittered(std::chrono::milliseconds nominal) -> std::chrono::milliseconds {
+  return jittered(nominal, min_retry_delay, max_retry_delay);
 }
 
 /// Seconds on the wire, which never go backwards.
@@ -203,13 +216,81 @@ public:
     return std::chrono::seconds{batch_seconds.load(std::memory_order_relaxed)};
   }
 
+  /// Reads the deployment key, off the executor.
+  auto read_key() const -> Task<Option<std::string>> {
+    co_return co_await folly::coro::detachOnCancel(
+      spawn_blocking([path = connection.key_file] {
+        return read_deployment_key(path);
+      }));
+  }
+
+  /// Whether the platform refused the deployment key recently enough that
+  /// nothing goes out yet. A changed key lifts the wait, so that a rotated key
+  /// takes effect with the next batch.
+  auto rejected() const -> Task<bool> {
+    if (not rejected_until) {
+      co_return false;
+    }
+    if (std::chrono::steady_clock::now() >= *rejected_until) {
+      // The next attempt probes the key again. Its delay stays, so that
+      // another refusal waits longer.
+      rejected_until = None{};
+      co_return false;
+    }
+    if (co_await read_key() != rejected_key) {
+      TENZIR_VERBOSE("platform telemetry resumes with a changed key");
+      accepted();
+      // A transport still holds the refused key.
+      if (discover_transport) {
+        transport.reset();
+      }
+      co_return false;
+    }
+    co_return true;
+  }
+
+  /// Remembers that the platform refused the key, and waits longer than after
+  /// the last refusal before trying again.
+  auto reject(uint16_t status) const -> Task<void> {
+    rejected_delay = rejected_delay == std::chrono::seconds::zero()
+                       ? min_rejected_delay
+                       : std::min(rejected_delay * 2, max_rejected_delay);
+    auto wait
+      = jittered(rejected_delay, min_rejected_delay, max_rejected_delay);
+    rejected_until = std::chrono::steady_clock::now() + wait;
+    // The key that was refused is the one the transport was opened with, which
+    // the key file may no longer hold.
+    if (transport_key) {
+      rejected_key = transport_key;
+    } else {
+      rejected_key = co_await read_key();
+    }
+    TENZIR_WARN("platform telemetry rejected the deployment key with HTTP {}; "
+                "pausing for {}",
+                status, std::chrono::duration_cast<std::chrono::seconds>(wait));
+    // Reopened with the key file's key once the wait ends. Injected transports
+    // retain ownership of their own reconnection.
+    if (discover_transport) {
+      transport.reset();
+    }
+  }
+
+  /// Forgets refusals once the platform takes a batch.
+  auto accepted() const -> void {
+    rejected_until = None{};
+    rejected_delay = std::chrono::seconds::zero();
+    rejected_key = None{};
+  }
+
   /// Asks the platform how often to sample and send, over `sender`, before
   /// the first batch that goes over it. Nothing when it answered, which
   /// includes a platform that does not know the question, and one that answers
   /// it with something unusable: both leave the deployment at a second each,
-  /// as before the platform could tell. A retry when it may answer later.
+  /// as before the platform could tell. Otherwise what sending the batch
+  /// comes to: a retry when it may answer later, and a refusal when it
+  /// refused the key.
   auto ask_settings(Transport& sender, DeploymentIdentity const& identity) const
-    -> Task<Option<Retry>> {
+    -> Task<Option<variant<bool, Retry>>> {
     auto response = co_await sender.request(HttpRequest{
       "GET", fmt::format("{}/telemetry/settings", identity.route()), ""});
     if (response.is_err()) {
@@ -222,6 +303,10 @@ public:
     auto const& answer = response.unwrap();
     if (answer.status == 429 or answer.status >= 500) {
       co_return Retry{answer.retry_after};
+    }
+    if (answer.status == 401 or answer.status == 403) {
+      co_await reject(answer.status);
+      co_return false;
     }
     auto sample = default_interval;
     auto batch = default_interval;
@@ -267,6 +352,11 @@ public:
   /// Sends `pending` once: whether the platform took it (`true`), refused it
   /// for good (`false`), or may take it on another attempt.
   auto transmit(Pending const& pending) const -> Task<variant<bool, Retry>> {
+    // Without a request: the batch counts as dropped, as one the platform
+    // refused does.
+    if (co_await rejected()) {
+      co_return false;
+    }
     if (not transport) {
       auto discovered = co_await discover_api_url(connection.platform_url,
                                                   {std::chrono::seconds{1},
@@ -275,14 +365,12 @@ public:
         TENZIR_WARN("platform telemetry discovery failed");
         co_return Retry{};
       }
-      auto key = co_await folly::coro::detachOnCancel(
-        spawn_blocking([path = connection.key_file] {
-          return read_deployment_key(path);
-        }));
+      auto key = co_await read_key();
       if (not key) {
         TENZIR_WARN("platform telemetry key file is unavailable or invalid");
         co_return false;
       }
+      transport_key = key;
       transport
         = Box<Transport>::from_non_null(std::make_unique<BufferedHttpTransport>(
           std::move(discovered).unwrap(), std::move(*key), request_timeout));
@@ -298,8 +386,8 @@ public:
     }
     auto& sender = *transport;
     if (not asked) {
-      if (auto retry = co_await ask_settings(*sender, identity.unwrap())) {
-        co_return std::move(*retry);
+      if (auto outcome = co_await ask_settings(*sender, identity.unwrap())) {
+        co_return std::move(*outcome);
       }
       asked = true;
     }
@@ -319,17 +407,18 @@ public:
     }
     auto status = response.unwrap().status;
     if (status == 204) {
+      accepted();
       co_return true;
     }
     if (status == 429 or status >= 500) {
       co_return Retry{response.unwrap().retry_after};
     }
-    TENZIR_WARN("platform telemetry rejected with HTTP {}", status);
-    if (discover_transport and (status == 401 or status == 403)) {
-      // Refresh a rotated deployment key for the next batch, not this rejected
-      // one. Injected transports retain ownership of their own reconnection.
-      transport.reset();
+    if (status == 401 or status == 403) {
+      // The batch is not retried, and nothing goes out for a while.
+      co_await reject(status);
+      co_return false;
     }
+    TENZIR_WARN("platform telemetry rejected with HTTP {}", status);
     co_return false;
   }
 
@@ -423,7 +512,14 @@ public:
   mutable Option<Pending> in_flight;
   mutable Atomic<uint64_t> dropped{0};
   mutable Option<Box<Transport>> transport;
+  // The key `transport` was opened with, unless it was injected.
+  mutable Option<std::string> transport_key;
   bool discover_transport;
+  // Until when nothing goes out, after the platform refused `rejected_key`,
+  // and how long the last refusal made it wait. Only the sender uses them.
+  mutable Option<std::chrono::steady_clock::time_point> rejected_until;
+  mutable std::chrono::seconds rejected_delay{0};
+  mutable Option<std::string> rejected_key;
   // Whether the platform was asked for the settings over `transport`. Only
   // the sender uses it, as it does `transport`.
   mutable bool asked = false;

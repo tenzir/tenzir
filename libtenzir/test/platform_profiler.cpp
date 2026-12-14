@@ -4,6 +4,7 @@
 #include <tenzir/async/stop_flag.hpp>
 #include <tenzir/controller/api_support.hpp>
 #include <tenzir/controller/generated/api.hpp>
+#include <tenzir/detail/scope_guard.hpp>
 #include <tenzir/platform_profiler.hpp>
 #include <tenzir/source.hpp>
 
@@ -16,6 +17,8 @@
 #include <tenzir/test/test.hpp>
 
 #include <array>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <map>
 #include <set>
@@ -712,7 +715,7 @@ TEST("platform reporter flushes a canceled batch before later samples") {
 
 TEST("platform reporter rejects permanent failures without retrying") {
   auto sent = std::make_shared<Sent>();
-  auto reporter = recording(sent, {401});
+  auto reporter = recording(sent, {400});
   auto profiler = PlatformProfiler{reporter, "pipeline", 1};
   profiler.transition("running");
   flush(reporter);
@@ -721,6 +724,67 @@ TEST("platform reporter rejects permanent failures without retrying") {
   flush(reporter);
   REQUIRE_EQUAL(sent->batches.size(), 2u);
   CHECK_EQUAL(sent->batches[1].dropped.value(), 1);
+}
+
+TEST("platform reporter pauses after the platform refuses the key") {
+  for (auto status : {uint16_t{401}, uint16_t{403}}) {
+    auto sent = std::make_shared<Sent>();
+    auto reporter = recording(sent, {status});
+    auto profiler = PlatformProfiler{reporter, "pipeline", 1};
+    profiler.transition("running");
+    flush(reporter);
+    REQUIRE_EQUAL(sent->batches.size(), 1u);
+    REQUIRE_EQUAL(sent->requests.size(), 2u);
+    // Neither the next batch nor the settings go out while it waits.
+    profiler.transition("finished");
+    flush(reporter);
+    CHECK_EQUAL(sent->batches.size(), 1u);
+    CHECK_EQUAL(sent->requests.size(), 2u);
+  }
+}
+
+TEST("platform reporter pauses after the settings refuse the key") {
+  auto sent = std::make_shared<Sent>();
+  auto reporter = recording(sent, {}, {{.status = 401}});
+  auto profiler = PlatformProfiler{reporter, "pipeline", 1};
+  profiler.transition("running");
+  flush(reporter);
+  // The batch does not follow a refused question.
+  REQUIRE_EQUAL(sent->requests.size(), 1u);
+  CHECK(sent->requests[0].starts_with("GET "));
+  flush(reporter);
+  CHECK_EQUAL(sent->requests.size(), 1u);
+  CHECK(sent->batches.empty());
+}
+
+TEST("platform reporter resumes at once with a changed key") {
+  auto path = std::filesystem::temp_directory_path()
+              / fmt::format("tenzir-platform-key-{}", ::getpid());
+  auto remove = detail::scope_guard{[&]() noexcept {
+    auto error = std::error_code{};
+    std::filesystem::remove(path, error);
+  }};
+  auto write = [&](std::string_view key) {
+    auto file = std::ofstream{path, std::ios::binary | std::ios::trunc};
+    file << key;
+  };
+  write("revoked");
+  auto connection = known();
+  connection.key_file = path.string();
+  auto sent = std::make_shared<Sent>();
+  auto reporter
+    = PlatformReporter{std::move(connection), RecordingTransport{sent, {401}}};
+  auto profiler = PlatformProfiler{reporter, "pipeline", 1};
+  profiler.transition("running");
+  flush(reporter);
+  REQUIRE_EQUAL(sent->batches.size(), 1u);
+  flush(reporter);
+  REQUIRE_EQUAL(sent->batches.size(), 1u);
+  write("rotated");
+  flush(reporter);
+  REQUIRE_EQUAL(sent->batches.size(), 2u);
+  // The refused batch, and the one that waited.
+  CHECK_EQUAL(sent->batches[1].dropped.value(), 2);
 }
 
 namespace {
