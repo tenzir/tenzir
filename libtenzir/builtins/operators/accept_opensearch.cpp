@@ -671,9 +671,10 @@ private:
 
   auto make_config(OpCtx& ctx) const
     -> Task<Option<proxygen::coro::HTTPServer::Config>> {
-    auto config
-      = http_server::make_config(args_.url.inner, args_.url.source, args_.tls,
-                                 ctx.actor_system().config(), ctx.dh(), "url");
+    auto config = co_await http_server::make_config(args_.url.inner,
+                                                    args_.url.source, args_.tls,
+                                                    ctx.actor_system().config(),
+                                                    ctx.dh(), "url");
     if (not config) {
       co_return None{};
     }

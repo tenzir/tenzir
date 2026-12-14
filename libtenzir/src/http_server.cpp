@@ -9,6 +9,7 @@
 #include "tenzir/http_server.hpp"
 
 #include "tenzir/async/blocking_executor.hpp"
+#include "tenzir/async/dns.hpp"
 #include "tenzir/concept/parseable/tenzir/endpoint.hpp"
 
 #include <folly/ScopeGuard.h>
@@ -339,10 +340,10 @@ auto make_config(std::string_view endpoint, location endpoint_location,
                  Option<located<data>> const& tls,
                  caf::actor_system_config const& cfg, diagnostic_handler& dh,
                  std::string_view argument_name)
-  -> failure_or<proxygen::coro::HTTPServer::Config> {
+  -> Task<failure_or<proxygen::coro::HTTPServer::Config>> {
   auto parsed = parse_endpoint(endpoint, endpoint_location, dh, argument_name);
   if (not parsed) {
-    return failure::promise();
+    co_return failure::promise();
   }
   auto tls_enabled = is_tls_enabled(tls, cfg);
   if (parsed->scheme_tls) {
@@ -350,40 +351,43 @@ auto make_config(std::string_view endpoint, location endpoint_location,
       diagnostic::error("`https://` endpoint requires `tls=true`")
         .primary(endpoint_location)
         .emit(dh);
-      return failure::promise();
+      co_return failure::promise();
     }
     if (not *parsed->scheme_tls and tls_enabled) {
       diagnostic::error("`http://` endpoint requires `tls=false`")
         .primary(endpoint_location)
         .emit(dh);
-      return failure::promise();
+      co_return failure::promise();
     }
   }
   auto config = proxygen::coro::HTTPServer::Config{};
-  try {
-    config.socketConfig.bindAddress.setFromHostPort(parsed->host, parsed->port);
-  } catch (std::exception const& ex) {
-    diagnostic::error("failed to configure HTTP endpoint: {}", ex.what())
+  auto resolver = shared_forward_dns();
+  auto bind = tenzir::Endpoint{std::move(parsed->host), port{parsed->port}};
+  auto address = co_await resolver->resolve_bind_address(std::move(bind));
+  if (address.is_err()) {
+    diagnostic::error("failed to configure HTTP endpoint: {}",
+                      address.unwrap_err())
       .primary(endpoint_location)
       .emit(dh);
-    return failure::promise();
+    co_return failure::promise();
   }
+  config.socketConfig.bindAddress = std::move(address).unwrap();
   config.numIOThreads = 1;
   if (tls_enabled) {
     auto options = tls_options::from_optional(tls, {.tls_default = false,
                                                     .is_server = true});
     auto resolved = options.resolve(cfg, dh);
     if (not resolved) {
-      return failure::promise();
+      co_return failure::promise();
     }
     auto tls_config = make_ssl_context_config(*resolved, endpoint_location, dh);
     if (not tls_config) {
-      return failure::promise();
+      co_return failure::promise();
     }
     config.socketConfig.sslContextConfigs.emplace_back(std::move(*tls_config));
   }
   config.shutdownOnSignals = {};
-  return config;
+  co_return config;
 }
 
 auto make_response(uint16_t status, const std::string& content_type,

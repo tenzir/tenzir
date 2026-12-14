@@ -158,6 +158,14 @@ private:
   Box<Impl> impl_;
 };
 
+/// Shared by connection attempts so cancellation never has to join an
+/// outstanding DNS lookup.
+auto shared_forward_dns() -> Arc<ForwardDnsResolver> const&;
+
+/// Return all addresses in resolver order for TCP connection fallback.
+auto resolve_tcp_addresses(std::string host, uint16_t port)
+  -> Task<Result<std::vector<folly::SocketAddress>, ResolveAddressError>>;
+
 /// Async reverse DNS resolver backed by c-ares with caching and bounded
 /// concurrency.
 class ReverseDnsResolver {

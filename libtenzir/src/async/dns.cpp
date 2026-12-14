@@ -21,6 +21,7 @@
 
 #include <folly/CancellationToken.h>
 #include <folly/IPAddress.h>
+#include <folly/Indestructible.h>
 #include <folly/OperationCancelled.h>
 #include <folly/SocketAddress.h>
 #include <folly/coro/AsyncScope.h>
@@ -753,6 +754,33 @@ auto ForwardDnsResolver::resolve_bind_address(Endpoint endpoint)
     co_return result;
   }
   co_return co_await resolve_socket_address(std::move(endpoint));
+}
+
+auto shared_forward_dns() -> Arc<ForwardDnsResolver> const& {
+  // Destroying the resolver joins its in-flight lookups. Keep the bounded
+  // cache and worker alive across operators and through process shutdown.
+  static auto const resolver
+    = folly::Indestructible<Arc<ForwardDnsResolver>>{std::in_place};
+  return *resolver;
+}
+
+auto resolve_tcp_addresses(std::string host, uint16_t port)
+  -> Task<Result<std::vector<folly::SocketAddress>, ResolveAddressError>> {
+  auto resolver = shared_forward_dns();
+  auto result = co_await resolver->resolve(std::move(host));
+  if (result->is_err()) {
+    co_return Err{ResolveAddressError{result->unwrap_err()}};
+  }
+  auto const* addresses = try_as<ForwardDnsResolved>(&result->unwrap());
+  if (not addresses or addresses->answers.empty()) {
+    co_return Err{ResolveAddressError{DnsNotFound{}}};
+  }
+  auto out = std::vector<folly::SocketAddress>{};
+  out.reserve(addresses->answers.size());
+  for (auto const& answer : addresses->answers) {
+    out.emplace_back().setFromIpAddrPort(to_folly_ip(answer.address), port);
+  }
+  co_return out;
 }
 
 struct ReverseDnsResolver::Impl {

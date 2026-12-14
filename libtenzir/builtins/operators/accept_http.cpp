@@ -605,10 +605,9 @@ private:
     if (not resolved_endpoint) {
       co_return None{};
     }
-    auto config
-      = http_server::make_config(*resolved_endpoint,
-                                 args_.endpoint.get_location(), args_.tls,
-                                 ctx.actor_system().config(), ctx.dh());
+    auto config = co_await http_server::make_config(
+      *resolved_endpoint, args_.endpoint.get_location(), args_.tls,
+      ctx.actor_system().config(), ctx.dh());
     if (not config) {
       co_return None{};
     }
@@ -945,10 +944,9 @@ private:
     if (not resolved_endpoint) {
       co_return None{};
     }
-    auto config
-      = http_server::make_config(*resolved_endpoint,
-                                 args_.endpoint.get_location(), args_.tls,
-                                 ctx.actor_system().config(), ctx.dh());
+    auto config = co_await http_server::make_config(
+      *resolved_endpoint, args_.endpoint.get_location(), args_.tls,
+      ctx.actor_system().config(), ctx.dh());
     if (not config) {
       co_return None{};
     }

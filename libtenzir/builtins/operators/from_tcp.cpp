@@ -98,39 +98,28 @@ struct TcpFrom {
         tls_context_ = std::move(*context);
       }
     }
-    auto resolved = co_await forward_dns_.resolve(host_);
-    auto* addresses = resolved->is_err()
-                        ? nullptr
-                        : try_as<ForwardDnsResolved>(&resolved->unwrap());
-    if (not addresses or addresses->answers.empty()) {
-      auto diag = diagnostic::error("failed to resolve remote endpoint")
-                    .primary(args_.endpoint.source)
-                    .note("host: {}", host_);
-      if (resolved->is_err()) {
-        std::move(diag)
-          .note("reason: {}", resolved->unwrap_err().error)
-          .emit(ctx);
-      } else {
-        std::move(diag).note("reason: no matching A or AAAA records").emit(ctx);
-      }
+    auto result = co_await resolve_tcp_addresses(host_, port_);
+    if (result.is_err()) {
+      diagnostic::error("failed to resolve remote endpoint")
+        .primary(args_.endpoint.source)
+        .note("host: {}", host_)
+        .note("reason: {}", result.unwrap_err())
+        .emit(ctx);
       co_return false;
     }
-    auto address = folly::SocketAddress{};
-    address.setFromIpPort(fmt::to_string(addresses->answers.front().address),
-                          port_);
-    address_ = std::move(address);
+    addresses_ = std::move(result).unwrap();
     co_return true;
   }
 
   auto connect(folly::EventBase* evb) const
     -> Task<Box<folly::coro::Transport>> {
-    TENZIR_ASSERT(address_);
-    TENZIR_DEBUG("connecting to {}", address_->describe());
+    TENZIR_ASSERT(ready());
+    TENZIR_DEBUG("connecting to {}", args_.endpoint.inner);
     auto transport = co_await connect_tcp_client(
-      evb, *address_,
+      evb, addresses_,
       std::chrono::duration_cast<std::chrono::milliseconds>(connect_timeout),
       tls_context_, host_);
-    TENZIR_DEBUG("connected to {}", address_->describe());
+    TENZIR_DEBUG("connected to {}", args_.endpoint.inner);
     co_return Box<folly::coro::Transport>{std::move(transport)};
   }
 
@@ -169,14 +158,14 @@ struct TcpFrom {
   }
 
   auto ready() const -> bool {
-    return static_cast<bool>(address_);
+    return not addresses_.empty();
   }
 
   auto emit_connect_warning(folly::AsyncSocketException const& ex,
                             diagnostic_handler& dh) const -> void {
-    TENZIR_ASSERT(address_);
+    TENZIR_ASSERT(ready());
     auto diag
-      = diagnostic::warning("failed to connect to {}", address_->describe())
+      = diagnostic::warning("failed to connect to {}", args_.endpoint.inner)
           .primary(args_.endpoint.source)
           .note("reason: {}", ex.what())
           .hint("ensure a TCP server is listening on this endpoint");
@@ -186,20 +175,19 @@ struct TcpFrom {
 
   auto emit_read_warning(std::string const& error, diagnostic_handler& dh) const
     -> void {
-    TENZIR_ASSERT(address_);
+    TENZIR_ASSERT(ready());
     diagnostic::warning("connection closed after read error")
       .primary(args_.endpoint.source)
-      .note("endpoint: {}", address_->describe())
+      .note("endpoint: {}", args_.endpoint.inner)
       .note("reason: {}", error)
       .emit(dh);
   }
 
 private:
   Args args_;
-  Option<folly::SocketAddress> address_;
+  std::vector<folly::SocketAddress> addresses_;
   std::string host_;
   uint16_t port_ = 0;
-  ForwardDnsResolver forward_dns_;
   Option<tls_options> tls_;
   std::shared_ptr<folly::SSLContext> tls_context_;
 };

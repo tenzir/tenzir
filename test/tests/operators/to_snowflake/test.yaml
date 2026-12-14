@@ -1,0 +1,8 @@
+suite: to-snowflake
+requires:
+  operators:
+    - to_snowflake
+skip:
+  on: capability-unavailable
+  reason: requires the to_snowflake plugin
+fixtures: [snowflake]

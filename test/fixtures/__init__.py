@@ -46,6 +46,7 @@ from . import packages  # noqa: F401
 from . import s3  # noqa: F401
 from . import sentinelone  # noqa: F401
 from . import sigma_large  # noqa: F401
+from . import snowflake
 from . import splunk  # noqa: F401
 from . import system_one  # noqa: F401
 from . import platform_ws  # noqa: F401
@@ -123,6 +124,7 @@ __all__ = [
     "s3",
     "s3_proxy",
     "sentinelone",
+    "snowflake",
     "splunk",
     "system_one",
     "tcp",

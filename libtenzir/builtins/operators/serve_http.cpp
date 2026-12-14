@@ -589,10 +589,9 @@ private:
 
   auto make_config(OpCtx& ctx) const
     -> Task<Option<proxygen::coro::HTTPServer::Config>> {
-    auto config
-      = http_server::make_config(args_.endpoint.inner, args_.endpoint.source,
-                                 args_.tls, ctx.actor_system().config(),
-                                 ctx.dh());
+    auto config = co_await http_server::make_config(
+      args_.endpoint.inner, args_.endpoint.source, args_.tls,
+      ctx.actor_system().config(), ctx.dh());
     if (not config) {
       co_return None{};
     }
@@ -940,10 +939,9 @@ private:
 
   auto make_config(OpCtx& ctx) const
     -> Task<Option<proxygen::coro::HTTPServer::Config>> {
-    auto config
-      = http_server::make_config(args_.endpoint.inner, args_.endpoint.source,
-                                 args_.tls, ctx.actor_system().config(),
-                                 ctx.dh());
+    auto config = co_await http_server::make_config(
+      args_.endpoint.inner, args_.endpoint.source, args_.tls,
+      ctx.actor_system().config(), ctx.dh());
     if (not config) {
       co_return None{};
     }

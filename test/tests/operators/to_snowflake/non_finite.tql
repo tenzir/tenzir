@@ -1,0 +1,10 @@
+---
+assertions:
+  fixtures:
+    snowflake:
+      calls: [login]
+error: true
+---
+from {id: 1, nested: [float("inf")]}
+to_snowflake account_identifier="org-test", user_name="test", password="fixture",
+  database="DB", schema="PUBLIC", table="events"

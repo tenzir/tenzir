@@ -12,6 +12,6 @@ timeout: 60
 from {
   line: "hello-from-to_tcp"
 }
-to_tcp env("TCP_ENDPOINT") {
+to_tcp env("TCP_ENDPOINT").replace("127.0.0.1", "localhost") {
   write_ndjson
 }
