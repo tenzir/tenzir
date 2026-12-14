@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import threading
 import time
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -11,6 +10,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 from tenzir_test import FixtureHandle, fixture
+
+from ._utils import start_http_server
 
 
 @dataclass(frozen=True)
@@ -144,8 +145,7 @@ def run() -> FixtureHandle:
     errors: list[str] = []
     requests: list[tuple[dict[str, object], str | None]] = []
     server = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(errors, requests))
-    worker = threading.Thread(target=server.serve_forever, daemon=True)
-    worker.start()
+    worker = start_http_server(server)
     port = server.server_address[1]
 
     def _assert_test(

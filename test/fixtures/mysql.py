@@ -14,22 +14,25 @@ Environment variables yielded:
 - MYSQL_TLS_KEYFILE: Path to client private key (when tls=True)
 """
 
+# /// script
+# dependencies = ["pymysql"]
+# ///
+
 from __future__ import annotations
 
 import logging
 import shutil
-import subprocess
 import tempfile
 import threading
 import uuid
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator
 
 from tenzir_test import fixture
 from tenzir_test.fixtures import FixtureUnavailable, current_options
 from tenzir_test.fixtures.container_runtime import (
-    ContainerCommandError,
     ContainerReadinessTimeout,
     ManagedContainer,
     RuntimeSpec,
@@ -38,6 +41,7 @@ from tenzir_test.fixtures.container_runtime import (
     wait_until_ready,
 )
 
+from ._shared import SharedService
 from ._utils import find_free_port
 
 logger = logging.getLogger(__name__)
@@ -49,15 +53,12 @@ MYSQL_USER = "tenzir"
 MYSQL_PASSWORD = "tenzir_test_password"
 MYSQL_DATABASE = "tenzir_test"
 STARTUP_TIMEOUT = 120  # seconds (MySQL can be slow to start)
-HEALTH_CHECK_INTERVAL = 2  # seconds
+HEALTH_CHECK_INTERVAL = 0.25  # seconds
 LIVE_STREAM_TABLE = "users_live_stream"
 LIVE_STREAM_TOKEN = "live-stream-token"
-LIVE_STREAM_INITIAL_DELAY = 5.0
-LIVE_STREAM_INSERT_INTERVAL = 0.1
 LIVE_SIGNED_STREAM_TABLE = "users_live_signed_stream"
 LIVE_SIGNED_STREAM_TOKEN = "live-signed-stream-token"
 LIVE_SIGNED_STREAM_SEED_TOKEN = "live-signed-seed-token"
-LIVE_SIGNED_STREAM_START_ID = 0
 
 
 @dataclass(frozen=True)
@@ -71,6 +72,8 @@ def _start_mysql(runtime: RuntimeSpec, port: int) -> ManagedContainer:
     container_name = f"tenzir-test-mysql-{uuid.uuid4().hex[:8]}"
     run_args = [
         "--rm",
+        "--tmpfs",
+        "/var/lib/mysql",
         "--name",
         container_name,
         "-p",
@@ -104,35 +107,27 @@ def _stop_mysql(container: ManagedContainer) -> None:
         )
 
 
-def _wait_for_mysql(container: ManagedContainer, timeout: float) -> None:
+def _wait_for_mysql(port: int, timeout: float) -> None:
     """Wait for MySQL to become ready."""
 
+    import pymysql
+
     def _probe() -> tuple[bool, dict[str, str]]:
-        running = container.is_running()
-        if not running:
-            logger.debug("Container not running yet")
-            return False, {"running": "false"}
+        # Check the published port and account used by the tests. The image
+        # also runs a temporary server without TCP while setting up its data.
         try:
-            # Wait for the test account and database as well as the TCP listener.
-            result = _exec_mysql_sql(
-                container,
+            with pymysql.connect(
+                host="127.0.0.1",
+                port=port,
                 user=MYSQL_USER,
                 password=MYSQL_PASSWORD,
                 database=MYSQL_DATABASE,
-                sql="SELECT 1;",
-            )
-        except ContainerCommandError as exc:
-            logger.debug("MySQL readiness probe command failed: %s", exc)
-            return False, {"running": "true", "probe_error": str(exc)}
-        if result.returncode == 0:
-            return True, {"running": "true", "probe_returncode": "0"}
-        stderr = result.stderr.strip()
-        logger.debug("MySQL not ready yet: %s", stderr)
-        return False, {
-            "running": "true",
-            "probe_returncode": str(result.returncode),
-            "probe_stderr": stderr,
-        }
+                connect_timeout=2,
+                read_timeout=2,
+            ):
+                return True, {}
+        except pymysql.MySQLError as exc:
+            return False, {"error": str(exc)}
 
     try:
         wait_until_ready(
@@ -259,171 +254,97 @@ def _extract_tls_files(container: ManagedContainer, dest_dir: str) -> dict[str, 
     }
     paths = {}
     for name, filename in files.items():
-        local_path = str(Path(dest_dir) / filename)
-        result = container.copy_from(
-            f"/var/lib/mysql/{filename}", local_path, check=False
-        )
-        if result.returncode != 0:
-            raise RuntimeError(f"Failed to extract {filename}: {result.stderr}")
+        # Docker cp cannot read the tmpfs mount. Read the PEM inside the container.
+        result = container.exec(["cat", f"/var/lib/mysql/{filename}"], check=True)
+        local_path = Path(dest_dir) / filename
+        local_path.touch(mode=0o600)
+        local_path.write_text(result.stdout, encoding="ascii")
         logger.info("Extracted %s to %s", filename, local_path)
-        paths[name] = local_path
+        paths[name] = str(local_path)
     return paths
 
 
-def _exec_mysql_sql(
-    container: ManagedContainer,
-    *,
-    user: str,
-    password: str,
-    sql: str,
-    database: str | None = None,
-) -> subprocess.CompletedProcess[str]:
-    cmd = [
-        "mysql",
-        "-h",
-        "127.0.0.1",
-        f"-u{user}",
-        f"-p{password}",
-    ]
-    if database is not None:
-        cmd.extend(["-D", database])
-    return container.exec(cmd, input=sql)
-
-
-def _prepare_live_stream_table(container: ManagedContainer) -> None:
-    sql = f"""
-    CREATE TABLE IF NOT EXISTS {LIVE_STREAM_TABLE} (
-        id BIGINT AUTO_INCREMENT PRIMARY KEY,
-        payload VARCHAR(255) NOT NULL
-    );
-    TRUNCATE TABLE {LIVE_STREAM_TABLE};
-    """
-    result = _exec_mysql_sql(
-        container,
-        user="root",
-        password=MYSQL_ROOT_PASSWORD,
-        database=MYSQL_DATABASE,
-        sql=sql,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"Failed to prepare live stream table: {result.stderr}")
-
-
-def _prepare_live_signed_stream_table(container: ManagedContainer) -> None:
-    sql = f"""
-    CREATE TABLE IF NOT EXISTS {LIVE_SIGNED_STREAM_TABLE} (
-        id BIGINT PRIMARY KEY,
-        payload VARCHAR(255) NOT NULL
-    );
-    TRUNCATE TABLE {LIVE_SIGNED_STREAM_TABLE};
-    INSERT INTO {LIVE_SIGNED_STREAM_TABLE} (id, payload) VALUES
-        (-2, '{LIVE_SIGNED_STREAM_SEED_TOKEN}'),
-        (-1, '{LIVE_SIGNED_STREAM_SEED_TOKEN}');
-    """
-    result = _exec_mysql_sql(
-        container,
-        user="root",
-        password=MYSQL_ROOT_PASSWORD,
-        database=MYSQL_DATABASE,
-        sql=sql,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"Failed to prepare signed live stream table: {result.stderr}"
-        )
-
-
-def _drop_table(container: ManagedContainer, table_name: str) -> None:
-    result = _exec_mysql_sql(
-        container,
-        user="root",
-        password=MYSQL_ROOT_PASSWORD,
-        database=MYSQL_DATABASE,
-        sql=f"DROP TABLE IF EXISTS {table_name};",
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"Failed to drop table {table_name}: {result.stderr}")
-
-
-def _run_live_insert_loop(
-    container: ManagedContainer,
-    stop_event: threading.Event,
-) -> None:
-    if stop_event.wait(LIVE_STREAM_INITIAL_DELAY):
-        return
-    sql = f"INSERT INTO {LIVE_STREAM_TABLE} (payload) VALUES ('{LIVE_STREAM_TOKEN}');"
-    while not stop_event.is_set():
-        result = _exec_mysql_sql(
-            container,
-            user=MYSQL_USER,
-            password=MYSQL_PASSWORD,
-            database=MYSQL_DATABASE,
-            sql=sql,
-        )
-        if result.returncode != 0:
-            logger.warning("Live insert loop failed: %s", result.stderr.strip())
-        if stop_event.wait(LIVE_STREAM_INSERT_INTERVAL):
-            break
-
-
-def _run_live_signed_insert_loop(
-    container: ManagedContainer,
-    stop_event: threading.Event,
-) -> None:
-    if stop_event.wait(LIVE_STREAM_INITIAL_DELAY):
-        return
-    next_id = LIVE_SIGNED_STREAM_START_ID
-    while not stop_event.is_set():
-        sql = (
-            "INSERT INTO "
-            f"{LIVE_SIGNED_STREAM_TABLE} (id, payload) VALUES "
-            f"({next_id}, '{LIVE_SIGNED_STREAM_TOKEN}');"
-        )
-        result = _exec_mysql_sql(
-            container,
-            user=MYSQL_USER,
-            password=MYSQL_PASSWORD,
-            database=MYSQL_DATABASE,
-            sql=sql,
-        )
-        if result.returncode != 0:
-            logger.warning("Signed live insert loop failed: %s", result.stderr.strip())
-        next_id += 1
-        if stop_event.wait(LIVE_STREAM_INSERT_INTERVAL):
-            break
-
-
-@fixture(options=MysqlOptions, tags=("container",))
-def mysql() -> Iterator[dict[str, str]]:
-    """Start MySQL and yield environment variables for database access."""
-    opts = current_options("mysql")
+def _mysql_server() -> Iterator[tuple[ManagedContainer, int]]:
     runtime = detect_runtime()
     if runtime is None:
         raise FixtureUnavailable(
             "container runtime (docker/podman) required but not found"
         )
     port = find_free_port()
-    container: ManagedContainer | None = None
-    tmp_dir = tempfile.mkdtemp(prefix="tenzir-mysql-tls-") if opts.tls else None
-    stop_event = None
-    inserter = None
-    stream_table = None
+    container = _start_mysql(runtime, port)
     try:
-        container = _start_mysql(runtime, port)
-        _wait_for_mysql(container, STARTUP_TIMEOUT)
+        _wait_for_mysql(port, STARTUP_TIMEOUT)
         _create_test_data(container)
-        env: dict[str, str] = {
-            "MYSQL_HOST": "127.0.0.1",
-            "MYSQL_PORT": str(port),
-            "MYSQL_USER": MYSQL_USER,
-            "MYSQL_PASSWORD": MYSQL_PASSWORD,
-            "MYSQL_ROOT_PASSWORD": MYSQL_ROOT_PASSWORD,
-            "MYSQL_DATABASE": MYSQL_DATABASE,
-            "MYSQL_CONTAINER_ID": container.container_id,
-            "MYSQL_CONTAINER_RUNTIME": runtime.binary,
-        }
-        if opts.tls:
-            assert tmp_dir is not None
+        yield container, port
+    finally:
+        _stop_mysql(container)
+
+
+server = SharedService(_mysql_server)
+
+
+def _insert_live_rows(
+    port: int, database: str, signed: bool, stop: threading.Event
+) -> None:
+    import pymysql
+
+    table = LIVE_SIGNED_STREAM_TABLE if signed else LIVE_STREAM_TABLE
+    token = LIVE_SIGNED_STREAM_TOKEN if signed else LIVE_STREAM_TOKEN
+    with (
+        pymysql.connect(
+            host="127.0.0.1",
+            port=port,
+            user="root",
+            password=MYSQL_ROOT_PASSWORD,
+            database=database,
+            autocommit=True,
+            read_timeout=5,
+        ) as connection,
+        connection.cursor() as cursor,
+    ):
+        # Only the live reader reads this table. An empty table can take two
+        # reads to establish its initial watermark. Keep feeding subsequent
+        # polls until the suite stops, regardless of how many rows it requests.
+        while not stop.is_set():
+            cursor.execute(
+                "SELECT COUNT_READ FROM performance_schema.table_io_waits_summary_by_table "
+                "WHERE OBJECT_SCHEMA = %s AND OBJECT_NAME = %s",
+                (database, table),
+            )
+            row = cursor.fetchone()
+            if row and row[0] >= 2:
+                break
+            stop.wait(0.1)
+        next_id = 0
+        while not stop.is_set():
+            if signed:
+                cursor.execute(
+                    f"INSERT INTO {table} (id, payload) VALUES (%s, %s)",
+                    (next_id, token),
+                )
+                next_id += 1
+            else:
+                cursor.execute(f"INSERT INTO {table} (payload) VALUES (%s)", (token,))
+            stop.wait(0.5)
+
+
+@fixture(options=MysqlOptions, tags=("container",))
+def mysql() -> Iterator[dict[str, str]]:
+    opts = current_options("mysql")
+    container, port = server.get()
+    env = {
+        "MYSQL_HOST": "127.0.0.1",
+        "MYSQL_PORT": str(port),
+        "MYSQL_USER": MYSQL_USER,
+        "MYSQL_PASSWORD": MYSQL_PASSWORD,
+        "MYSQL_ROOT_PASSWORD": MYSQL_ROOT_PASSWORD,
+        "MYSQL_DATABASE": MYSQL_DATABASE,
+        "MYSQL_CONTAINER_ID": container.container_id,
+        "MYSQL_CONTAINER_RUNTIME": container.runtime.binary,
+    }
+    tmp_dir = tempfile.mkdtemp(prefix="tenzir-mysql-tls-") if opts.tls else None
+    try:
+        if tmp_dir:
             tls_files = _extract_tls_files(container, tmp_dir)
             env.update(
                 {
@@ -432,52 +353,50 @@ def mysql() -> Iterator[dict[str, str]]:
                     "MYSQL_TLS_KEYFILE": tls_files["client_key"],
                 }
             )
-        if opts.streaming == "unsigned":
-            _prepare_live_stream_table(container)
-            stream_table = LIVE_STREAM_TABLE
-            stop_event = threading.Event()
-            inserter = threading.Thread(
-                target=_run_live_insert_loop,
-                args=(container, stop_event),
-                daemon=True,
-            )
-            inserter.start()
-            env.update(
-                {
-                    "MYSQL_LIVE_STREAM_TABLE": LIVE_STREAM_TABLE,
-                    "MYSQL_LIVE_STREAM_TOKEN": LIVE_STREAM_TOKEN,
-                }
-            )
-        elif opts.streaming == "signed":
-            _prepare_live_signed_stream_table(container)
-            stream_table = LIVE_SIGNED_STREAM_TABLE
-            stop_event = threading.Event()
-            inserter = threading.Thread(
-                target=_run_live_signed_insert_loop,
-                args=(container, stop_event),
-                daemon=True,
-            )
-            inserter.start()
-            env.update(
-                {
-                    "MYSQL_LIVE_SIGNED_STREAM_TABLE": LIVE_SIGNED_STREAM_TABLE,
-                    "MYSQL_LIVE_SIGNED_STREAM_TOKEN": LIVE_SIGNED_STREAM_TOKEN,
-                }
-            )
-        yield env
-    finally:
-        if stop_event is not None:
-            stop_event.set()
-        if inserter is not None:
-            inserter.join(timeout=5)
-            if inserter.is_alive():
-                logger.warning("Live insert loop thread did not stop in time")
-        if stream_table is not None and container is not None:
+        if not opts.streaming:
+            yield env
+            return
+        # The main suite lists all tables, and concurrent streams must start
+        # with independent watermarks. Each live suite gets its own database.
+        database = f"stream_{uuid.uuid4().hex}"
+        env["MYSQL_DATABASE"] = database
+        signed = opts.streaming == "signed"
+        if signed:
+            table = LIVE_SIGNED_STREAM_TABLE
+            env["MYSQL_LIVE_SIGNED_STREAM_TABLE"] = table
+            env["MYSQL_LIVE_SIGNED_STREAM_TOKEN"] = LIVE_SIGNED_STREAM_TOKEN
+        else:
+            table = LIVE_STREAM_TABLE
+            env["MYSQL_LIVE_STREAM_TABLE"] = table
+            env["MYSQL_LIVE_STREAM_TOKEN"] = LIVE_STREAM_TOKEN
+        sql = f"""
+        CREATE DATABASE {database};
+        GRANT ALL PRIVILEGES ON {database}.* TO '{MYSQL_USER}'@'%';
+        USE {database};
+        CREATE TABLE {table} (
+            id BIGINT {"" if signed else "AUTO_INCREMENT"} PRIMARY KEY,
+            payload VARCHAR(255) NOT NULL
+        );
+        """
+        if signed:
+            sql += f"""
+            INSERT INTO {table} (id, payload) VALUES
+                (-2, '{LIVE_SIGNED_STREAM_SEED_TOKEN}'),
+                (-1, '{LIVE_SIGNED_STREAM_SEED_TOKEN}');
+            """
+        container.exec(
+            ["mysql", "-h", "127.0.0.1", "-uroot", f"-p{MYSQL_ROOT_PASSWORD}"],
+            input=sql,
+            check=True,
+        )
+        stop = threading.Event()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            inserter = pool.submit(_insert_live_rows, port, database, signed, stop)
             try:
-                _drop_table(container, stream_table)
-            except RuntimeError as exc:
-                logger.warning("Failed to drop stream table: %s", exc)
-        if container is not None:
-            _stop_mysql(container)
+                yield env
+            finally:
+                stop.set()
+                inserter.result()
+    finally:
         if tmp_dir:
             shutil.rmtree(tmp_dir, ignore_errors=True)

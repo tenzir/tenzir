@@ -25,6 +25,8 @@ from typing import Any
 
 from tenzir_test import FixtureHandle, current_options, fixture
 
+from ._utils import start_http_server
+
 logger = logging.getLogger(__name__)
 
 _HOST = "127.0.0.1"
@@ -297,8 +299,7 @@ def run() -> FixtureHandle:
 
     server = ThreadingHTTPServer((_HOST, 0), Handler)
     server.daemon_threads = True
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    thread = start_http_server(server)
 
     def teardown() -> None:
         stopping.set()

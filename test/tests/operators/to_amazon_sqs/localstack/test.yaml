@@ -1,5 +1,7 @@
 suite: localstack-to-amazon-sqs
-fixtures: [localstack]
+fixtures:
+  - localstack:
+      service: sqs
 timeout: 120
 skip:
   on:

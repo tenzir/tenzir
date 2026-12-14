@@ -3,7 +3,7 @@
 Usage overview:
 
 - Tests declare ``fixtures: [localstack]`` in their frontmatter to opt in.
-- Importing this module registers the ``@fixture`` definition below.
+- Set ``service`` to ``s3``, ``sqs``, or ``kinesis`` to seed just that service.
 - **AWS_ENDPOINT_URL** – Base endpoint URL for all AWS services.
 - **AWS_ENDPOINT_URL_S3** – S3-specific endpoint URL.
 - **AWS_ENDPOINT_URL_SQS** – SQS-specific endpoint URL.
@@ -48,19 +48,24 @@ from __future__ import annotations
 
 import json
 import logging
-import shutil
-import socket
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
 import uuid
+from collections.abc import Iterator
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Iterator
+from pathlib import Path
+from typing import Any
 
 from tenzir_test import fixture
-from tenzir_test.fixtures import FixtureUnavailable
+from tenzir_test.fixtures import FixtureUnavailable, current_options
+
+from ._shared import SharedService
+from ._utils import find_container_runtime, find_free_port, start_http_server
 
 logger = logging.getLogger(__name__)
 
@@ -75,13 +80,6 @@ STARTUP_TIMEOUT = 60  # seconds
 HEALTH_CHECK_INTERVAL = 1  # seconds
 
 
-def _find_free_port() -> int:
-    """Find an available port on localhost."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 def _start_token_endpoint_server(
     token: str,
 ) -> tuple[ThreadingHTTPServer, threading.Thread, str, str]:
@@ -90,7 +88,7 @@ def _start_token_endpoint_server(
     required_header_value = "allow-token"
 
     class Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             if self.path != "/token":
                 self.send_response(404)
                 self.end_headers()
@@ -113,8 +111,7 @@ def _start_token_endpoint_server(
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     port = server.server_port
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    thread = start_http_server(server)
     return (
         server,
         thread,
@@ -134,14 +131,6 @@ def _stop_token_endpoint_server(
     server.server_close()
     if thread is not None:
         thread.join(timeout=5)
-
-
-def _find_container_runtime() -> str | None:
-    """Find an available container runtime (podman or docker)."""
-    for runtime in ("podman", "docker"):
-        if shutil.which(runtime) is not None:
-            return runtime
-    return None
 
 
 def _start_localstack(runtime: str, port: int) -> str:
@@ -174,12 +163,12 @@ def _start_localstack(runtime: str, port: int) -> str:
 
 
 def _stop_localstack(runtime: str, container_id: str) -> None:
-    """Stop and remove LocalStack container."""
+    """Discard the ephemeral service once all suites have finished."""
     logger.info("Stopping LocalStack container: %s", container_id[:12])
     subprocess.run(
-        [runtime, "stop", container_id],
+        [runtime, "stop", "-t", "0", container_id],
         capture_output=True,
-        check=False,
+        check=True,
     )
 
 
@@ -242,28 +231,6 @@ def _aws_client(endpoint: str, service: str, region: str) -> Any:
     )
 
 
-def _s3_create_bucket(s3: Any, bucket: str) -> None:
-    s3.create_bucket(Bucket=bucket)
-
-
-def _s3_put_object(s3: Any, bucket: str, key: str, body: bytes) -> None:
-    s3.put_object(Bucket=bucket, Key=key, Body=body)
-
-
-def _sqs_create_queue(
-    sqs: Any,
-    name: str,
-    *,
-    attributes: dict[str, str] | None = None,
-) -> str:
-    response = sqs.create_queue(QueueName=name, Attributes=attributes or {})
-    return response["QueueUrl"]
-
-
-def _sqs_send_message(sqs: Any, queue_url: str, body: str) -> None:
-    sqs.send_message(QueueUrl=queue_url, MessageBody=body)
-
-
 def _kinesis_create_stream(kinesis: Any, name: str) -> None:
     try:
         kinesis.create_stream(StreamName=name, ShardCount=1)
@@ -272,21 +239,6 @@ def _kinesis_create_stream(kinesis: Any, name: str) -> None:
         # retried a request whose first attempt created it but whose response
         # did not arrive in time.
         pass
-    waiter = kinesis.get_waiter("stream_exists")
-    waiter.wait(StreamName=name, WaiterConfig={"Delay": 1, "MaxAttempts": 30})
-
-
-def _kinesis_put_record(
-    kinesis: Any,
-    stream_name: str,
-    data: bytes,
-    partition_key: str,
-) -> None:
-    kinesis.put_record(
-        StreamName=stream_name,
-        Data=data,
-        PartitionKey=partition_key,
-    )
 
 
 def _iam_create_role(
@@ -307,97 +259,85 @@ def _iam_attach_role_policy(iam: Any, role_name: str, policy_arn: str) -> None:
     iam.attach_role_policy(RoleName=role_name, PolicyArn=policy_arn)
 
 
-def _create_test_resources(endpoint: str, region: str) -> dict[str, str]:
-    """Create test resources, return dict of resource identifiers."""
-    # Generate unique resource names
-    suffix = uuid.uuid4().hex[:8]
-    bucket_name = f"tenzir-test-bucket-{suffix}"
-    role_name = f"tenzir-test-role-{suffix}"
-    s3 = _aws_client(endpoint, "s3", region)
-    sqs = _aws_client(endpoint, "sqs", region)
-    kinesis = _aws_client(endpoint, "kinesis", region)
-    iam = _aws_client(endpoint, "iam", region)
+@dataclass(frozen=True)
+class LocalStackOptions:
+    service: str = "all"
 
-    # Create S3 bucket
-    logger.info("Creating S3 bucket: %s", bucket_name)
-    _s3_create_bucket(s3, bucket_name)
+    def __post_init__(self) -> None:
+        if self.service not in {"all", "s3", "sqs", "kinesis"}:
+            raise ValueError(f"unknown LocalStack service: {self.service}")
 
-    # Upload a test file
-    test_content = b'{"message": "Hello from LocalStack test!"}\n'
-    _s3_put_object(s3, bucket_name, "test.json", test_content)
-    logger.info("Uploaded test file to s3://%s/test.json", bucket_name)
 
-    # Create separate queues for each test scenario to avoid message consumption
-    # conflicts (load_sqs consumes all messages regardless of head limit).
-    test_messages = [
-        '{"id": 1, "message": "First test message"}',
-        '{"id": 2, "message": "Second test message"}',
-        '{"id": 3, "message": "Third test message"}',
-    ]
+_MESSAGES = (
+    '{"id": 1, "message": "First test message"}',
+    '{"id": 2, "message": "Second test message"}',
+    '{"id": 3, "message": "Third test message"}',
+)
 
-    queue_basic_name = f"tenzir-test-queue-basic-{suffix}"
-    queue_role_name = f"tenzir-test-queue-role-{suffix}"
-    queue_save_name = f"tenzir-test-queue-save-{suffix}"
-    queue_no_delete_name = f"tenzir-test-queue-no-delete-{suffix}"
-    queue_wi_file_name = f"tenzir-test-queue-wi-file-{suffix}"
-    queue_wi_token_name = f"tenzir-test-queue-wi-token-{suffix}"
 
-    queues = {}
-    for name, key in [
-        (queue_basic_name, "basic"),
-        (queue_role_name, "role"),
-        (queue_save_name, "save"),
-        (queue_wi_file_name, "wi_file"),
-        (queue_wi_token_name, "wi_token"),
-    ]:
-        logger.info("Creating SQS queue: %s", name)
-        queue_url = _sqs_create_queue(sqs, name)
-        logger.info("Created SQS queue: %s", queue_url)
-        queues[key] = {"name": name, "url": queue_url}
-        # Send test messages to this queue
-        for msg in test_messages:
-            _sqs_send_message(sqs, queue_url, msg)
-        logger.info("Sent %d test messages to queue %s", len(test_messages), name)
-    logger.info("Creating SQS queue: %s", queue_no_delete_name)
-    queue_no_delete_url = _sqs_create_queue(
-        sqs,
-        queue_no_delete_name,
-        attributes={"VisibilityTimeout": "30"},
+def _create_s3(s3: Any, suffix: str) -> dict[str, str]:
+    bucket = f"tenzir-test-bucket-{suffix}"
+    s3.create_bucket(Bucket=bucket)
+    s3.put_object(
+        Bucket=bucket,
+        Key="test.json",
+        Body=b'{"message": "Hello from LocalStack test!"}\n',
     )
-    logger.info("Created SQS queue: %s", queue_no_delete_url)
-    queues["no_delete"] = {
-        "name": queue_no_delete_name,
-        "url": queue_no_delete_url,
+    return {
+        "LOCALSTACK_S3_BUCKET": bucket,
+        "LOCALSTACK_S3_TEST_URI": f"s3://{bucket}/test.json",
     }
-    _sqs_send_message(
-        sqs,
-        queue_no_delete_url,
-        '{"id": 100, "message": "No delete test message"}',
-    )
-    _sqs_send_message(
-        sqs,
-        queue_no_delete_url,
-        '{"id": 101, "message": "No delete test message 2"}',
-    )
-    logger.info("Sent no-delete test message to queue %s", queue_no_delete_name)
 
-    kinesis_input_stream = f"tenzir-test-kinesis-input-{suffix}"
-    kinesis_output_stream = f"tenzir-test-kinesis-output-{suffix}"
-    logger.info("Creating Kinesis stream: %s", kinesis_input_stream)
-    _kinesis_create_stream(kinesis, kinesis_input_stream)
-    logger.info("Creating Kinesis stream: %s", kinesis_output_stream)
-    _kinesis_create_stream(kinesis, kinesis_output_stream)
-    for index, msg in enumerate(test_messages, start=1):
-        _kinesis_put_record(
-            kinesis,
-            kinesis_input_stream,
-            msg.encode(),
-            f"input-{index}",
+
+def _create_sqs(sqs: Any, suffix: str) -> dict[str, str]:
+    # Consumers can drain an entire queue even with a downstream head limit.
+    env = {}
+    for key in (
+        "basic",
+        "role",
+        "save",
+        "web_identity_file",
+        "web_identity_token",
+        "no_delete",
+    ):
+        name = f"tenzir-test-queue-{key.replace('_', '-')}-{suffix}"
+        attributes = {"VisibilityTimeout": "30"} if key == "no_delete" else {}
+        url = sqs.create_queue(QueueName=name, Attributes=attributes)["QueueUrl"]
+        var = f"LOCALSTACK_SQS_QUEUE_{key.upper()}"
+        env[var] = name
+        env[f"{var}_URL"] = url
+        messages = _MESSAGES
+        if key == "no_delete":
+            messages = (
+                '{"id": 100, "message": "No delete test message"}',
+                '{"id": 101, "message": "No delete test message 2"}',
+            )
+        for message in messages:
+            sqs.send_message(QueueUrl=url, MessageBody=message)
+    return env
+
+
+def _create_kinesis(kinesis: Any, suffix: str) -> dict[str, str]:
+    source = f"tenzir-test-kinesis-input-{suffix}"
+    sink = f"tenzir-test-kinesis-output-{suffix}"
+    _kinesis_create_stream(kinesis, source)
+    _kinesis_create_stream(kinesis, sink)
+    waiter = kinesis.get_waiter("stream_exists")
+    for name in (source, sink):
+        waiter.wait(StreamName=name, WaiterConfig={"Delay": 1, "MaxAttempts": 30})
+    for index, message in enumerate(_MESSAGES, start=1):
+        kinesis.put_record(
+            StreamName=source, Data=message.encode(), PartitionKey=f"input-{index}"
         )
-    logger.info(
-        "Sent %d test records to stream %s", len(test_messages), kinesis_input_stream
-    )
+    return {
+        "LOCALSTACK_KINESIS_STREAM_INPUT": source,
+        "LOCALSTACK_KINESIS_STREAM_OUTPUT": sink,
+    }
 
+
+def _create_roles(iam: Any) -> dict[str, str]:
+    suffix = uuid.uuid4().hex[:8]
+    role_name = f"tenzir-test-role-{suffix}"
     assume_role_policy = json.dumps(
         {
             "Version": "2012-10-17",
@@ -484,57 +424,57 @@ def _create_test_resources(endpoint: str, region: str) -> dict[str, str]:
     logger.info("Attached S3 and SQS policies to web identity role")
 
     return {
-        "bucket_name": bucket_name,
-        "queues": queues,
-        "kinesis_input_stream": kinesis_input_stream,
-        "kinesis_output_stream": kinesis_output_stream,
         "role_arn": role_arn,
         "web_identity_role_arn": web_identity_role_arn,
     }
 
 
-@fixture(name="localstack", log_teardown=True, tags=("container",))
-def run() -> Iterator[dict[str, str]]:
-    """Start LocalStack and yield environment variables for AWS access."""
-    runtime = _find_container_runtime()
+def _localstack() -> Iterator[tuple[str, dict[str, Any], dict[str, str]]]:
+    runtime = find_container_runtime()
     if runtime is None:
-        raise FixtureUnavailable(
-            "A container runtime (podman or docker) is required for LocalStack "
-            "fixture but none was found. Please install podman or docker and "
-            "ensure it's in your PATH."
-        )
-
-    port = _find_free_port()
+        raise FixtureUnavailable("container runtime (podman or docker) required")
+    port = find_free_port()
     endpoint = f"http://127.0.0.1:{port}"
-    container_id = None
-    temp_dir = None
-    token_endpoint_server = None
-    token_endpoint_thread = None
-    token_endpoint_url = None
-    token_endpoint_header = None
-
+    container_id = _start_localstack(runtime, port)
     try:
-        container_id = _start_localstack(runtime, port)
-
         if not _wait_for_localstack(endpoint, STARTUP_TIMEOUT):
             raise RuntimeError(
                 f"LocalStack failed to start within {STARTUP_TIMEOUT} seconds"
             )
+        # Construct boto3 clients before workers use them concurrently. IAM
+        # policies are read-only once provisioned, unlike queues and streams.
+        clients = {
+            service: _aws_client(endpoint, service, TEST_REGION)
+            for service in ("s3", "sqs", "kinesis", "iam")
+        }
+        yield endpoint, clients, _create_roles(clients["iam"])
+    finally:
+        _stop_localstack(runtime, container_id)
 
-        resources = _create_test_resources(endpoint, TEST_REGION)
 
-        # Create a temporary directory for the web identity token file.
-        # LocalStack accepts any token for AssumeRoleWithWebIdentity, so we
-        # use a simple test token that looks like a JWT but isn't validated.
-        import tempfile
-        import os
+server = SharedService(_localstack)
 
-        temp_dir = tempfile.mkdtemp(prefix="tenzir-localstack-")
-        token_file = os.path.join(temp_dir, "web-identity-token")
+
+@fixture(
+    name="localstack", options=LocalStackOptions, log_teardown=True, tags=("container",)
+)
+def run() -> Iterator[dict[str, str]]:
+    """Share the server, but give each suite its own AWS resources and tokens."""
+    endpoint, clients, roles = server.get()
+    service = current_options("localstack").service
+    suffix = uuid.uuid4().hex[:8]
+    resources = {}
+    if service in ("all", "s3"):
+        resources.update(_create_s3(clients["s3"], suffix))
+    if service in ("all", "sqs"):
+        resources.update(_create_sqs(clients["sqs"], suffix))
+    if service in ("all", "kinesis"):
+        resources.update(_create_kinesis(clients["kinesis"], suffix))
+    with tempfile.TemporaryDirectory(prefix="tenzir-localstack-") as directory:
+        token_file = Path(directory) / "web-identity-token"
         # This is a dummy JWT token. LocalStack doesn't validate it.
-        test_token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0ZXN0LXVzZXIiLCJpc3MiOiJ0ZXN0LmV4YW1wbGUuY29tIiwiYXVkIjoic3RzLmFtYXpvbmF3cy5jb20iLCJleHAiOjk5OTk5OTk5OTl9.test-signature"  # noqa: S105
-        with open(token_file, "w") as f:
-            f.write(test_token)
+        test_token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0ZXN0LXVzZXIiLCJpc3MiOiJ0ZXN0LmV4YW1wbGUuY29tIiwiYXVkIjoic3RzLmFtYXpvbmF3cy5jb20iLCJleHAiOjk5OTk5OTk5OTl9.test-signature"
+        token_file.write_text(test_token)
         logger.info("Created web identity token file: %s", token_file)
         (
             token_endpoint_server,
@@ -544,58 +484,28 @@ def run() -> Iterator[dict[str, str]]:
         ) = _start_token_endpoint_server(test_token)
         logger.info("Started web identity token endpoint: %s", token_endpoint_url)
 
-        yield {
-            # Standard AWS environment variables
-            "AWS_ENDPOINT_URL": endpoint,
-            "AWS_ENDPOINT_URL_S3": endpoint,
-            "AWS_ENDPOINT_URL_SQS": endpoint,
-            "AWS_ENDPOINT_URL_KINESIS": endpoint,
-            "AWS_ENDPOINT_URL_STS": endpoint,
-            "AWS_ACCESS_KEY_ID": TEST_ACCESS_KEY,
-            "AWS_SECRET_ACCESS_KEY": TEST_SECRET_KEY,
-            "AWS_REGION": TEST_REGION,
-            "AWS_DEFAULT_REGION": TEST_REGION,
-            # Test resource identifiers
-            "LOCALSTACK_S3_BUCKET": resources["bucket_name"],
-            "LOCALSTACK_S3_TEST_URI": f"s3://{resources['bucket_name']}/test.json",
-            # Separate SQS queues for each test scenario
-            "LOCALSTACK_SQS_QUEUE_BASIC": resources["queues"]["basic"]["name"],
-            "LOCALSTACK_SQS_QUEUE_BASIC_URL": resources["queues"]["basic"]["url"],
-            "LOCALSTACK_SQS_QUEUE_ROLE": resources["queues"]["role"]["name"],
-            "LOCALSTACK_SQS_QUEUE_ROLE_URL": resources["queues"]["role"]["url"],
-            "LOCALSTACK_SQS_QUEUE_SAVE": resources["queues"]["save"]["name"],
-            "LOCALSTACK_SQS_QUEUE_SAVE_URL": resources["queues"]["save"]["url"],
-            "LOCALSTACK_SQS_QUEUE_NO_DELETE": resources["queues"]["no_delete"]["name"],
-            "LOCALSTACK_SQS_QUEUE_NO_DELETE_URL": resources["queues"]["no_delete"][
-                "url"
-            ],
-            "LOCALSTACK_SQS_QUEUE_WEB_IDENTITY_FILE": resources["queues"]["wi_file"][
-                "name"
-            ],
-            "LOCALSTACK_SQS_QUEUE_WEB_IDENTITY_FILE_URL": resources["queues"][
-                "wi_file"
-            ]["url"],
-            "LOCALSTACK_SQS_QUEUE_WEB_IDENTITY_TOKEN": resources["queues"]["wi_token"][
-                "name"
-            ],
-            "LOCALSTACK_SQS_QUEUE_WEB_IDENTITY_TOKEN_URL": resources["queues"][
-                "wi_token"
-            ]["url"],
-            "LOCALSTACK_KINESIS_STREAM_INPUT": resources["kinesis_input_stream"],
-            "LOCALSTACK_KINESIS_STREAM_OUTPUT": resources["kinesis_output_stream"],
-            # IAM role for assume role tests
-            "LOCALSTACK_ROLE_ARN": resources["role_arn"],
-            "LOCALSTACK_EXTERNAL_ID": TEST_EXTERNAL_ID,
-            # Web identity (AssumeRoleWithWebIdentity) test resources
-            "LOCALSTACK_WEB_IDENTITY_ROLE_ARN": resources["web_identity_role_arn"],
-            "LOCALSTACK_WEB_IDENTITY_TOKEN_FILE": token_file,
-            "LOCALSTACK_WEB_IDENTITY_TOKEN": test_token,
-            "LOCALSTACK_WEB_IDENTITY_TOKEN_ENDPOINT": token_endpoint_url,
-            "LOCALSTACK_WEB_IDENTITY_TOKEN_ENDPOINT_HEADER": token_endpoint_header,
-        }
-    finally:
-        _stop_token_endpoint_server(token_endpoint_server, token_endpoint_thread)
-        if container_id:
-            _stop_localstack(runtime, container_id)
-        if temp_dir:
-            shutil.rmtree(temp_dir, ignore_errors=True)
+        try:
+            yield {
+                # Standard AWS environment variables
+                "AWS_ENDPOINT_URL": endpoint,
+                "AWS_ENDPOINT_URL_S3": endpoint,
+                "AWS_ENDPOINT_URL_SQS": endpoint,
+                "AWS_ENDPOINT_URL_KINESIS": endpoint,
+                "AWS_ENDPOINT_URL_STS": endpoint,
+                "AWS_ACCESS_KEY_ID": TEST_ACCESS_KEY,
+                "AWS_SECRET_ACCESS_KEY": TEST_SECRET_KEY,
+                "AWS_REGION": TEST_REGION,
+                "AWS_DEFAULT_REGION": TEST_REGION,
+                **resources,
+                # IAM role for assume role tests
+                "LOCALSTACK_ROLE_ARN": roles["role_arn"],
+                "LOCALSTACK_EXTERNAL_ID": TEST_EXTERNAL_ID,
+                # Web identity (AssumeRoleWithWebIdentity) test resources
+                "LOCALSTACK_WEB_IDENTITY_ROLE_ARN": roles["web_identity_role_arn"],
+                "LOCALSTACK_WEB_IDENTITY_TOKEN_FILE": str(token_file),
+                "LOCALSTACK_WEB_IDENTITY_TOKEN": test_token,
+                "LOCALSTACK_WEB_IDENTITY_TOKEN_ENDPOINT": token_endpoint_url,
+                "LOCALSTACK_WEB_IDENTITY_TOKEN_ENDPOINT_HEADER": token_endpoint_header,
+            }
+        finally:
+            _stop_token_endpoint_server(token_endpoint_server, token_endpoint_thread)

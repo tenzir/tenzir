@@ -1,5 +1,7 @@
 suite: localstack-sqs-web-identity
-fixtures: [localstack]
+fixtures:
+  - localstack:
+      service: sqs
 timeout: 120
 skip:
   on:

@@ -1,7 +1,9 @@
 suite:
   name: localstack-from-amazon-kinesis
   mode: sequential
-fixtures: [localstack]
+fixtures:
+  - localstack:
+      service: kinesis
 timeout: 120
 skip:
   on:
