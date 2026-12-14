@@ -88,7 +88,6 @@ def _start_mysql(runtime: RuntimeSpec, port: int) -> ManagedContainer:
         f"MYSQL_DATABASE={MYSQL_DATABASE}",
         MYSQL_IMAGE,
         "--default-authentication-plugin=mysql_native_password",
-        "--performance-schema-consumer-events-statements-history=ON",
     ]
     logger.info("Starting MySQL container with %s", runtime.binary)
     container = start_detached(runtime, run_args)
@@ -303,39 +302,30 @@ def _insert_live_rows(
         ) as connection,
         connection.cursor() as cursor,
     ):
-        # A reader can take two initial watermarks when the table is empty.
-        # Wait for both, then publish rows across two distinct polling windows.
-        # The next test in the suite starts a new reader on a new connection.
-        first_batch = {}
-        finished = set()
+        # Only the live reader reads this table. An empty table can take two
+        # reads to establish its initial watermark. Keep feeding subsequent
+        # polls until the suite stops, regardless of how many rows it requests.
         while not stop.is_set():
             cursor.execute(
-                "SELECT THREAD_ID, MAX(EVENT_ID) "
-                "FROM performance_schema.events_statements_history "
-                "WHERE CURRENT_SCHEMA = %s AND SQL_TEXT LIKE 'SELECT MAX(%%' "
-                "GROUP BY THREAD_ID HAVING COUNT(*) >= 2",
-                (database,),
+                "SELECT COUNT_READ FROM performance_schema.table_io_waits_summary_by_table "
+                "WHERE OBJECT_SCHEMA = %s AND OBJECT_NAME = %s",
+                (database, table),
             )
-            for reader, watermark in cursor.fetchall():
-                if reader in finished or first_batch.get(reader) == watermark:
-                    continue
-                if reader in first_batch:
-                    finished.add(reader)
-                    ids = range(2, 3 if signed else 10)
-                else:
-                    first_batch[reader] = watermark
-                    ids = range(2)
-                if signed:
-                    cursor.executemany(
-                        f"INSERT INTO {table} (id, payload) VALUES (%s, %s)",
-                        [(i, token) for i in ids],
-                    )
-                else:
-                    cursor.executemany(
-                        f"INSERT INTO {table} (payload) VALUES (%s)",
-                        [(token,)] * len(ids),
-                    )
-            stop.wait(0.05)
+            row = cursor.fetchone()
+            if row and row[0] >= 2:
+                break
+            stop.wait(0.1)
+        next_id = 0
+        while not stop.is_set():
+            if signed:
+                cursor.execute(
+                    f"INSERT INTO {table} (id, payload) VALUES (%s, %s)",
+                    (next_id, token),
+                )
+                next_id += 1
+            else:
+                cursor.execute(f"INSERT INTO {table} (payload) VALUES (%s)", (token,))
+            stop.wait(0.5)
 
 
 @fixture(options=MysqlOptions, tags=("container",))
