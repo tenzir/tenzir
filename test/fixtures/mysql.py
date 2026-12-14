@@ -41,7 +41,7 @@ from tenzir_test.fixtures.container_runtime import (
     wait_until_ready,
 )
 
-from ._shared import shared_service
+from ._shared import SharedService
 from ._utils import find_free_port
 
 logger = logging.getLogger(__name__)
@@ -265,7 +265,6 @@ def _extract_tls_files(container: ManagedContainer, dest_dir: str) -> dict[str, 
     return paths
 
 
-@shared_service
 def _mysql_server() -> Iterator[tuple[ManagedContainer, int]]:
     runtime = detect_runtime()
     if runtime is None:
@@ -280,6 +279,9 @@ def _mysql_server() -> Iterator[tuple[ManagedContainer, int]]:
         yield container, port
     finally:
         _stop_mysql(container)
+
+
+server = SharedService(_mysql_server)
 
 
 def _insert_live_rows(
@@ -339,7 +341,7 @@ def _insert_live_rows(
 @fixture(options=MysqlOptions, tags=("container",))
 def mysql() -> Iterator[dict[str, str]]:
     opts = current_options("mysql")
-    container, port = _mysql_server()
+    container, port = server.get()
     env = {
         "MYSQL_HOST": "127.0.0.1",
         "MYSQL_PORT": str(port),

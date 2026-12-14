@@ -244,6 +244,10 @@ def use_local_tenzir_build(ctx):
 
 @hooks.project_finish
 def stop_shared_services(ctx):
-    from fixtures import _shared
+    from fixtures import localstack, mysql, splunk
 
-    _shared.stop_services()
+    for server in (splunk.server, mysql.server, localstack.server):
+        try:
+            server.close()
+        except Exception:
+            _LOGGER.exception("Failed to stop a shared test server")

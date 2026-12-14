@@ -56,7 +56,7 @@ from tenzir_test.fixtures.container_runtime import (
     wait_until_ready,
 )
 
-from ._shared import shared_service
+from ._shared import SharedService
 from ._utils import find_free_port
 
 logger = logging.getLogger(__name__)
@@ -431,7 +431,6 @@ def _verify_search(
         time.sleep(ASSERTION_INTERVAL)
 
 
-@shared_service
 def _splunk_server() -> Iterator[tuple[int, int, int]]:
     # Prefer Docker: the Splunk image provisions itself with Ansible via
     # sudo, which fails under rootless Podman with "PAM account management
@@ -459,10 +458,13 @@ def _splunk_server() -> Iterator[tuple[int, int, int]]:
         _stop_splunk(container)
 
 
+server = SharedService(_splunk_server)
+
+
 @fixture(options=SplunkOptions, assertions=SplunkAssertions, tags=("container",))
 def splunk() -> FixtureHandle:
     opts = current_options("splunk")
-    web_port, hec_port, mgmt_port = _splunk_server()
+    web_port, hec_port, mgmt_port = server.get()
     if opts.seed_auth_events:
         _seed_auth_events(hec_port)
         _verify_search(

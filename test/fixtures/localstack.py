@@ -64,7 +64,7 @@ from typing import Any
 from tenzir_test import fixture
 from tenzir_test.fixtures import FixtureUnavailable, current_options
 
-from ._shared import shared_service
+from ._shared import SharedService
 from ._utils import find_container_runtime, find_free_port, start_http_server
 
 logger = logging.getLogger(__name__)
@@ -429,7 +429,6 @@ def _create_roles(iam: Any) -> dict[str, str]:
     }
 
 
-@shared_service
 def _localstack() -> Iterator[tuple[str, dict[str, Any], dict[str, str]]]:
     runtime = find_container_runtime()
     if runtime is None:
@@ -453,12 +452,15 @@ def _localstack() -> Iterator[tuple[str, dict[str, Any], dict[str, str]]]:
         _stop_localstack(runtime, container_id)
 
 
+server = SharedService(_localstack)
+
+
 @fixture(
     name="localstack", options=LocalStackOptions, log_teardown=True, tags=("container",)
 )
 def run() -> Iterator[dict[str, str]]:
     """Share the server, but give each suite its own AWS resources and tokens."""
-    endpoint, clients, roles = _localstack()
+    endpoint, clients, roles = server.get()
     service = current_options("localstack").service
     suffix = uuid.uuid4().hex[:8]
     resources = {}
