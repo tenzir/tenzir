@@ -6,5 +6,5 @@
 cd .. || return
 watch_file shell.nix flake.lock
 watch_file nix nix/overlay.nix nix/dependencies.nix nix/test-dependencies.nix \
-  nix/python-dependencies.nix nix/overrides/* nix/caf/
+  nix/python-dependencies.nix nix/facebook-network-stack.nix nix/overrides/* nix/caf/
 watch_file python plugins/iceberg/aux/iceberg-cpp.patch
