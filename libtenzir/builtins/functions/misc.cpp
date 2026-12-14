@@ -1647,7 +1647,7 @@ public:
 struct GetArgs {
   nova::ValueArgument x;
   nova::ValueArgument field;
-  nova::LazyArgument fallback;
+  Option<nova::ValueArgument> fallback;
 };
 
 class GetFunction final {
@@ -1698,10 +1698,9 @@ public:
         if (not fallback_rows.any()) {
           return primary;
         }
-        auto fallback = frame.narrow(fallback_rows).eval(args.fallback);
         return with_merged(MaskedArray<Array<Data>>{std::move(primary),
                                                     std::move(value_rows)},
-                           MaskedArray<Array<Data>>{std::move(fallback.data),
+                           MaskedArray<Array<Data>>{args.fallback->data,
                                                     std::move(fallback_rows)});
       }
     }
@@ -1877,12 +1876,10 @@ public:
     if (not fallback_mask.any()) {
       return primary;
     }
-    auto fallback = frame.narrow(fallback_mask).eval(args.fallback);
     return with_merged(
       MaskedArray<Array<Data>>{std::move(primary),
                                frame.mask().and_not(fallback_mask)},
-      MaskedArray<Array<Data>>{std::move(fallback.data),
-                               std::move(fallback_mask)});
+      MaskedArray<Array<Data>>{args.fallback->data, std::move(fallback_mask)});
   }
 };
 

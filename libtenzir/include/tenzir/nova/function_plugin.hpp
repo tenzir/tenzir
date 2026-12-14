@@ -53,8 +53,7 @@ struct ConstantArgument {
 };
 
 /// Constant argument types that a nova function can register. Expressions
-/// arrive as an evaluated `ValueArgument` (or a borrowed `LazyArgument`),
-/// lambdas as a `LambdaArgument`.
+/// arrive as an evaluated `ValueArgument`, lambdas as a `LambdaArgument`.
 template <class T>
 concept ArgType
   = (tenzir::_::operator_plugin::ArgType<T> and not is_startup_argument<T>
@@ -132,11 +131,11 @@ public:
   /// Validates `call` against the registered arguments, constant evaluates
   /// the constant ones with `nova::const_eval`, records the dynamic ones, and
   /// constructs the call site. Instantiation consumes the constant arguments
-  /// of `call` but borrows every argument it evaluates later — values,
-  /// lambdas, and lazy expressions — so `call` must outlive the returned
-  /// instance. Emits diagnostics for every problem it finds and fails
-  /// whenever an error was emitted. `name` is the user-facing function name,
-  /// which only appears in diagnostics.
+  /// of `call` but borrows every argument it evaluates later — values and
+  /// lambdas — so `call` must outlive the returned instance. Emits
+  /// diagnostics for every problem it finds and fails whenever an error was
+  /// emitted. `name` is the user-facing function name, which only appears in
+  /// diagnostics.
   auto instantiate(std::string_view name, ast::function_call& call,
                    InstantiateCtx ctx) const -> failure_or<Instantiation>;
 
@@ -412,8 +411,8 @@ auto function_kernel(Any const& args, EvalFrame frame) -> Array<Data> {
 /// arguments are stored in, `Impl` the `FunctionImpl<Args>` that consumes it.
 ///
 /// Members of `Args` are typed after what they receive: `ValueArgument` for an
-/// evaluated expression, `LambdaArgument` for a lambda, `LazyArgument` for an
-/// expression the function evaluates itself, `ast::field_path` for selectors,
+/// evaluated expression, `LambdaArgument` for a lambda, `ast::field_path` for
+/// selectors,
 /// `located<T>` (or a bare `T`) for constants, `Option<...>` for optional
 /// arguments, `bool` for flags, and `location` for `call_location`.
 template <class Args, FunctionImpl<Args> Impl>
@@ -439,12 +438,6 @@ public:
     add_positional(std::move(name), std::move(type), prepare_value(ptr), false);
   }
 
-  /// Registers a required expression that the function evaluates itself.
-  auto positional(std::string name, LazyArgument Args::* ptr,
-                  std::string type = "any") -> void {
-    add_positional(std::move(name), std::move(type), prepare_expr(ptr), false);
-  }
-
   /// Registers an optional unary lambda. The member stays default
   /// constructed when the caller omits the argument, which `LambdaArgument`'s
   /// `operator bool` reports.
@@ -458,12 +451,6 @@ public:
   auto optional_positional(std::string name, Option<ValueArgument> Args::* ptr,
                            std::string type = "any") -> void {
     add_positional(std::move(name), std::move(type), prepare_value(ptr), true);
-  }
-
-  /// Registers an optional expression that the function evaluates itself.
-  auto optional_positional(std::string name, LazyArgument Args::* ptr,
-                           std::string type = "any") -> void {
-    add_positional(std::move(name), std::move(type), prepare_expr(ptr), true);
   }
 
   /// Registers a required named expression, evaluated before every call.
@@ -691,17 +678,6 @@ private:
           args.as<Args>().*ptr = Member{std::move(value)};
         },
       });
-      sink.deferred.push_back(std::addressof(expr));
-      return {};
-    };
-  }
-
-  /// Borrows `expr` for the function to evaluate itself.
-  static auto prepare_expr(LazyArgument Args::* ptr) -> Prepare {
-    return [ptr](PrepareSink sink, ast::expression& expr,
-                 InstantiateCtx ctx) -> failure_or<void> {
-      TRY(reject_lambda(expr, ctx));
-      sink.args.as<Args>().*ptr = LazyArgument{expr};
       sink.deferred.push_back(std::addressof(expr));
       return {};
     };

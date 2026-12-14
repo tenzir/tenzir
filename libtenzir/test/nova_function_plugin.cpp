@@ -173,32 +173,6 @@ auto describe_optional_expr()
   return d;
 }
 
-/// Evaluates its argument itself instead of receiving it as a `ValueArgument`,
-/// for all rows or for none of them.
-struct LazyArgs {
-  LazyArgument x;
-  bool all = false;
-};
-
-class LazyFunction final {
-public:
-  static auto eval(LazyArgs const& args, EvalFrame frame) -> Array<Data> {
-    if (args.all) {
-      return frame.eval(args.x).data;
-    }
-    return frame.narrow(storage::BitMap{frame.length(), false})
-      .eval(args.x)
-      .data;
-  }
-};
-
-auto describe_lazy() -> FunctionDescriber<LazyArgs, LazyFunction> {
-  auto d = FunctionDescriber<LazyArgs, LazyFunction>{};
-  d.positional("x", &LazyArgs::x, "any");
-  d.named("all", &LazyArgs::all);
-  return d;
-}
-
 struct ResolvedArgs {
   Secret value;
   Option<located<Secret>> optional;
@@ -295,7 +269,6 @@ public:
     add(test_fn_);
     add(lambda_fn_);
     add(variadic_fn_);
-    add(lazy_fn_);
     add(resolved_fn_);
   }
 
@@ -315,8 +288,6 @@ private:
     "lambda_fn", &describe_lambda};
   TestPlugin<FunctionDescriber<VariadicArgs, VariadicFunction>> variadic_fn_{
     "var_fn", &describe_variadic};
-  TestPlugin<FunctionDescriber<LazyArgs, LazyFunction>> lazy_fn_{
-    "lazy_fn", &describe_lazy};
   TestPlugin<FunctionDescriber<ResolvedArgs, ResolvedFunction>> resolved_fn_{
     "resolved_fn", &describe_resolved};
   registry reg_;
@@ -878,33 +849,6 @@ TEST("expression arguments are evaluated before the function runs") {
   REQUIRE_EQUAL(diags.size(), size_t{2});
   CHECK_EQUAL(diags.front().message, "test_fn was evaluated");
   CHECK_EQUAL(diags.back().message, "test_fn was evaluated");
-}
-
-TEST("lazy arguments are evaluated by the function, for the rows it picks") {
-  auto reg = TestRegistry{};
-  auto dh = collecting_diagnostic_handler{};
-  // The argument is a call that warns whenever it is evaluated.
-  auto prepare = [&](bool all) {
-    return tenzir::test::make_evaluator(
-      ast::expression{
-        call("lazy_fn", {ast::expression{call({constant(std::int64_t{1}),
-                                               constant(std::int64_t{1})})},
-                         named("all", constant(all))})},
-      dh, reg);
-  };
-  auto lazy = prepare(false);
-  REQUIRE(lazy);
-  auto eval_dh = collecting_diagnostic_handler{};
-  lazy->eval(EvalCtx{eval_dh});
-  // No rows were requested, so the argument never ran.
-  CHECK(std::move(eval_dh).collect().empty());
-  auto eager = prepare(true);
-  REQUIRE(eager);
-  eval_dh = collecting_diagnostic_handler{};
-  eager->eval(EvalCtx{eval_dh});
-  auto diags = std::move(eval_dh).collect();
-  REQUIRE_EQUAL(diags.size(), size_t{1});
-  CHECK_EQUAL(diags.front().message, "test_fn was evaluated");
 }
 
 TEST("lambda bodies are prepared by the enclosing evaluator") {

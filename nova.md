@@ -236,9 +236,8 @@ invariant into a structural one. The rules:
   application. Function state must therefore be independent of batch, mask,
   and input.
 - **Function arguments are data, not machinery.** A `ValueArgument` is an
-  evaluated argument, a `LambdaArgument` the borrowed lambda node plus its
-  capture analysis, and a `LazyArgument` a borrowed expression the function
-  evaluates itself. None of them carries an evaluator of its own. Apply it with
+  evaluated argument, and a `LambdaArgument` the borrowed lambda node plus its
+  capture analysis. Neither carries an evaluator of its own. Apply a lambda with
   `EvalFrame::eval`,
   which binds the parameter to a subject array and evaluates the body in a
   run over the synthesized input, or with `EvalFrame::eval_elements`, which
@@ -405,13 +404,12 @@ public:
 Key points:
 
 - Argument members are typed after what they receive: `ValueArgument` for an
-  evaluated expression, `LambdaArgument` for a unary lambda, `LazyArgument` for
-  an expression the function evaluates itself, `ast::field_path` for a
-  selector, `located<T>` or
+  evaluated expression, `LambdaArgument` for a unary lambda, `ast::field_path`
+  for a selector, `located<T>` or
   bare `T` for a constant, `std::vector<...>` for variadics. A bare `T` is
   required, `Option<T>` is not; `optional_positional`/`named_optional` keep a
   bare `T`'s default. An omitted `Option<ValueArgument>` is `None`; an omitted
-  `LambdaArgument` or `LazyArgument` reports as false.
+  `LambdaArgument` reports as false.
 - The bundle is owned by the call site, not by the function, and is refilled
   before every call: values are produced for exactly `frame.mask()`, constants
   keep their value from instantiation. One immutable kernel instance serves
@@ -419,13 +417,10 @@ Key points:
   stateless — derive anything you want to precompute from constants in
   `validate`, which may store it in `Args`.
 - `ValueArgument`s are evaluated eagerly, in registration order, before the
-  function runs. A function that must decide *whether* or *for which rows* an
-  operand is needed takes a `LazyArgument` instead and evaluates it with
-  `frame.eval(args.x)`, optionally on a narrowed frame. Short-circuiting
-  operators like `and` work this way, except that they are expression nodes
-  rather than functions.
+  function runs. Functions cannot short-circuit their arguments; operators
+  that must, like `and` and `else`, are expression nodes rather than functions.
 - Instantiation moves the constant arguments out of the call but *borrows*
-  everything it evaluates later — values, lambdas, lazy expressions. The call
+  everything it evaluates later — values and lambdas. The call
   therefore has to outlive the call site, which it does in production because
   the `Evaluator` owns the whole expression, and the call sites nested in
   those arguments are prepared by that same evaluator.

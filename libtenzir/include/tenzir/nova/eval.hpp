@@ -75,39 +75,6 @@ struct ElementResults {
   Array<Data> results;
 };
 
-/// A borrowed argument expression that the function evaluates itself, through
-/// `EvalFrame::eval`, instead of receiving it as a `ValueArgument`. For
-/// functions that decide which rows an operand is needed for, or whether it is
-/// needed at all. Like `LambdaArgument`, the node belongs to the expression the
-/// enclosing `Evaluator` owns.
-class LazyArgument {
-public:
-  LazyArgument() = default;
-
-  explicit LazyArgument(ast::expression const& node)
-    : node_{std::addressof(node)} {
-  }
-
-  auto node() const -> ast::expression const& {
-    TENZIR_ASSERT(node_);
-    return *node_;
-  }
-
-  auto location() const -> ::tenzir::location {
-    TENZIR_ASSERT(node_);
-    return node_->get_location();
-  }
-
-  /// Whether an argument was provided; a default constructed `LazyArgument`
-  /// stands for an omitted optional argument.
-  explicit operator bool() const {
-    return node_ != nullptr;
-  }
-
-private:
-  ast::expression const* node_ = nullptr;
-};
-
 /// One node's place in an `_::EvalRun` (see `eval_internal.hpp`): the
 /// surrounding `EvalCtx`, the input,
 /// the rows to produce, and the ability to evaluate subexpressions over them.
@@ -145,11 +112,6 @@ public:
 
   /// Evaluates `expr` for `mask()`.
   auto eval(ast::expression const& expr) const -> Array<Data>;
-
-  /// Evaluates a borrowed argument expression for `mask()`.
-  auto eval(LazyArgument const& expr) const -> ValueArgument {
-    return {eval(expr.node()), expr.location()};
-  }
 
   /// Evaluates `lambda`'s body with its parameter bound to `subject`, for the
   /// rows of `subject.present`. The subject and `input` share a row layout;

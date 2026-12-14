@@ -325,7 +325,8 @@ auto _::CallSite::fill(EvalFrame const& frame) -> Any const& {
   // Slots are refilled on every call, which is what makes it safe to reuse
   // one bundle across batches, masks, and inputs.
   for (auto const& slot : slots_) {
-    slot.store(args_, frame.eval(LazyArgument{*slot.expr}));
+    slot.store(args_, ValueArgument{frame.eval(*slot.expr),
+                                    slot.expr->get_location()});
   }
   return args_;
 }
