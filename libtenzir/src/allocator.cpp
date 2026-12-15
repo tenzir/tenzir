@@ -362,6 +362,18 @@ auto je_tenzir_calloc_aligned(std::size_t count, std::size_t size,
   return ptr;
 }
 
+auto trim_purge() noexcept -> void {
+  // Purges both the dirty and the muzzy pages of every arena. A failure leaves
+  // the pages to jemalloc's own decay, so there is nothing to handle.
+#  define TENZIR_JEMALLOC_STRINGIFY2(x) #x
+#  define TENZIR_JEMALLOC_STRINGIFY(x) TENZIR_JEMALLOC_STRINGIFY2(x)
+  std::ignore = ::je_tenzir_mallctl(
+    "arena." TENZIR_JEMALLOC_STRINGIFY(MALLCTL_ARENAS_ALL) ".purge", nullptr,
+    nullptr, nullptr, 0);
+#  undef TENZIR_JEMALLOC_STRINGIFY
+#  undef TENZIR_JEMALLOC_STRINGIFY2
+}
+
 } // namespace jemalloc
 #endif
 
@@ -752,6 +764,25 @@ auto trim_interval() noexcept -> tenzir::duration {
                 var_name, sv, res);
   }
   return res;
+}
+
+auto trim_all() noexcept -> void {
+#if TENZIR_SELECT_ALLOCATOR == TENZIR_SELECT_ALLOCATOR_NONE
+  system::trim();
+#else
+  // Allocators that share a backend share its memory, so trimming one of them
+  // trims them all.
+  auto trimmed = std::array<bool, 3>{};
+  for (auto* allocator :
+       {&cpp_allocator(), &arrow_allocator(), &c_allocator(),
+        &nova_structure_allocator(), &nova_data_allocator()}) {
+    auto& done = trimmed[static_cast<std::size_t>(allocator->backend())];
+    if (not done) {
+      allocator->trim();
+      done = true;
+    }
+  }
+#endif
 }
 
 __attribute__((destructor(65535))) auto

@@ -985,9 +985,8 @@ inline auto je_tenzir_malloc_usable_size_const(const void* ptr) noexcept
   return ::je_tenzir_malloc_usable_size(const_cast<void*>(ptr));
 }
 
-/// No-op trim for jemalloc (doesn't have a trim / collect).
-inline auto trim_noop() noexcept -> void {
-}
+/// Returns the unused pages of all arenas to the OS.
+auto trim_purge() noexcept -> void;
 
 struct traits {
   static constexpr auto backend_value = backend::jemalloc;
@@ -1005,7 +1004,7 @@ struct traits {
   static constexpr auto realloc_aligned = &je_tenzir_realloc_aligned;
   static constexpr auto free = &::je_tenzir_free;
   static constexpr auto usable_size = &je_tenzir_malloc_usable_size_const;
-  static constexpr auto trim = &trim_noop;
+  static constexpr auto trim = &trim_purge;
 };
 
 static_assert(memory::detail::allocator_trait<traits>);
@@ -1164,6 +1163,9 @@ auto enable_actor_stats(const char* env) noexcept -> bool;
 [[gnu::const]]
 /// Gets the trim interval from the environment.
 auto trim_interval() noexcept -> tenzir::duration;
+
+/// Returns unused memory of every allocator to the OS.
+auto trim_all() noexcept -> void;
 
 #if TENZIR_SELECT_ALLOCATOR == TENZIR_SELECT_ALLOCATOR_RUNTIME
 
