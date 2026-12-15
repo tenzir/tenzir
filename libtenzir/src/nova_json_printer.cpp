@@ -29,9 +29,15 @@ class json_printer::RecordWriter {
   using Writer = detail::unique_function<void(Index)>;
 
   struct Field {
+    // Keep these members flat to avoid padding before the aligned writer.
+    // The escaped key marks prepared record fields. List elements have no key.
     std::string prefix;
     Option<storage::BitMap const&> nulls;
     Writer write;
+
+    auto is_null(Index row) const -> bool {
+      return not write or (nulls and nulls->get(row));
+    }
   };
 
 public:
@@ -40,11 +46,15 @@ public:
   }
 
   auto prepare(RecordData const& record) -> Writer {
-    // Bound the plan even when several fields share a nested record tree.
+    // Bound both the plan and the columns we examine, even when several
+    // fields share a nested record tree that we decide not to prepare.
     if (record.arrays.size() > fields_left_) {
       return {};
     }
     fields_left_ -= record.arrays.size();
+    if (not worth_preparing(record)) {
+      return {};
+    }
     return [this, &record, fields = std::vector<Field>(record.arrays.size())](
              Index row) mutable {
       auto& out = printer_.builder_;
@@ -59,8 +69,7 @@ public:
           prepare_field(field, record.names_by_index[i], column.data);
         }
         // A missing value in a field that belongs to the shape reads as null.
-        auto const null = not column.present.get(row) or not field.write
-                          or (field.nulls and field.nulls->get(row));
+        auto const null = not column.present.get(row) or field.is_null(row);
         if (null and printer_.options_.omit_null_fields) {
           continue;
         }
@@ -77,6 +86,25 @@ public:
   }
 
 private:
+  static auto worth_preparing(RecordData const& record) -> bool {
+    // Preparing a key and its writer paid off at four uses in optimized
+    // builds without expensive assertions. Estimate the average from cached
+    // presence counts, which include masked rows but need no scan of values.
+    auto fields = record.arrays.size();
+    auto uses = size_t{0};
+    for (auto const& column : record.arrays) {
+      auto const count = column.present.true_count();
+      if (count == 0) {
+        --fields;
+      }
+      uses += static_cast<size_t>(count);
+      if (uses >= 4 * fields) {
+        return true;
+      }
+    }
+    return fields == 0;
+  }
+
   auto prepare_field(Field& field, std::string_view name,
                      Array<Data> const& data) -> void {
     keys_.builder_.clear();
@@ -86,26 +114,70 @@ private:
     auto const bytes = keys_.bytes();
     field.prefix.assign(reinterpret_cast<char const*>(bytes.data()),
                         bytes.size());
+    prepare_column(field, data);
+  }
+
+  auto prepare_column(Field& result, Array<Data> const& data) -> void {
     if (is<Array<Null>>(data)) {
       return;
     }
-    // Nullable columns are unions. Prepare the non-null alternative just
-    // like a plain column, including when it holds another record.
+    // Record fields and list elements use the same nullable columns.
     if (auto const* mixed = try_as<UnionArray>(data)) {
       auto const& alternatives = mixed->fields();
       for (auto const& alt : alternatives) {
         if (is<Array<Null>>(alt.data)) {
-          field.nulls = alt.present;
+          result.nulls = alt.present;
           if (alternatives.size() == 2) {
             auto const other = &alt == &alternatives[0] ? 1 : 0;
-            field.write = prepare_values(alternatives[other].data);
+            result.write = prepare_values(alternatives[other].data);
             return;
           }
           break;
         }
       }
     }
-    field.write = prepare_values(data);
+    result.write = prepare_values(data);
+  }
+
+  auto prepare_list(storage::ListStorage const& list) -> Writer {
+    if (fields_left_ == 0 or printer_.options_.stringify_heterogeneous_lists) {
+      return {};
+    }
+    // Charge a slot even for lists of lists.
+    --fields_left_;
+    auto const skip_nulls = printer_.options_.omit_null_fields
+                            or printer_.options_.omit_nulls_in_lists;
+    // The input owns the spans and values, not the temporary logical array.
+    return [this, &spans = list.spans(), &values = list.values(), skip_nulls,
+            elements = Option<Field>{}](Index row) mutable {
+      auto& out = printer_.builder_;
+      auto const [begin, end] = spans[row];
+      if (begin == end) {
+        out.append_raw("[]");
+        return;
+      }
+      if (not elements) {
+        prepare_column(elements.emplace(), values);
+      }
+      out.append('[');
+      auto first = true;
+      for (auto i = begin; i < end; ++i) {
+        auto const null = elements->is_null(i);
+        if (null and skip_nulls) {
+          continue;
+        }
+        if (not first) {
+          out.append(',');
+        }
+        first = false;
+        if (null) {
+          out.append_null();
+        } else {
+          elements->write(i);
+        }
+      }
+      out.append(']');
+    };
   }
 
   // The input owns both plain columns and the alternatives of a union.
@@ -115,6 +187,12 @@ private:
       if constexpr (std::same_as<Column, Array<Record>>) {
         if (auto* primary = try_as<storage::RecordStorage>(column.storage())) {
           if (auto write = prepare(**primary)) {
+            return write;
+          }
+        }
+      } else if constexpr (std::same_as<Column, Array<List>>) {
+        if (auto* primary = try_as<storage::ListStorage>(column.storage())) {
+          if (auto write = prepare_list(*primary)) {
             return write;
           }
         }
@@ -135,8 +213,7 @@ private:
           };
         });
       }
-      // Preserve the row printer's formatting for lists, mixed values,
-      // floating point numbers and the remaining scalar types.
+      // Keep the row printer for other layouts, mixed values and scalars.
       return [this, &values](Index row) {
         printer_.print_row(values.get(row));
       };

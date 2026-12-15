@@ -536,20 +536,29 @@ TEST("compact batches match the row printer across shapes and nulls") {
       row.field("int").data("mixed");
       row.field("uint").null();
       row.field("").data(int64_t{i});
+      row.field("items").list();
     } else {
       auto row = builder.record();
       row.field("uint").data(uint64_t{0});
       row.field("int").null();
       row.field("record").record().field("x").null();
       row.field("a\x7f\x0b").data("\x0b\x7f");
+      auto items = row.field("items").list();
+      items.null();
+      items.record().field("x").list().data(int64_t{i});
+      items.null();
+      items.record().field("x").list().null();
+      items.null();
     }
   }
   auto records = builder.finish().try_as<nova::Record>().unwrap();
   auto input = nova::Events{std::move(records), mask.finish(),
                             nova::Events::Meta::make_empty(140)};
-  for (auto strip : {false, true}) {
-    auto options = plain(true);
-    options.omit_null_fields = strip;
+  auto strip_fields = plain(true);
+  strip_fields.omit_null_fields = true;
+  auto strip_lists = plain(true);
+  strip_lists.omit_nulls_in_lists = true;
+  for (auto const& options : {plain(true), strip_fields, strip_lists}) {
     auto printer = nova::json_printer{options};
     auto expected = std::string{};
     for (auto row : nova::storage::true_bits(input.mask)) {
