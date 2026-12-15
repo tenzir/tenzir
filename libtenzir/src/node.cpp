@@ -549,41 +549,12 @@ auto node(node_actor::stateful_pointer<node_state> self,
         self->mail(builder.finish_assert_one_slice()).send(importer);
       }
     });
-  const auto interval = memory::trim_interval();
-#if TENZIR_SELECT_ALLOCATOR == TENZIR_SELECT_ALLOCATOR_NONE
   detail::weak_run_delayed_loop(
-    self, interval,
+    self, memory::trim_interval(),
     []() {
-      memory::system::trim();
+      memory::trim_all();
     },
     false);
-#else
-  detail::weak_run_delayed_loop(
-    self, interval,
-    []() {
-      memory::cpp_allocator().trim();
-    },
-    false);
-  if (memory::arrow_allocator().backend()
-      != memory::cpp_allocator().backend()) {
-    detail::weak_run_delayed_loop(
-      self, interval,
-      []() {
-        memory::arrow_allocator().trim();
-      },
-      false);
-  }
-  if (memory::c_allocator().backend() != memory::arrow_allocator().backend()
-      and memory::c_allocator().backend()
-            != memory::cpp_allocator().backend()) {
-    detail::weak_run_delayed_loop(
-      self, interval,
-      []() {
-        memory::c_allocator().trim();
-      },
-      false);
-  }
-#endif
   return {
     [self](atom::proxy, http_request_description& desc,
            std::string& request_id) -> caf::result<rest_response> {
