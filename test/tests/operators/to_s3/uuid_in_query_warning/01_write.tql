@@ -1,7 +1,7 @@
 // The placeholder occurs in a query parameter, outside the object path.
 let $url = f"s3://{env("MOCK_S3_BUCKET")}/uuid-outside/static.json?endpoint_override={env("MOCK_S3_ENDPOINT")}"
 from {msg: "hello"}
-to_s3 $url + "&scheme=http&allow_bucket_creation=true&tls_ca_file_path={uuid}",
+to_s3 $url + "&scheme=http&tls_ca_file_path={uuid}",
   aws_iam={access_key_id: "test", secret_access_key: "test", region: "us-east-1"} {
   write_ndjson
 }

@@ -20,14 +20,9 @@
 #include <tenzir/tql2/parser.hpp>
 #include <tenzir/tql2/registry.hpp>
 
+#include <arpa/inet.h>
 #include <folly/CancellationToken.h>
 #include <folly/coro/BlockingWait.h>
-
-#ifdef TENZIR_LOKI_S3
-#  include <arrow/filesystem/s3fs.h>
-#endif
-
-#include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -1452,9 +1447,6 @@ TEST("ArchiveStorage redacts secrets, enforces containment, isolates cache, "
     ::shutdown(listen_fd, SHUT_RDWR);
     ::close(listen_fd);
     srv.join();
-    if (arrow::fs::IsS3Initialized()) {
-      std::ignore = arrow::fs::EnsureS3Finalized();
-    }
   }
 #endif
   // Symlinked `index/delete_requests` directory and symlinked delete DB file
@@ -2225,3 +2217,327 @@ TEST("Azure Blob and ADLS HTTPS URLs route to Azure while non-Azure HTTP(S) "
   CHECK(az_dfs.unwrap().storage_identity().starts_with("az:acct=myacct|"));
 #endif
 }
+
+#ifdef TENZIR_LOKI_S3
+TEST("Loki S3 prefix probe pages past folder-marker-only pages, guards "
+     "repeated tokens, and pins index cache gets with If-Match") {
+  // 1. Folder-marker-only page 1 (truncated with continuation token "p2")
+  //    followed by real index object on page 2 must NOT report archive missing!
+  {
+    auto listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    REQUIRE(listen_fd >= 0);
+    auto reuse = int{1};
+    ::setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+    auto addr = sockaddr_in{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    REQUIRE_EQUAL(
+      ::bind(listen_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)), 0);
+    REQUIRE_EQUAL(::listen(listen_fd, 8), 0);
+    auto addr_len = socklen_t{sizeof(addr)};
+    REQUIRE_EQUAL(::getsockname(listen_fd, reinterpret_cast<sockaddr*>(&addr),
+                                &addr_len),
+                  0);
+    auto port = ntohs(addr.sin_port);
+    auto stop_srv = std::atomic<bool>{false};
+    auto saw_if_match = std::atomic<bool>{false};
+    auto srv = std::thread{[&]() {
+      while (not stop_srv.load(std::memory_order_acquire)) {
+        auto cfd = ::accept(listen_fd, nullptr, nullptr);
+        if (cfd < 0) {
+          break;
+        }
+        auto req_buf = std::string(4096, '\0');
+        auto n = ::recv(cfd, req_buf.data(), req_buf.size(), 0);
+        if (n <= 0) {
+          ::close(cfd);
+          continue;
+        }
+        req_buf.resize(static_cast<size_t>(n));
+        if (req_buf.find("if-match: \"etag-p2\"") != std::string::npos
+            or req_buf.find("If-Match: \"etag-p2\"") != std::string::npos) {
+          saw_if_match.store(true, std::memory_order_release);
+        }
+        auto first_end = req_buf.find("\r\n");
+        auto req_line = std::string_view{req_buf}.substr(0, first_end);
+        auto sp1 = req_line.find(' ');
+        auto sp2 = req_line.find(' ', sp1 + 1);
+        auto method = req_line.substr(0, sp1);
+        auto target = req_line.substr(sp1 + 1, sp2 - sp1 - 1);
+        if (method == "HEAD") {
+          auto const resp = std::string_view{
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: "
+            "close\r\n\r\n"};
+          std::ignore = ::send(cfd, resp.data(), resp.size(), 0);
+          ::close(cfd);
+          continue;
+        }
+        if (target.find("compacted.tsdb") != std::string_view::npos) {
+          auto const body = std::string_view{"tsdb-body-v2!!!!"};
+          auto resp = fmt::format(
+            "HTTP/1.1 200 OK\r\nLast-Modified: Tue, 14 Nov 2023 22:13:20 "
+            "GMT\r\nETag: \"etag-p2\"\r\nContent-Length: {}\r\nConnection: "
+            "close\r\n\r\n{}",
+            body.size(), body);
+          std::ignore = ::send(cfd, resp.data(), resp.size(), 0);
+          ::close(cfd);
+          continue;
+        }
+        auto xml = std::string{};
+        if (target.find("prefix=arch%2Findex%2Findex_19675%2F")
+            != std::string_view::npos) {
+          xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                "<ListBucketResult "
+                "xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">"
+                "<Name>markerbucket</Name><IsTruncated>false</IsTruncated>"
+                "<Contents><Key>arch/index/index_19675/compacted.tsdb</Key>"
+                "<LastModified>2023-11-14T22:13:20.000Z</LastModified>"
+                "<ETag>\"etag-p2\"</ETag><Size>16</Size></Contents>"
+                "</ListBucketResult>";
+        } else if (target.find("prefix=arch%2Findex%2F")
+                   != std::string_view::npos) {
+          xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                "<ListBucketResult "
+                "xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">"
+                "<Name>markerbucket</Name><IsTruncated>false</IsTruncated>"
+                "<CommonPrefixes><Prefix>arch/index/index_19675/</Prefix>"
+                "</CommonPrefixes></ListBucketResult>";
+        } else if (target.find("continuation-token=p2")
+                   != std::string_view::npos) {
+          // Page 2 of `prefix=arch/` returns the real common prefix!
+          xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                "<ListBucketResult "
+                "xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">"
+                "<Name>markerbucket</Name><IsTruncated>false</IsTruncated>"
+                "<CommonPrefixes><Prefix>arch/index/</Prefix></CommonPrefixes>"
+                "</ListBucketResult>";
+        } else {
+          // Page 1 of `prefix=arch/` returns ONLY a 0-byte folder marker!
+          xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                "<ListBucketResult "
+                "xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">"
+                "<Name>markerbucket</Name><IsTruncated>true</IsTruncated>"
+                "<NextContinuationToken>p2</NextContinuationToken>"
+                "<Contents><Key>arch/</Key>"
+                "<LastModified>2023-11-14T22:13:20.000Z</LastModified>"
+                "<Size>0</Size></Contents></ListBucketResult>";
+        }
+        auto resp
+          = fmt::format("HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\n"
+                        "Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        xml.size(), xml);
+        std::ignore = ::send(cfd, resp.data(), resp.size(), 0);
+        ::close(cfd);
+      }
+    }};
+    auto cache_tmp
+      = std::filesystem::temp_directory_path() / "tenzir_loki_marker_probe";
+    std::filesystem::remove_all(cache_tmp);
+    std::filesystem::create_directories(cache_tmp);
+    auto url = fmt::format("s3://markerbucket/"
+                           "arch?endpoint_override=127.0.0.1:{}&scheme=http",
+                           port);
+    auto st = ArchiveStorage::open(url, {.anonymous = true}, cache_tmp);
+    REQUIRE(st.is_ok());
+    auto disc = st.unwrap().discover({});
+    REQUIRE(disc.is_ok());
+    CHECK(disc.unwrap().has_index);
+    REQUIRE_EQUAL(disc.unwrap().index_files.size(), size_t{1});
+    CHECK_EQUAL(disc.unwrap().index_files[0].version_tag, "\"etag-p2\"");
+    auto warnings = std::vector<std::string>{};
+    auto r = st.unwrap().read_index_object(disc.unwrap().index_files[0], 1_Mi,
+                                           warnings);
+    REQUIRE(r.is_ok());
+    CHECK(saw_if_match.load(std::memory_order_acquire));
+    stop_srv.store(true, std::memory_order_release);
+    ::shutdown(listen_fd, SHUT_RDWR);
+    ::close(listen_fd);
+    srv.join();
+    std::filesystem::remove_all(cache_tmp);
+  }
+  // 2. Repeated NextContinuationToken must fail cleanly instead of hanging.
+  {
+    auto listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    REQUIRE(listen_fd >= 0);
+    auto reuse = int{1};
+    ::setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+    auto addr = sockaddr_in{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    REQUIRE_EQUAL(
+      ::bind(listen_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)), 0);
+    REQUIRE_EQUAL(::listen(listen_fd, 8), 0);
+    auto addr_len = socklen_t{sizeof(addr)};
+    REQUIRE_EQUAL(::getsockname(listen_fd, reinterpret_cast<sockaddr*>(&addr),
+                                &addr_len),
+                  0);
+    auto port = ntohs(addr.sin_port);
+    auto stop_srv = std::atomic<bool>{false};
+    auto srv = std::thread{[&]() {
+      while (not stop_srv.load(std::memory_order_acquire)) {
+        auto cfd = ::accept(listen_fd, nullptr, nullptr);
+        if (cfd < 0) {
+          break;
+        }
+        char buf[2048];
+        std::ignore = ::recv(cfd, buf, sizeof(buf), 0);
+        auto const xml = std::string_view{
+          "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+          "<ListBucketResult "
+          "xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">"
+          "<Name>loopbucket</Name><IsTruncated>true</IsTruncated>"
+          "<NextContinuationToken>same-tok</NextContinuationToken>"
+          "</ListBucketResult>"};
+        auto resp
+          = fmt::format("HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\n"
+                        "Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        xml.size(), xml);
+        std::ignore = ::send(cfd, resp.data(), resp.size(), 0);
+        ::close(cfd);
+      }
+    }};
+    auto url = fmt::format(
+      "s3://loopbucket?endpoint_override=127.0.0.1:{}&scheme=http", port);
+    auto st = ArchiveStorage::open(url, {.anonymous = true});
+    REQUIRE(st.is_ok());
+    auto disc = st.unwrap().discover({});
+    REQUIRE(disc.is_err());
+    CHECK(disc.unwrap_err().find("repeated pagination token")
+          != std::string::npos);
+    stop_srv.store(true, std::memory_order_release);
+    ::shutdown(listen_fd, SHUT_RDWR);
+    ::close(listen_fd);
+    srv.join();
+  }
+  // 3. Inside ScopedBlockingWorker, transient HTTP 503 responses on HEAD, LIST,
+  //    and GET must be retried via retry_sync instead of failing immediately.
+  {
+    auto listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    REQUIRE(listen_fd >= 0);
+    auto reuse = int{1};
+    ::setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+    auto addr = sockaddr_in{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    REQUIRE_EQUAL(
+      ::bind(listen_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)), 0);
+    REQUIRE_EQUAL(::listen(listen_fd, 16), 0);
+    auto addr_len = socklen_t{sizeof(addr)};
+    REQUIRE_EQUAL(::getsockname(listen_fd, reinterpret_cast<sockaddr*>(&addr),
+                                &addr_len),
+                  0);
+    auto port = ntohs(addr.sin_port);
+    auto stop_srv = std::atomic<bool>{false};
+    auto head_attempts = std::atomic<int>{0};
+    auto list_attempts = std::atomic<int>{0};
+    auto get_attempts = std::atomic<int>{0};
+    auto srv = std::thread{[&]() {
+      while (not stop_srv.load(std::memory_order_acquire)) {
+        auto cfd = ::accept(listen_fd, nullptr, nullptr);
+        if (cfd < 0) {
+          break;
+        }
+        auto req_buf = std::string(4096, '\0');
+        auto n = ::recv(cfd, req_buf.data(), req_buf.size(), 0);
+        if (n <= 0) {
+          ::close(cfd);
+          continue;
+        }
+        req_buf.resize(static_cast<size_t>(n));
+        auto first_end = req_buf.find("\r\n");
+        auto req_line = std::string_view{req_buf}.substr(0, first_end);
+        auto sp1 = req_line.find(' ');
+        auto sp2 = req_line.find(' ', sp1 + 1);
+        auto method = req_line.substr(0, sp1);
+        auto target = req_line.substr(sp1 + 1, sp2 - sp1 - 1);
+        auto const send_503 = [&]() {
+          auto const body
+            = std::string_view{"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                               "<Error><Code>ServiceUnavailable</Code>"
+                               "<Message>Slow down</Message></Error>"};
+          auto resp = fmt::format(
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Type: "
+            "application/xml\r\nContent-Length: {}\r\nConnection: "
+            "close\r\n\r\n{}",
+            body.size(), body);
+          std::ignore = ::send(cfd, resp.data(), resp.size(), 0);
+          ::close(cfd);
+        };
+        if (method == "HEAD") {
+          if (head_attempts.fetch_add(1, std::memory_order_acq_rel) == 0) {
+            send_503();
+            continue;
+          }
+          auto const resp = std::string_view{
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: "
+            "close\r\n\r\n"};
+          std::ignore = ::send(cfd, resp.data(), resp.size(), 0);
+          ::close(cfd);
+          continue;
+        }
+        if (target.find("chunk.bin") != std::string_view::npos) {
+          if (get_attempts.fetch_add(1, std::memory_order_acq_rel) == 0) {
+            send_503();
+            continue;
+          }
+          auto const body = std::string_view{"retried-payload!"};
+          auto resp = fmt::format("HTTP/1.1 200 OK\r\nETag: "
+                                  "\"e-retry\"\r\nContent-Length: "
+                                  "{}\r\nConnection: close\r\n\r\n{}",
+                                  body.size(), body);
+          std::ignore = ::send(cfd, resp.data(), resp.size(), 0);
+          ::close(cfd);
+          continue;
+        }
+        if (list_attempts.fetch_add(1, std::memory_order_acq_rel) == 0) {
+          send_503();
+          continue;
+        }
+        auto const xml = std::string_view{
+          "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+          "<ListBucketResult "
+          "xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">"
+          "<Name>retrybucket</Name><IsTruncated>false</IsTruncated>"
+          "<Contents><Key>arch/chunk.bin</Key>"
+          "<LastModified>2023-11-14T22:13:20.000Z</LastModified>"
+          "<ETag>\"e-retry\"</ETag><Size>16</Size></Contents>"
+          "</ListBucketResult>"};
+        auto resp
+          = fmt::format("HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\n"
+                        "Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        xml.size(), xml);
+        std::ignore = ::send(cfd, resp.data(), resp.size(), 0);
+        ::close(cfd);
+      }
+    }};
+    auto url = fmt::format(
+      "s3://retrybucket/arch?endpoint_override=127.0.0.1:{}&scheme=http", port);
+    auto st = ArchiveStorage::open(url, {.anonymous = true});
+    REQUIRE(st.is_ok());
+    auto cancel_src = folly::CancellationSource{};
+    {
+      auto worker = ScopedBlockingWorker{};
+      auto disc = st.unwrap().discover({}, false, true, cancel_src.getToken());
+      REQUIRE(disc.is_ok());
+      REQUIRE_EQUAL(disc.unwrap().direct_chunks.size(), size_t{1});
+      auto bytes = st.unwrap().read_object(disc.unwrap().direct_chunks[0].path,
+                                           1_Mi, cancel_src.getToken());
+      REQUIRE(bytes.is_ok());
+      CHECK_EQUAL(
+        std::string_view(reinterpret_cast<char const*>(bytes.unwrap().data()),
+                         bytes.unwrap().size()),
+        "retried-payload!");
+    }
+    CHECK(head_attempts.load(std::memory_order_acquire) >= 2);
+    CHECK(list_attempts.load(std::memory_order_acquire) >= 2);
+    CHECK(get_attempts.load(std::memory_order_acquire) >= 2);
+    stop_srv.store(true, std::memory_order_release);
+    ::shutdown(listen_fd, SHUT_RDWR);
+    ::close(listen_fd);
+    srv.join();
+  }
+}
+#endif

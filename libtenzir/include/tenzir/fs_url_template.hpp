@@ -71,6 +71,7 @@ private:
   /// *intent*; `has_uuid_` below is the authoritative flag for rotation.
   bool url_has_uuid_ = false;
   bool has_uuid_ = false;
+  bool is_cloud_ = false;
 
   // Mapping from safe tokens back to real placeholders.
   // Implementation detail — depends on the template syntax.

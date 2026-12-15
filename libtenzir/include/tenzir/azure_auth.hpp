@@ -108,6 +108,24 @@ auto resolve_azure_auth(AzureAuthOptions options, std::string default_scope,
 auto make_azure_token_credential(ResolvedAzureAuth const& auth)
   -> caf::expected<std::shared_ptr<Azure::Core::Credentials::TokenCredential>>;
 
+/// Named Azure Identity credential kind selectable via URI query parameters.
+enum class AzureCredentialKind {
+  default_,
+  anonymous,
+  cli,
+  environment,
+  workload_identity,
+  managed_identity,
+};
+
+/// Builds a specific Azure SDK token credential for `kind` (never widening an
+/// explicit credential kind into `DefaultAzureCredential`). For
+/// `managed_identity`, an optional `client_id` selects a user-assigned managed
+/// identity.
+auto make_azure_named_credential(AzureCredentialKind kind,
+                                 Option<std::string> client_id = None{})
+  -> caf::expected<std::shared_ptr<Azure::Core::Credentials::TokenCredential>>;
+
 /// Lazily fetches and refreshes Microsoft Entra ID OAuth access tokens.
 ///
 /// Only implements the client-credentials grant; parse the options with

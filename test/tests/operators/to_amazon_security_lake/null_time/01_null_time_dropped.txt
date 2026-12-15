@@ -1,7 +1,7 @@
 warning: event is missing the required OCSF `time` field
  --> tests/operators/to_amazon_security_lake/null_time/01_null_time_dropped.tql:2:1
   |
-2 | to_amazon_security_lake f"s3://aws-security-data-lake-test/ext/my-source?endpoint_override={env("MOCK_S3_ENDPOINT")}&scheme=http&allow_bucket_creation=true",
+2 | to_amazon_security_lake f"s3://aws-security-data-lake-test/ext/my-source?endpoint_override={env("MOCK_S3_ENDPOINT")}&scheme=http",
   | ~~~~~~~~~~~~~~~~~~~~~~~
   |
   = note: skipping events

@@ -13,6 +13,7 @@
 #include "tenzir/detail/string.hpp"
 #include "tenzir/detail/tql_frontmatter.hpp"
 #include "tenzir/element_type.hpp"
+#include "tenzir/file_handle.hpp"
 #include "tenzir/ir.hpp"
 #include "tenzir/option.hpp"
 #include "tenzir/pipeline.hpp"

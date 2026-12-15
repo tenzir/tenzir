@@ -291,6 +291,18 @@ struct init {
 #  endif
 auto je_tenzir_malloc_aligned(std::size_t size, std::size_t alignment) noexcept
   -> void* {
+  // C11 `aligned_alloc` requires `size` to be a multiple of `alignment`,
+  // whereas C++ `operator new(size, std::align_val_t)` does not.
+  if (alignment != 0 and (alignment & (alignment - 1)) == 0) {
+    auto const rem = size & (alignment - 1);
+    if (rem != 0) {
+      auto const pad = alignment - rem;
+      if (size > std::numeric_limits<std::size_t>::max() - pad) {
+        return nullptr;
+      }
+      size += pad;
+    }
+  }
   return je_tenzir_aligned_alloc(alignment, size);
 }
 
@@ -355,7 +367,7 @@ auto je_tenzir_calloc_aligned(std::size_t count, std::size_t size,
   je_tenzir_free(ptr);
   /// Otherwise we have to bite the very bitter bullet: Do an aligned
   /// allocation and memset it.
-  ptr = je_tenzir_aligned_alloc(alignment, total);
+  ptr = je_tenzir_malloc_aligned(total, alignment);
   if (ptr) {
     std::memset(ptr, 0, total);
   }
@@ -560,6 +572,19 @@ auto native_aligned_alloc(std::size_t alignment, std::size_t size) noexcept
 [[nodiscard, gnu::hot, gnu::malloc, gnu::alloc_size(1), gnu::alloc_align(2)]]
 #  endif
 auto malloc_aligned(std::size_t size, std::size_t alignment) noexcept -> void* {
+  // C11 `aligned_alloc` (enforced strictly on macOS) requires `size` to be a
+  // multiple of `alignment`, whereas C++ `operator new(size, std::align_val_t)`
+  // (used by over-aligned coroutine frames) does not.
+  if (alignment != 0 and (alignment & (alignment - 1)) == 0) {
+    auto const rem = size & (alignment - 1);
+    if (rem != 0) {
+      auto const pad = alignment - rem;
+      if (size > std::numeric_limits<std::size_t>::max() - pad) {
+        return nullptr;
+      }
+      size += pad;
+    }
+  }
   return native_aligned_alloc(alignment, size);
 }
 

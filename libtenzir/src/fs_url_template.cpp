@@ -28,6 +28,19 @@
 namespace tenzir {
 namespace {
 
+auto is_cloud_template_url(std::string_view url) -> bool {
+  auto pos = url.find("://");
+  if (pos == std::string_view::npos or pos == 0) {
+    return false;
+  }
+  auto scheme = url.substr(0, pos);
+  auto is_file = scheme.size() == 4 and (scheme[0] == 'f' or scheme[0] == 'F')
+                 and (scheme[1] == 'i' or scheme[1] == 'I')
+                 and (scheme[2] == 'l' or scheme[2] == 'L')
+                 and (scheme[3] == 'e' or scheme[3] == 'E');
+  return not is_file;
+}
+
 auto replace_all(std::string& str, std::string_view from, std::string_view to)
   -> void {
   auto pos = size_t{0};
@@ -99,23 +112,34 @@ auto FsUrlTemplate::parse(std::string url,
   });
   auto const has_glob = glob_count > 0;
   result.url_has_uuid_ = url.contains("{uuid}");
+  result.is_cloud_ = is_cloud_template_url(url);
+  auto const emit_loc = result.is_cloud_ ? location::unknown : url_loc;
 
   if (not result.partition_fields_.empty() and not has_glob) {
-    diagnostic::error("URL must contain `**` when using `partition_by`")
-      .primary(url_loc)
-      .emit(dh);
+    auto diag
+      = diagnostic::error("URL must contain `**` when using `partition_by`");
+    if (emit_loc != location::unknown) {
+      diag = std::move(diag).primary(emit_loc);
+    }
+    std::move(diag).emit(dh);
     return failure::promise();
   }
   if (result.partition_fields_.empty() and has_glob) {
-    diagnostic::error("URL contains `**` but `partition_by` is not set")
-      .primary(url_loc)
-      .emit(dh);
+    auto diag
+      = diagnostic::error("URL contains `**` but `partition_by` is not set");
+    if (emit_loc != location::unknown) {
+      diag = std::move(diag).primary(emit_loc);
+    }
+    std::move(diag).emit(dh);
     return failure::promise();
   }
   if (glob_count > 1) {
-    diagnostic::error("URL must contain at most one `**` placeholder")
-      .primary(url_loc)
-      .emit(dh);
+    auto diag
+      = diagnostic::error("URL must contain at most one `**` placeholder");
+    if (emit_loc != location::unknown) {
+      diag = std::move(diag).primary(emit_loc);
+    }
+    std::move(diag).emit(dh);
     return failure::promise();
   }
   // `{uuid}`-placement diagnostics are deferred to `set_path`, where the
@@ -196,9 +220,13 @@ void FsUrlTemplate::set_path(std::string path, location url_loc,
   // invisible here and would silently cause rotations to overwrite.
   has_uuid_ = path_template_.contains("{uuid}");
   if (url_has_uuid_ and not has_uuid_) {
-    diagnostic::warning("`{{uuid}}` placeholder does not appear in the "
-                        "object path and will not be expanded")
-      .primary(url_loc)
+    auto diag
+      = diagnostic::warning("`{{uuid}}` placeholder does not appear in the "
+                            "object path and will not be expanded");
+    if (not is_cloud_ and url_loc != location::unknown) {
+      diag = std::move(diag).primary(url_loc);
+    }
+    std::move(diag)
       .note("`{uuid}` must be in the URL's path portion for rotation "
             "to produce unique files")
       .emit(dh);

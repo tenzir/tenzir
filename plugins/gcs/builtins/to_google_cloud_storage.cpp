@@ -6,25 +6,24 @@
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-#include <tenzir/arrow_fs.hpp>
+#include <tenzir/object_store_operator.hpp>
 #include <tenzir/operator_plugin.hpp>
 #include <tenzir/plugin/register.hpp>
-
-#include <arrow/filesystem/gcsfs.h>
-#include <arrow/util/uri.h>
+#include <tenzir/storage/gcs.hpp>
+#include <tenzir/storage_auth.hpp>
+#include <tenzir/storage_diagnostics.hpp>
+#include <tenzir/storage_uri.hpp>
 
 namespace tenzir::plugins::gcs {
 namespace {
 
-struct ToGoogleCloudStorageArgs : ToArrowFsArgs {
-  bool anonymous = false;
-};
+struct ToGoogleCloudStorageArgs : ToObjectStoreArgs, GcsAuthArgs {};
 
 template <class Input>
-class ToGoogleCloudStorageOperator final : public ToArrowFsOperator<Input> {
+class ToGoogleCloudStorageOperator final : public ToObjectStoreOperator<Input> {
 public:
   explicit ToGoogleCloudStorageOperator(ToGoogleCloudStorageArgs args)
-    : ToArrowFsOperator<Input>{static_cast<ToArrowFsArgs&>(args)},
+    : ToObjectStoreOperator<Input>{static_cast<ToObjectStoreArgs&>(args)},
       args_{std::move(args)} {
   }
 
@@ -32,45 +31,37 @@ protected:
   auto resolve_url(OpCtx& ctx) -> Task<failure_or<std::string>> override {
     CO_TRY(auto resolved, co_await args_.url.evaluate_string(ctx, "url"));
     if (not resolved.starts_with("gs://")) {
-      resolved = "gs://" + resolved;
+      resolved.insert(0, "gs://");
     }
     co_return std::move(resolved);
   }
 
-  auto make_filesystem(std::string const& url, diagnostic_handler& dh)
-    -> Task<failure_or<MakeFilesystemResult>> override {
-    auto uri = arrow::util::Uri{};
-    auto status = uri.Parse(url);
-    if (not status.ok()) {
+  auto open_target(std::string const& url, diagnostic_handler& dh)
+    -> Task<failure_or<SinkTarget>> override {
+    auto parsed = parse_gcs_uri(url);
+    if (parsed.is_err()) {
       diagnostic::error("failed to parse GCS URL as URI")
-        .primary(args_.url)
-        .note(status.ToStringWithoutContextLines())
+        .note("{}", parsed.unwrap_err())
         .emit(dh);
       co_return failure::promise();
     }
-    auto path = std::string{};
-    auto opts_result = arrow::fs::GcsOptions::FromUri(uri, &path);
-    if (not opts_result.ok()) {
-      diagnostic::error("failed to create GCS options from URI")
-        .primary(args_.url)
-        .note(opts_result.status().ToStringWithoutContextLines())
-        .emit(dh);
+    auto uri = std::move(parsed).unwrap();
+    emit_storage_uri_warnings(uri.warnings, dh);
+    apply_gcs_auth(uri, args_.anonymous);
+    auto retry = make_gcs_retry_policy(uri);
+    auto client = storage::GcsClient::make(std::move(uri.config));
+    if (client.is_err()) {
+      emit_storage_error("failed to create GCS client", client.unwrap_err(),
+                         dh);
       co_return failure::promise();
     }
-    auto opts = opts_result.MoveValueUnsafe();
-    if (args_.anonymous) {
-      opts.credentials = arrow::fs::GcsOptions::Anonymous().credentials;
-    }
-    auto fs_result = arrow::fs::GcsFileSystem::Make(opts);
-    if (not fs_result.ok()) {
-      diagnostic::error("failed to create GCS filesystem")
-        .primary(args_.url)
-        .note(fs_result.status().ToStringWithoutContextLines())
-        .emit(dh);
-      co_return failure::promise();
-    }
-    co_return MakeFilesystemResult{fs_result.MoveValueUnsafe(),
-                                   std::move(path)};
+    auto path = uri.path();
+    co_return SinkTarget{CloudSinkTarget{
+      .client = std::move(client).unwrap(),
+      .bucket = std::move(uri.bucket),
+      .path = std::move(path),
+      .retry = retry,
+    }};
   }
 
 private:
@@ -87,8 +78,8 @@ public:
     auto d = Describer<ToGoogleCloudStorageArgs,
                        ToGoogleCloudStorageOperator<table_slice>,
                        ToGoogleCloudStorageOperator<nova::Events>>{};
-    d.named("anonymous", &ToGoogleCloudStorageArgs::anonymous);
-    ToArrowFsArgs::describe_to(d);
+    GcsAuthArgs::describe_to(d);
+    ToObjectStoreArgs::describe_to(d);
     return d.without_optimize();
   }
 };

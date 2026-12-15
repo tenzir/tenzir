@@ -1,7 +1,7 @@
 from {time: 2024-01-01T00:00:00, msg: "a"},
      {time: 2024-01-02T00:00:00, msg: "b"},
      {time: 2024-01-03T00:00:00, msg: "c"}
-to_amazon_security_lake f"s3://aws-security-data-lake-test/ext/my-source?endpoint_override={env("MOCK_S3_ENDPOINT")}&scheme=http&allow_bucket_creation=true",
+to_amazon_security_lake f"s3://aws-security-data-lake-test/ext/my-source?endpoint_override={env("MOCK_S3_ENDPOINT")}&scheme=http",
   region="us-east-1",
   account_id="123456789012",
   role=null

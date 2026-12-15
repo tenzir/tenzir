@@ -9,6 +9,7 @@
 #include "parquet/column_selection.hpp"
 #include "parquet/constant_columns.hpp"
 #include "parquet/encryption.hpp"
+#include "parquet/object_random_access_file.hpp"
 #include "parquet/row_group_pruning.hpp"
 #include "tenzir/arrow_memory_pool.hpp"
 #include "tenzir/option.hpp"
@@ -21,6 +22,7 @@
 #include <tenzir/defaults.hpp>
 #include <tenzir/detail/enum.hpp>
 #include <tenzir/detail/narrow.hpp>
+#include <tenzir/file_handle.hpp>
 #include <tenzir/metered_push.hpp>
 #include <tenzir/nova/arrow_import.hpp>
 #include <tenzir/nova/arrow_metadata.hpp>
@@ -874,7 +876,9 @@ public:
     TENZIR_ASSERT(not received_, "expected a single file");
     received_ = true;
     auto identity = FileIdentity{input.path, input.mtime, input.size};
-    if (file_ and *file_ != identity) {
+    auto const tag_changed
+      = file_tag_ and input.tag and *file_tag_ != input.tag->value();
+    if ((file_ and *file_ != identity) or tag_changed) {
       // The position after a restore only applies to the same file.
       diagnostic::error("file `{}` was modified since the last checkpoint",
                         input.path)
@@ -883,14 +887,31 @@ public:
       co_return;
     }
     file_ = std::move(identity);
+    if (input.tag) {
+      file_tag_ = std::string{input.tag->value()};
+    }
     if (done_) {
       co_return;
     }
     auto scan = Box<ParquetScan>{std::in_place, std::move(args_)};
+    auto token = co_await folly::coro::co_current_cancellation_token;
+    auto base_file = match(
+      std::move(input.source),
+      [](LocalFileHandle&& local)
+        -> std::shared_ptr<arrow::io::RandomAccessFile> {
+        return std::move(local.file);
+      },
+      [&](ObjectFileHandle&& obj)
+        -> std::shared_ptr<arrow::io::RandomAccessFile> {
+        return std::make_shared<ObjectRandomAccessFile>(
+          std::move(obj.store), std::move(obj.info),
+          std::move(obj.bytes_read_counter), std::move(obj.transport_bytes_in),
+          obj.retry, token);
+      });
     // The ingress of a file is what is read of it, which for a format with
     // random access can be far less than all of it.
     auto file = std::make_shared<CountingFile>(
-      std::move(input.file), [ingress_bytes = ingress_bytes_](uint64_t bytes) {
+      std::move(base_file), [ingress_bytes = ingress_bytes_](uint64_t bytes) {
         ingress_bytes.add(bytes);
       });
     auto opened = co_await scan->open(std::move(file), position_, ctx);
@@ -937,9 +958,19 @@ public:
   }
 
   auto snapshot(Serde& serde) -> void override {
+    // Keep the leading positional fields identical to legacy checkpoints
+    // (`file`, `position`, `done`) and append `file_tag` in an explicit
+    // versioned trailing extension so existing binary snapshots remain valid.
     serde("file", file_);
     serde("position", position_);
     serde("done", done_);
+    auto ext_version = uint32_t{1};
+    if (serde.trailing_version("ext_version", ext_version)) {
+      TENZIR_ASSERT(ext_version == 1);
+      serde("file_tag", file_tag_);
+    } else {
+      file_tag_.reset();
+    }
   }
 
 private:
@@ -951,6 +982,8 @@ private:
   ReadParquetArgs args_;
   /// The file being read, persisted to validate the file after a restore.
   Option<FileIdentity> file_;
+  /// Optional strong object version tag persisted alongside `file_`.
+  Option<std::string> file_tag_;
   /// The position after the last forwarded batch.
   Option<ScanPosition> position_;
   bool done_ = false;

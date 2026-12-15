@@ -6,33 +6,29 @@
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-#include <tenzir/arrow_fs.hpp>
 #include <tenzir/file.hpp>
+#include <tenzir/object_store_operator.hpp>
 #include <tenzir/operator_plugin.hpp>
 #include <tenzir/plugin/register.hpp>
 
-#include <arrow/filesystem/localfs.h>
+#include <filesystem>
 
 namespace tenzir::plugins::to_file {
 namespace {
 
-struct ToFileArgs : ToArrowFsArgs {
+struct ToFileArgs : ToObjectStoreArgs {
   Option<location> append;
 };
 
 template <class Input>
-class ToFileOperator final : public ToArrowFsOperator<Input> {
+class ToFileOperator final : public ToObjectStoreOperator<Input> {
 public:
   explicit ToFileOperator(ToFileArgs args)
-    : ToArrowFsOperator<Input>{static_cast<ToArrowFsArgs&>(args)},
+    : ToObjectStoreOperator<Input>{static_cast<ToObjectStoreArgs&>(args)},
       args_{std::move(args)} {
   }
 
 protected:
-  auto append() const -> Option<location> override {
-    return args_.append;
-  }
-
   auto resolve_url(OpCtx& ctx) -> Task<failure_or<std::string>> override {
     CO_TRY(auto resolved, co_await args_.url.evaluate_string(ctx, "url"));
     auto expanded = expand_home(std::move(resolved));
@@ -53,16 +49,12 @@ protected:
     co_return std::move(expanded);
   }
 
-  auto make_filesystem(std::string const& path, diagnostic_handler&)
-    -> Task<failure_or<MakeFilesystemResult>> override {
-    // `LocalFileSystem` accepts raw filesystem paths; no URI parsing is
-    // needed. Skipping the `file://` round-trip avoids having to
-    // percent-encode characters like space, `?`, `#`, or `%` that may
-    // legitimately occur in user paths.
-    co_return MakeFilesystemResult{
-      std::make_shared<arrow::fs::LocalFileSystem>(),
-      path,
-    };
+  auto open_target(std::string const& path, diagnostic_handler&)
+    -> Task<failure_or<SinkTarget>> override {
+    co_return SinkTarget{LocalSinkTarget{
+      .path = path,
+      .append = args_.append.is_some(),
+    }};
   }
 
 private:
@@ -78,7 +70,7 @@ public:
   auto describe() const -> Description override {
     auto d = Describer<ToFileArgs, ToFileOperator<table_slice>,
                        ToFileOperator<nova::Events>>{};
-    ToArrowFsArgs::describe_to(d);
+    ToObjectStoreArgs::describe_to(d);
     d.named("append", &ToFileArgs::append);
     return d.invariant_order_filter();
   }

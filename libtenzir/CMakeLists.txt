@@ -127,6 +127,7 @@ endif ()
 # -- native cloud storage SDKs (decoupled from Arrow FS) -----------------------
 
 set(TENZIR_ENABLE_STORAGE_S3 OFF)
+set(TENZIR_ENABLE_AWS_CREDENTIALS OFF)
 set(_tenzir_aws_libraries "")
 if (ARROW_S3)
   find_package(
@@ -146,6 +147,7 @@ if (ARROW_S3)
   )
   dependency_summary("AWS SDK S3" ${AWSSDK_CORE_HEADER_FILE} "Dependencies")
   set(_tenzir_aws_libraries ${AWSSDK_LINK_LIBRARIES})
+  set(TENZIR_ENABLE_AWS_CREDENTIALS ON)
   set(TENZIR_ENABLE_STORAGE_S3 ON)
 else ()
   # AWSSDKConfig.cmake performs REQUIRED lookups even for a QUIET probe.
@@ -162,6 +164,7 @@ else ()
       set(_tenzir_aws_libraries
           aws-cpp-sdk-identity-management aws-cpp-sdk-cognito-identity
           aws-cpp-sdk-sts aws-cpp-sdk-core)
+      set(TENZIR_ENABLE_AWS_CREDENTIALS ON)
       foreach (_component IN ITEMS core cognito-identity sts
                                    identity-management)
         string(APPEND TENZIR_FIND_DEPENDENCY_LIST
@@ -400,8 +403,9 @@ list(APPEND libtenzir_builtins_sources "${libtenzir_sigma_catalog_output}")
 file(GLOB_RECURSE libtenzir_sources CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
      "${CMAKE_CURRENT_SOURCE_DIR}/include/tenzir/*.hpp")
-# Storage core and provider libraries are built as separate targets below.
-list(FILTER libtenzir_sources EXCLUDE REGEX "/src/storage/")
+# Storage core, provider, and operator-adapter libraries are built as separate
+# targets below.
+list(FILTER libtenzir_sources EXCLUDE REGEX "/src/storage(_operators)?/")
 if (NOT _tenzir_aws_libraries)
   list(FILTER libtenzir_sources EXCLUDE REGEX
        "/src/(amazon|aws_credentials)[.]cpp$")
@@ -1161,6 +1165,30 @@ target_link_libraries(
   PRIVATE libtenzir_internal)
 set(_tenzir_storage_targets libtenzir_storage)
 
+add_library(
+  libtenzir_storage_operators
+  src/storage_operators/object_store_operator.cpp
+  src/storage_operators/storage_auth.cpp
+  src/storage_operators/storage_diagnostics.cpp
+  src/storage_operators/storage_uri.cpp)
+TenzirTargetEnableTooling(libtenzir_storage_operators)
+set_target_properties(
+  libtenzir_storage_operators
+  PROPERTIES SOVERSION "${TENZIR_SOVERSION_MAJOR}.${TENZIR_SOVERSION_MINOR}"
+             OUTPUT_NAME tenzir_storage_operators
+             EXPORT_NAME storage_operators)
+add_library(tenzir::storage_operators ALIAS libtenzir_storage_operators)
+target_link_libraries(
+  libtenzir_storage_operators
+  PUBLIC libtenzir_storage
+  PRIVATE libtenzir_internal)
+target_compile_definitions(
+  libtenzir_storage_operators
+  PRIVATE
+    "TENZIR_ENABLE_AWS_CREDENTIALS=$<BOOL:${TENZIR_ENABLE_AWS_CREDENTIALS}>")
+target_link_libraries(libtenzir_builtins PUBLIC libtenzir_storage_operators)
+list(APPEND _tenzir_storage_targets libtenzir_storage_operators)
+
 if (TENZIR_ENABLE_STORAGE_S3)
   add_library(libtenzir_storage_s3 src/storage/s3.cpp)
   TenzirTargetEnableTooling(libtenzir_storage_s3)
@@ -1260,6 +1288,9 @@ set(TENZIR_FIND_DEPENDENCY_LIST
     PARENT_SCOPE)
 set(TENZIR_EXTRA_TARGETS_FILES
     "${TENZIR_EXTRA_TARGETS_FILES}"
+    PARENT_SCOPE)
+set(TENZIR_ENABLE_AWS_CREDENTIALS
+    "${TENZIR_ENABLE_AWS_CREDENTIALS}"
     PARENT_SCOPE)
 set(TENZIR_ENABLE_STORAGE_S3
     "${TENZIR_ENABLE_STORAGE_S3}"

@@ -12,15 +12,15 @@
 #include "tenzir/plugins/loki/filter.hpp"
 #include "tenzir/plugins/loki/tsdb_index.hpp"
 
+#include <tenzir/arc.hpp>
 #include <tenzir/aws_iam.hpp>
 #include <tenzir/azure_auth.hpp>
 #include <tenzir/option.hpp>
 #include <tenzir/result.hpp>
 #include <tenzir/si_literals.hpp>
+#include <tenzir/storage/object_store.hpp>
 #include <tenzir/time.hpp>
 
-#include <arrow/filesystem/filesystem.h>
-#include <arrow/util/cancel.h>
 #include <folly/CancellationToken.h>
 
 #include <atomic>
@@ -188,18 +188,27 @@ public:
     -> Result<OpenedTsdbIndex, std::string>;
 
 private:
+  auto read_object_pinned(std::string const& path, size_t max_bytes,
+                          Option<storage::Tag> if_match,
+                          folly::CancellationToken const& token) const
+    -> Result<std::vector<std::byte>, std::string>;
   ArchiveStorage(StorageBackend backend,
-                 std::shared_ptr<arrow::fs::FileSystem> fs,
-                 std::shared_ptr<arrow::StopSource> stop_source,
+                 Option<Arc<storage::ObjectStore const>> store,
                  std::shared_ptr<LocalDirHandle> local_handle,
+                 std::string bucket, std::string key_prefix,
                  std::string root_path, std::string storage_identity)
     : backend_{backend},
-      fs_{std::move(fs)},
-      stop_source_{std::move(stop_source)},
+      store_{std::move(store)},
       local_{std::move(local_handle)},
+      bucket_{std::move(bucket)},
+      key_prefix_{std::move(key_prefix)},
       root_path_{std::move(root_path)},
       storage_identity_{std::move(storage_identity)} {
   }
+
+  auto join_key(std::string_view relative) const -> std::string;
+  auto key_from_path(std::string_view path) const -> Option<std::string>;
+  auto path_from_key(std::string_view key) const -> std::string;
 
   auto discover_local(PushdownConstraints const& constraints,
                       bool include_all_periods, bool discover_deletes,
@@ -213,14 +222,30 @@ private:
     -> Result<std::vector<std::byte>, std::string>;
 
   StorageBackend backend_ = StorageBackend::local;
-  std::shared_ptr<arrow::fs::FileSystem> fs_;
-  std::shared_ptr<arrow::StopSource> stop_source_;
+  Option<Arc<storage::ObjectStore const>> store_;
   std::shared_ptr<LocalDirHandle> local_;
+  std::string bucket_;
+  std::string key_prefix_;
   std::string root_path_;
   std::string storage_identity_;
   /// Cached physical chunk-key candidate index (0..2) once observed.
   mutable std::shared_ptr<std::atomic<int>> preferred_key_style_
     = std::make_shared<std::atomic<int>>(-1);
+};
+
+/// Marks the current thread as already executing inside a blocking worker pool
+/// so `ArchiveStorage` calls synchronous `ObjectStore` operations directly
+/// instead of nesting a second blocking-pool submission.
+class ScopedBlockingWorker {
+public:
+  ScopedBlockingWorker() noexcept;
+  ~ScopedBlockingWorker() noexcept;
+
+  ScopedBlockingWorker(ScopedBlockingWorker const&) = delete;
+  auto operator=(ScopedBlockingWorker const&) -> ScopedBlockingWorker& = delete;
+
+private:
+  bool previous_ = false;
 };
 
 /// Extracts the trailing numeric period from a Loki index table name

@@ -56,6 +56,7 @@ auto ensure_sdk() -> void {
   std::call_once(guard.start_, [&guard] {
     guard.owner_ = std::jthread{[&guard] {
       auto options = Aws::SDKOptions{};
+      options.httpOptions.preservePathSeparators = true;
       Aws::InitAPI(options);
       guard.ready_.count_down();
       guard.stop_.wait();

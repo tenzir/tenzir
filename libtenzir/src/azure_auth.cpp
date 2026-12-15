@@ -30,8 +30,12 @@
 #if TENZIR_ENABLE_STORAGE_AZURE || defined(ARROW_AZURE)
 #  include <azure/core/context.hpp>
 #  include <azure/core/credentials/credentials.hpp>
+#  include <azure/identity/azure_cli_credential.hpp>
 #  include <azure/identity/client_assertion_credential.hpp>
 #  include <azure/identity/client_secret_credential.hpp>
+#  include <azure/identity/environment_credential.hpp>
+#  include <azure/identity/managed_identity_credential.hpp>
+#  include <azure/identity/workload_identity_credential.hpp>
 #endif
 
 namespace tenzir {
@@ -293,6 +297,44 @@ auto make_azure_token_credential(ResolvedAzureAuth const& auth)
       auth.tenant_id, auth.client_id, std::move(callback), options)};
 #else
   (void)auth;
+  return diagnostic::error("Azure support is not available in this build")
+    .to_error();
+#endif
+}
+
+auto make_azure_named_credential(AzureCredentialKind kind,
+                                 Option<std::string> client_id)
+  -> caf::expected<std::shared_ptr<Azure::Core::Credentials::TokenCredential>> {
+#if TENZIR_ENABLE_STORAGE_AZURE || defined(ARROW_AZURE)
+  using credential_ptr
+    = std::shared_ptr<Azure::Core::Credentials::TokenCredential>;
+  switch (kind) {
+    case AzureCredentialKind::cli:
+      return credential_ptr{
+        std::make_shared<Azure::Identity::AzureCliCredential>()};
+    case AzureCredentialKind::environment:
+      return credential_ptr{
+        std::make_shared<Azure::Identity::EnvironmentCredential>()};
+    case AzureCredentialKind::workload_identity:
+      return credential_ptr{
+        std::make_shared<Azure::Identity::WorkloadIdentityCredential>()};
+    case AzureCredentialKind::managed_identity:
+      if (client_id and not client_id->empty()) {
+        return credential_ptr{
+          std::make_shared<Azure::Identity::ManagedIdentityCredential>(
+            *client_id)};
+      }
+      return credential_ptr{
+        std::make_shared<Azure::Identity::ManagedIdentityCredential>()};
+    case AzureCredentialKind::default_:
+    case AzureCredentialKind::anonymous:
+      return diagnostic::error(
+               "expected an explicit Azure Identity credential kind")
+        .to_error();
+  }
+  TENZIR_UNREACHABLE();
+#else
+  TENZIR_UNUSED(kind, client_id);
   return diagnostic::error("Azure support is not available in this build")
     .to_error();
 #endif

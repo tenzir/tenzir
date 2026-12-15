@@ -24,6 +24,7 @@
 #include "tenzir/diagnostics.hpp"
 #include "tenzir/element_type.hpp"
 #include "tenzir/execution_node_name_guard.hpp"
+#include "tenzir/file_handle.hpp"
 #include "tenzir/ir.hpp"
 #include "tenzir/nova_flag.hpp"
 #include "tenzir/package.hpp"

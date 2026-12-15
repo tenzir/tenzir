@@ -6,115 +6,59 @@
 // SPDX-FileCopyrightText: (c) 2025 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-#include <tenzir/argument_parser2.hpp>
-#include <tenzir/arrow_fs.hpp>
-#include <tenzir/async/blocking_executor.hpp>
+#include <tenzir/object_store_operator.hpp>
 #include <tenzir/operator_plugin.hpp>
-#include <tenzir/pipeline.hpp>
 #include <tenzir/plugin/register.hpp>
-#include <tenzir/scope_linked.hpp>
-#include <tenzir/tql2/plugin.hpp>
-
-#include <arrow/filesystem/gcsfs.h>
-#include <arrow/util/uri.h>
-#include <caf/actor_from_state.hpp>
-#include <google/cloud/credentials.h>
-#include <google/cloud/storage/client.h>
-#include <google/cloud/storage/options.h>
-
-#include <memory>
+#include <tenzir/storage/gcs.hpp>
+#include <tenzir/storage_auth.hpp>
+#include <tenzir/storage_diagnostics.hpp>
+#include <tenzir/storage_uri.hpp>
 
 namespace tenzir::plugins::gcs {
 namespace {
 
-struct FromGoogleCloudStorageArgs : FromArrowFsArgs {
-  bool anonymous = false;
-};
+struct FromGoogleCloudStorageArgs : FromObjectStoreArgs, GcsAuthArgs {};
 
 template <class Output>
 class FromGoogleCloudStorageOperator final
-  : public FromArrowFsOperator<Output> {
+  : public FromObjectStoreOperator<Output> {
 public:
   explicit FromGoogleCloudStorageOperator(FromGoogleCloudStorageArgs args)
-    : FromArrowFsOperator<Output>{static_cast<FromArrowFsArgs&>(args)},
+    : FromObjectStoreOperator<Output>{static_cast<FromObjectStoreArgs&>(args)},
       args_{std::move(args)} {
   }
 
 protected:
-  auto resolve_url(OpCtx& ctx) -> Task<failure_or<arrow::util::Uri>> override {
+  auto open_target(OpCtx& ctx) -> Task<failure_or<SourceTarget>> override {
     CO_TRY(auto url, co_await args_.url.evaluate_string(ctx, "url"));
-    co_return parse_uri(std::move(url), "gs://", args_.url.get_location(),
-                        ctx.dh());
-  }
-
-  auto make_filesystem(arrow::util::Uri const& uri, diagnostic_handler& dh)
-    -> Task<failure_or<MakeFilesystemResult>> override {
-    auto path = std::string{};
-    auto opts_result = arrow::fs::GcsOptions::FromUri(uri, &path);
-    if (not opts_result.ok()) {
-      diagnostic::error("failed to create GCS options from URI")
-        .primary(args_.url)
-        .note(opts_result.status().ToStringWithoutContextLines())
-        .emit(dh);
+    auto parsed = parse_gcs_uri(url, /*prepend_scheme=*/true);
+    if (parsed.is_err()) {
+      diagnostic::error("failed to parse GCS URI")
+        .note("{}", parsed.unwrap_err())
+        .emit(ctx.dh());
       co_return failure::promise();
     }
-    auto opts = opts_result.MoveValueUnsafe();
-    if (args_.anonymous) {
-      opts.credentials = arrow::fs::GcsOptions::Anonymous().credentials;
-    }
-    auto fs_result = arrow::fs::GcsFileSystem::Make(opts);
-    if (not fs_result.ok()) {
-      diagnostic::error("failed to create GCS filesystem")
-        .primary(args_.url)
-        .note(fs_result.status().ToStringWithoutContextLines())
-        .emit(dh);
+    auto uri = std::move(parsed).unwrap();
+    emit_storage_uri_warnings(uri.warnings, ctx.dh());
+    apply_gcs_auth(uri, args_.anonymous);
+    auto retry = make_gcs_retry_policy(uri);
+    auto client = storage::GcsClient::make(std::move(uri.config));
+    if (client.is_err()) {
+      emit_storage_error("failed to create GCS client", client.unwrap_err(),
+                         ctx.dh());
       co_return failure::promise();
     }
-    auto gc_opts = google::cloud::Options{};
-    if (not opts.endpoint_override.empty()) {
-      gc_opts.set<google::cloud::storage::RestEndpointOption>(
-        opts.scheme + "://" + opts.endpoint_override);
-    }
-    if (opts.credentials.anonymous()) {
-      gc_opts.set<google::cloud::UnifiedCredentialsOption>(
-        google::cloud::MakeInsecureCredentials());
-    } else if (not opts.credentials.json_credentials().empty()) {
-      gc_opts.set<google::cloud::UnifiedCredentialsOption>(
-        google::cloud::MakeServiceAccountCredentials(
-          opts.credentials.json_credentials()));
-    } else if (not opts.credentials.access_token().empty()) {
-      gc_opts.set<google::cloud::UnifiedCredentialsOption>(
-        google::cloud::MakeAccessTokenCredentials(
-          opts.credentials.access_token(),
-          time_point_cast<std::chrono::system_clock::duration>(
-            opts.credentials.expiration())));
-    }
-    client_.emplace(std::move(gc_opts));
-    co_return MakeFilesystemResult{
-      fs_result.MoveValueUnsafe(),
-      std::move(path),
-    };
-  }
-
-  auto remove_file(std::string const& path, diagnostic_handler& dh) const
-    -> Task<void> override {
-    TENZIR_ASSERT(client_);
-    auto [bucket, key] = split_at_first_slash(path);
-    auto gc_status
-      = co_await spawn_blocking([client = *client_, bucket, key] mutable {
-          return client.DeleteObject(bucket, key);
-        });
-    if (not gc_status.ok()) {
-      diagnostic::warning("failed to delete `{}`", path)
-        .primary(args_.url)
-        .note("{}", gc_status.message())
-        .emit(dh);
-    }
+    auto path = uri.path();
+    co_return SourceTarget{CloudSourceTarget{
+      .client = std::move(client).unwrap(),
+      .bucket = std::move(uri.bucket),
+      .path = std::move(path),
+      .retry = retry,
+    }};
   }
 
 private:
   FromGoogleCloudStorageArgs args_;
-  Option<google::cloud::storage::Client> client_;
 };
 
 class FromGoogleCloudStoragePlugin final : public OperatorPlugin {
@@ -127,43 +71,11 @@ public:
     auto d = Describer<FromGoogleCloudStorageArgs,
                        FromGoogleCloudStorageOperator<table_slice>,
                        FromGoogleCloudStorageOperator<nova::Events>>{};
-    d.named("anonymous", &FromGoogleCloudStorageArgs::anonymous);
-    auto pipe_arg = FromArrowFsArgs::describe_to(d);
-    // Instances split the discovered files among themselves by path. We cannot
-    // restrict this to globbing URLs because `url` is a secret that is only
-    // resolved at runtime; instances that end up without files simply finish
-    // immediately.
+    GcsAuthArgs::describe_to(d);
+    auto pipe_arg = FromObjectStoreArgs::describe_to(d);
     d.parallelizable();
-    // The byte subpipeline determines whether this source emits Arrow or Nova.
-    d.spawner(
-      [pipe_arg]<class Input>(DescribeCtx& ctx)
-        -> failure_or<Option<SpawnWith<FromGoogleCloudStorageArgs, Input>>> {
-        if constexpr (not std::same_as<Input, void>) {
-          return {};
-        } else {
-          TRY(auto pipe, ctx.get(pipe_arg));
-          TRY(auto output, pipe.inner.infer_type(tag_v<chunk_ptr>, ctx));
-          return match(
-            output,
-            [](tag<nova::Events>)
-              -> Option<SpawnWith<FromGoogleCloudStorageArgs, Input>> {
-              return SpawnWith<FromGoogleCloudStorageArgs, void>{
-                [](FromGoogleCloudStorageArgs args)
-                  -> Box<Operator<void, nova::Events>> {
-                  return FromGoogleCloudStorageOperator<nova::Events>{
-                    std::move(args)};
-                }};
-            },
-            [](auto) -> Option<SpawnWith<FromGoogleCloudStorageArgs, Input>> {
-              return SpawnWith<FromGoogleCloudStorageArgs, void>{
-                [](FromGoogleCloudStorageArgs args)
-                  -> Box<Operator<void, table_slice>> {
-                  return FromGoogleCloudStorageOperator<table_slice>{
-                    std::move(args)};
-                }};
-            });
-        }
-      });
+    FromObjectStoreArgs::register_spawner<FromGoogleCloudStorageOperator>(
+      d, pipe_arg);
     return d.without_optimize();
   }
 };

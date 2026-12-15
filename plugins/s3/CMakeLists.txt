@@ -5,22 +5,16 @@ project(
   DESCRIPTION "S3 plugin for Tenzir"
   LANGUAGES CXX)
 
-find_package(Arrow QUIET REQUIRED CONFIG)
-if (NOT ARROW_S3)
-  message(
-    WARNING
-      "Disabling S3 plugin because the ARROW_S3 flag is not found/enabled. You probably need to enable ARROW_S3 when installing Apache Arrow."
-  )
-  return()
-endif ()
-
 include(CTest)
 
 find_package(Tenzir REQUIRED)
-find_package(
-  AWSSDK
-  COMPONENTS s3 sts
-  REQUIRED CONFIG)
+if (NOT TENZIR_ENABLE_STORAGE_S3)
+  message(
+    WARNING
+      "Disabling S3 plugin because tenzir::storage_s3 is not enabled in this build."
+  )
+  return()
+endif ()
 
 TenzirRegisterPlugin(
   TARGET s3
@@ -28,13 +22,4 @@ TenzirRegisterPlugin(
   INCLUDE_DIRECTORIES include
   BUILTINS GLOB "${CMAKE_CURRENT_SOURCE_DIR}/builtins/*.cpp")
 
-target_link_libraries(s3 PUBLIC ${AWSSDK_LINK_LIBRARIES})
-
-if (ARROW_VERSION VERSION_GREATER_EQUAL "26.0.0")
-  find_package(ArrowS3 REQUIRED CONFIG)
-  if (BUILD_SHARED_LIBS)
-    target_link_libraries(s3 PUBLIC ArrowS3::arrow_s3_shared)
-  else ()
-    target_link_libraries(s3 PUBLIC ArrowS3::arrow_s3_static)
-  endif ()
-endif ()
+target_link_libraries(s3 PUBLIC tenzir::storage_operators tenzir::storage_s3)

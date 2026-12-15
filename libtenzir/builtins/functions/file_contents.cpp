@@ -6,17 +6,21 @@
 // SPDX-FileCopyrightText: (c) 2025 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+#include <tenzir/detail/narrow.hpp>
+#include <tenzir/detail/scope_guard.hpp>
 #include <tenzir/nova/function_plugin.hpp>
 #include <tenzir/plugin/register.hpp>
 #include <tenzir/series_builder.hpp>
 #include <tenzir/tql2/plugin.hpp>
 
-#include <arrow/filesystem/filesystem.h>
-#include <arrow/filesystem/localfs.h>
-#include <arrow/filesystem/type_fwd.h>
 #include <arrow/util/utf8.h>
+#include <sys/stat.h>
 
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
 #include <filesystem>
+#include <unistd.h>
 
 namespace tenzir::plugins::file_contents {
 
@@ -28,28 +32,47 @@ auto read_contents(located<std::string> const& path, bool binary,
     diagnostic::error("`path` must not be empty").primary(path).emit(dh);
     return failure::promise();
   }
-  const auto fpath = std::filesystem::path(path.inner);
+  auto const fpath = std::filesystem::path(path.inner);
   if (fpath.is_relative()) {
     diagnostic::error("`path` must be an absolute path").primary(path).emit(dh);
     return failure::promise();
   }
-  auto fs = arrow::fs::LocalFileSystem{};
-  const auto info = fs.GetFileInfo(path.inner);
-  if (not info.ok()) {
-    diagnostic::error("could not get file info for `{}`: {}", path.inner,
-                      info.status().message())
+  // Open with `O_NONBLOCK` so opening a FIFO with no writer does not block
+  // before `fstat()` rejects non-regular files.
+  auto const fd = ::open(path.inner.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0) {
+    if (errno == ENOENT) {
+      diagnostic::error("could not get size of file `{}`", path.inner)
+        .primary(path)
+        .hint("check if the file exists")
+        .emit(dh);
+      return failure::promise();
+    }
+    diagnostic::error("could not open input file stream for `{}`: {}",
+                      path.inner, std::strerror(errno))
       .primary(path)
       .emit(dh);
     return failure::promise();
   }
-  const auto size = info->size();
-  if (size < 0) {
+  auto close_fd = detail::scope_guard{[fd]() noexcept {
+    ::close(fd);
+  }};
+  struct stat st{};
+  if (::fstat(fd, &st) != 0) {
+    diagnostic::error("could not get file info for `{}`: {}", path.inner,
+                      std::strerror(errno))
+      .primary(path)
+      .emit(dh);
+    return failure::promise();
+  }
+  if (not S_ISREG(st.st_mode)) {
     diagnostic::error("could not get size of file `{}`", path.inner)
       .primary(path)
       .hint("check if the file exists")
       .emit(dh);
     return failure::promise();
   }
+  auto const size = int64_t{st.st_size};
   if (size == 0) {
     diagnostic::error("cannot read file `{}` of size 0", path.inner)
       .primary(path)
@@ -64,27 +87,30 @@ auto read_contents(located<std::string> const& path, bool binary,
       .emit(dh);
     return failure::promise();
   }
-  auto ifs = fs.OpenInputStream(path.inner);
-  if (not ifs.ok()) {
-    diagnostic::error("could not open input file stream for `{}`: {}",
-                      path.inner, ifs.status().message())
-      .primary(path)
-      .emit(dh);
-    return failure::promise();
-  }
   auto content = blob{};
-  content.resize(size);
-  const auto result
-    = ifs.ValueUnsafe()->Read(size, reinterpret_cast<void*>(content.data()));
-  if (not result.ok()) {
-    diagnostic::error("could not read input file stream for `{}`: {}",
-                      path.inner, result.status().message())
-      .primary(path)
-      .emit(dh);
-    return failure::promise();
+  content.resize(detail::narrow<size_t>(size));
+  auto offset = size_t{0};
+  while (offset < content.size()) {
+    auto const n = ::read(fd, content.data() + offset, content.size() - offset);
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      diagnostic::error("could not read input file stream for `{}`: {}",
+                        path.inner, std::strerror(errno))
+        .primary(path)
+        .emit(dh);
+      return failure::promise();
+    }
+    if (n == 0) {
+      content.resize(offset);
+      break;
+    }
+    offset += static_cast<size_t>(n);
   }
-  const auto valid_utf8 = arrow::util::ValidateUTF8(
-    reinterpret_cast<const uint8_t*>(content.data()), size);
+  auto const valid_utf8 = arrow::util::ValidateUTF8(
+    reinterpret_cast<uint8_t const*>(content.data()),
+    detail::narrow<int64_t>(content.size()));
   if (not binary and not valid_utf8) {
     diagnostic::error("file '{}' holds invalid UTF-8", path.inner)
       .primary(path)
@@ -158,8 +184,8 @@ struct file_contents final : public nova::FunctionPlugin {
         return b.finish_assert_one_array();
       }
       auto b = series_builder{type{string_type{}}};
-      const auto view = std::string_view{
-        reinterpret_cast<const char*>(content.data()), content.size()};
+      auto const view = std::string_view{
+        reinterpret_cast<char const*>(content.data()), content.size()};
       for (auto i = int64_t{0}; i < eval.length(); ++i) {
         b.data(view);
       }

@@ -30,7 +30,6 @@
 #include <tenzir/tql2/resolve.hpp>
 #include <tenzir/tql2/set.hpp>
 
-#include <arrow/filesystem/api.h>
 #include <arrow/util/future.h>
 #include <arrow/util/uri.h>
 #include <caf/actor_from_state.hpp>

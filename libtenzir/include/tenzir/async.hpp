@@ -45,13 +45,14 @@
 
 #pragma once
 
+#include "tenzir/fwd.hpp"
+
 #include "tenzir/actors.hpp"
 #include "tenzir/any.hpp"
 #include "tenzir/async/fwd.hpp"
 #include "tenzir/async/push_pull.hpp"
 #include "tenzir/async/scope.hpp"
 #include "tenzir/element_type.hpp"
-#include "tenzir/file_handle.hpp"
 #include "tenzir/hash/hash.hpp"
 #include "tenzir/ir.hpp"
 #include "tenzir/nova/events.hpp"
@@ -482,6 +483,29 @@ public:
 
   auto is_loading() const -> bool {
     return is<Ref<caf::binary_deserializer>>(f_);
+  }
+
+  /// Serializes `version` when saving, or attempts to read a trailing version
+  /// field when loading. On legacy snapshots that end before `name`, clears
+  /// the end-of-stream error and returns `false` so callers can decode
+  /// versioned extensions after legacy positional fields without breaking
+  /// existing binary checkpoints.
+  auto trailing_version(std::string_view name, uint32_t& version) -> bool {
+    return match(
+      f_,
+      [&](Ref<caf::binary_serializer>& f) -> bool {
+        auto ok = f->field(name, version)(*f);
+        TENZIR_ASSERT(ok);
+        return true;
+      },
+      [&](Ref<caf::binary_deserializer>& f) -> bool {
+        if (f->field(name, version)(*f)) {
+          return true;
+        }
+        TENZIR_ASSERT(f->get_error() == caf::sec::end_of_stream);
+        f->set_error(caf::error{});
+        return false;
+      });
   }
 
   template <class T>

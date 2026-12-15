@@ -52,8 +52,9 @@ target_include_directories(
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${PROJECT_SOURCE_DIR}/libtenzir/builtins/operators/from_mysql/include")
 target_link_libraries(
-  tenzir-unit-test PRIVATE tenzir::test tenzir::libtenzir tenzir::storage
-                           tenzir::internal ${CMAKE_THREAD_LIBS_INIT})
+  tenzir-unit-test
+  PRIVATE tenzir::test tenzir::libtenzir tenzir::storage
+          tenzir::storage_operators tenzir::internal ${CMAKE_THREAD_LIBS_INIT})
 if (TARGET tenzir::storage_s3)
   target_link_libraries(tenzir-unit-test PRIVATE tenzir::storage_s3)
 endif ()

@@ -1,7 +1,2 @@
 warning: `{uuid}` placeholder does not appear in the object path and will not be expanded
- --> tests/operators/to_s3/uuid_in_query_warning/01_write.tql:4:7
-  |
-4 | to_s3 $url + "&scheme=http&allow_bucket_creation=true&tls_ca_file_path={uuid}",
-  |       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-  |
   = note: `{uuid}` must be in the URL's path portion for rotation to produce unique files

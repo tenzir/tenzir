@@ -13,32 +13,30 @@
 #include <tenzir/hash/hash.hpp>
 #include <tenzir/hash/sha.hpp>
 #include <tenzir/proxy_settings.hpp>
+#include <tenzir/storage/async_object_store.hpp>
+#include <tenzir/storage/detail/retry.hpp>
+#include <tenzir/storage/error.hpp>
+#include <tenzir/storage/retry.hpp>
+#include <tenzir/storage/types.hpp>
+#include <tenzir/storage_auth.hpp>
+#include <tenzir/storage_uri.hpp>
 
-#include <arrow/buffer.h>
-#include <arrow/filesystem/localfs.h>
-#include <arrow/io/interfaces.h>
-#include <arrow/util/cancel.h>
-#include <arrow/util/future.h>
-#include <arrow/util/iterator.h>
-#include <arrow/util/key_value_metadata.h>
-#include <arrow/util/thread_pool.h>
-#include <arrow/util/uri.h>
+#include <boost/url/parse.hpp>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
+#include <folly/coro/BlockingWait.h>
+#include <folly/executors/GlobalExecutor.h>
 
 #ifdef TENZIR_LOKI_S3
-#  include <tenzir/aws_credentials.hpp>
-#  include <tenzir/aws_sdk.hpp>
-
-#  include <arrow/filesystem/s3fs.h>
+#  include <tenzir/storage/s3.hpp>
 #endif
 
 #ifdef TENZIR_LOKI_GCS
-#  include <arrow/filesystem/gcsfs.h>
+#  include <tenzir/storage/gcs.hpp>
 #endif
 
 #ifdef TENZIR_LOKI_AZURE
-#  include <arrow/filesystem/azurefs.h>
+#  include <tenzir/storage/azure.hpp>
 #endif
 
 #include <sys/stat.h>
@@ -53,18 +51,21 @@
 #include <poll.h>
 #include <random>
 #include <unistd.h>
+#include <unordered_set>
 #include <utility>
 
 namespace tenzir::plugins::loki {
 
 namespace {
 
+thread_local bool in_blocking_worker = false;
+
 constexpr auto default_period_ms = int64_t{86'400'000};
 constexpr auto read_chunk_bytes = size_t{256_Ki};
 constexpr auto poll_interval_ms = int{20};
-constexpr auto default_s3_connect_timeout_s = double{10.0};
-constexpr auto default_s3_request_timeout_s = double{30.0};
-constexpr auto default_gcs_retry_limit_s = double{30.0};
+constexpr auto default_s3_connect_timeout = std::chrono::seconds{10};
+constexpr auto default_s3_request_timeout = std::chrono::seconds{30};
+constexpr auto default_gcs_stall_timeout = std::chrono::seconds{30};
 
 class UniqueFd {
 public:
@@ -192,12 +193,12 @@ auto is_legacy_boltdb_filename(std::string_view name) -> bool {
   return name.ends_with(".db") or name.ends_with(".db.gz");
 }
 
-auto to_mtime_ns(arrow::fs::FileInfo const& info) -> int64_t {
-  if (info.mtime() == arrow::fs::kNoTime) {
+auto to_mtime_ns(Option<time> last_modified) -> int64_t {
+  if (not last_modified) {
     return 0;
   }
   auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-              info.mtime().time_since_epoch())
+              last_modified->time_since_epoch())
               .count();
   return ns > 0 ? ns : 0;
 }
@@ -244,64 +245,47 @@ auto sanitize_url(std::string_view url) -> std::string {
   return fmt::format("{}://{}{}", scheme, authority, path);
 }
 
-auto is_not_found_status(arrow::Status const& st) -> bool {
-  if (st.IsKeyError()) {
-    return true;
-  }
-  auto msg = st.message();
-  return msg.find("No such file") != std::string::npos
-         or msg.find("does not exist") != std::string::npos
-         or msg.find("NotFound") != std::string::npos
-         or msg.find("NoSuchKey") != std::string::npos
-         or msg.find("BlobNotFound") != std::string::npos
-         or msg.find("404") != std::string::npos;
-}
-
-/// Maps an Arrow / storage SDK `Status` to a static, non-echoing diagnostic
+/// Maps a `tenzir::storage::Error` to a static, non-echoing diagnostic
 /// category so query strings, credentials, or invalid URI option values can
 /// never leak into stderr.
-auto categorize_arrow_status(arrow::Status const& st) -> std::string_view {
-  if (st.IsCancelled()) {
-    return "cancelled";
-  }
-  if (is_not_found_status(st)) {
-    return "object or path not found";
-  }
-  auto const& msg = st.message();
-  if (msg.find("AccessDenied") != std::string::npos
-      or msg.find("Forbidden") != std::string::npos
-      or msg.find("403") != std::string::npos
-      or msg.find("Permission denied") != std::string::npos) {
-    return "access denied";
-  }
-  if (msg.find("Unauthorized") != std::string::npos
-      or msg.find("InvalidAccessKeyId") != std::string::npos
-      or msg.find("SignatureDoesNotMatch") != std::string::npos
-      or msg.find("AuthenticationFailed") != std::string::npos
-      or msg.find("401") != std::string::npos) {
-    return "authentication failed";
-  }
-  if (msg.find("timed out") != std::string::npos
-      or msg.find("Timeout") != std::string::npos
-      or msg.find("TIMEOUT") != std::string::npos) {
-    return "request timed out";
-  }
-  if (msg.find("Could not resolve") != std::string::npos
-      or msg.find("Connection refused") != std::string::npos
-      or msg.find("Unable to connect") != std::string::npos
-      or msg.find("Couldn't connect") != std::string::npos) {
-    return "connection failed";
-  }
-  if (st.IsInvalid()) {
-    return "invalid storage configuration or request";
-  }
-  if (st.IsOutOfMemory() or st.IsCapacityError()) {
-    return "memory limit exceeded";
-  }
-  if (st.IsIOError()) {
-    return "storage I/O error";
+auto categorize_storage_error(storage::Error const& err) -> std::string_view {
+  switch (err.kind) {
+    case storage::ErrorKind::cancelled:
+      return "cancelled";
+    case storage::ErrorKind::not_found:
+    case storage::ErrorKind::bucket_not_found:
+      return "object or path not found";
+    case storage::ErrorKind::forbidden:
+      return "access denied";
+    case storage::ErrorKind::unauthenticated:
+      return "authentication failed";
+    case storage::ErrorKind::timeout:
+      return "request timed out";
+    case storage::ErrorKind::transport:
+    case storage::ErrorKind::unavailable:
+    case storage::ErrorKind::rate_limited:
+      return "connection failed";
+    case storage::ErrorKind::limit_exceeded:
+      return "memory limit exceeded";
+    case storage::ErrorKind::invalid_argument:
+    case storage::ErrorKind::unsupported:
+      return "invalid storage configuration or request";
+    case storage::ErrorKind::not_modified:
+    case storage::ErrorKind::already_exists:
+    case storage::ErrorKind::precondition_failed:
+    case storage::ErrorKind::corrupt:
+    case storage::ErrorKind::backend:
+      return "storage backend error";
   }
   return "storage backend error";
+}
+
+auto string_to_bytes(std::string const& input) -> std::vector<std::byte> {
+  auto out = std::vector<std::byte>(input.size());
+  if (not input.empty()) {
+    std::memcpy(out.data(), input.data(), input.size());
+  }
+  return out;
 }
 
 /// Component-wise containment check: true iff `child` equals `parent` or lies
@@ -394,130 +378,169 @@ auto dir_fds_overlap(int archive_root_fd, Option<DevIno> single_file_id,
   return false;
 }
 
-template <class T>
-auto wait_arrow_future_raw(arrow::Future<T> fut,
-                           folly::CancellationToken const& token)
-  -> arrow::Result<T> {
-  while (not fut.Wait(0.02)) {
-    if (token.isCancellationRequested()) {
-      return arrow::Status::Cancelled("cancelled");
-    }
-  }
-  if (token.isCancellationRequested()) {
-    return arrow::Status::Cancelled("cancelled");
-  }
-  return fut.MoveResult();
-}
-
-template <class T>
-auto wait_arrow_future(arrow::Future<T> fut,
-                       folly::CancellationToken const& token)
-  -> Result<T, std::string> {
-  auto res = wait_arrow_future_raw(std::move(fut), token);
-  if (not res.ok()) {
-    if (res.status().IsCancelled() or token.isCancellationRequested()) {
-      return Err{std::string{"cancelled"}};
-    }
-    return Err{std::string{categorize_arrow_status(res.status())}};
-  }
-  return res.MoveValueUnsafe();
-}
-
-auto read_arrow_stream_cancellable(
-  arrow::fs::FileSystem& fs, std::shared_ptr<arrow::io::InputStream> stream,
-  std::string_view label, size_t max_bytes,
-  folly::CancellationToken const& token)
-  -> Result<std::vector<std::byte>, std::string> {
-  auto* executor = fs.io_context().executor();
-  if (executor == nullptr) {
-    executor = arrow::io::default_io_context().executor();
-  }
-  auto stop_token = fs.io_context().stop_token();
-  auto out = std::vector<std::byte>{};
-  while (true) {
-    if (token.isCancellationRequested()) {
-      return Err{std::string{"cancelled"}};
-    }
-    auto submit_res = executor->Submit(
-      stop_token, [stream]() -> arrow::Result<std::shared_ptr<arrow::Buffer>> {
-        return stream->Read(static_cast<int64_t>(read_chunk_bytes));
-      });
-    if (not submit_res.ok()) {
-      if (submit_res.status().IsCancelled()
-          or token.isCancellationRequested()) {
-        return Err{std::string{"cancelled"}};
-      }
-      return Err{fmt::format("failed to read `{}` ({})", label,
-                             categorize_arrow_status(submit_res.status()))};
-    }
-    auto buf_res = wait_arrow_future_raw(submit_res.MoveValueUnsafe(), token);
-    if (not buf_res.ok()) {
-      if (buf_res.status().IsCancelled() or token.isCancellationRequested()) {
-        return Err{std::string{"cancelled"}};
-      }
-      return Err{fmt::format("failed to read `{}` ({})", label,
-                             categorize_arrow_status(buf_res.status()))};
-    }
-    auto buf = buf_res.MoveValueUnsafe();
-    if (not buf or buf->size() == 0) {
-      break;
-    }
-    auto n = detail::narrow<size_t>(buf->size());
-    if (n > max_bytes - out.size()) {
-      return Err{fmt::format("object `{}` exceeds maximum size of {} bytes",
-                             label, max_bytes)};
-    }
-    auto old_size = out.size();
-    out.resize(old_size + n);
-    std::memcpy(out.data() + old_size, buf->data(), n);
-  }
-  return out;
-}
-
-struct ArrowListing {
-  arrow::fs::FileInfoVector entries;
+struct StoreListing {
+  std::vector<storage::ObjectInfo> objects;
+  std::vector<std::string> common_prefixes;
   size_t bytes = 0;
 };
 
-struct ArrowListErr {
+struct StoreListErr {
   std::string message;
   bool limit_exceeded = false;
+  bool not_found = false;
 };
 
-auto list_arrow_selector(arrow::fs::FileSystem& fs,
-                         arrow::fs::FileSelector const& sel,
-                         folly::CancellationToken const& token,
-                         size_t max_entries = default_max_dir_entries,
-                         size_t max_bytes = default_max_listing_bytes)
-  -> Result<ArrowListing, ArrowListErr> {
-  if (token.isCancellationRequested()) {
-    return Err{ArrowListErr{.message = std::string{"cancelled"}}};
+auto head_cancellable(Arc<storage::ObjectStore const> const& store,
+                      std::string key, folly::CancellationToken const& token)
+  -> Result<storage::ObjectInfo, storage::Error> {
+  if (not token.canBeCancelled() or in_blocking_worker) {
+    return storage::detail::retry_sync(
+      storage::RetryPolicy::standard(),
+      storage::CallOptions{.cancel_token = token}, /*allow_retry=*/true,
+      [&](storage::CallOptions const& opts) {
+        return store->head(key, opts);
+      });
   }
-  auto gen = fs.GetFileInfoGenerator(sel);
-  auto listing = ArrowListing{};
+  auto async = storage::AsyncObjectStore{store};
+  return folly::coro::blockingWait(folly::coro::co_withExecutor(
+    folly::getGlobalCPUExecutor(),
+    async.head(std::move(key), storage::CallOptions{.cancel_token = token})));
+}
+
+auto get_cancellable(Arc<storage::ObjectStore const> const& store,
+                     std::string key, storage::GetOptions get_opts,
+                     folly::CancellationToken const& token)
+  -> Result<storage::ObjectData, storage::Error> {
+  if (not token.canBeCancelled() or in_blocking_worker) {
+    return storage::detail::retry_sync(
+      storage::RetryPolicy::standard(),
+      storage::CallOptions{.cancel_token = token}, /*allow_retry=*/true,
+      [&](storage::CallOptions const& opts) {
+        return store->get(key, get_opts, opts);
+      });
+  }
+  auto async = storage::AsyncObjectStore{store};
+  return folly::coro::blockingWait(folly::coro::co_withExecutor(
+    folly::getGlobalCPUExecutor(),
+    async.get(std::move(key), std::move(get_opts),
+              storage::CallOptions{.cancel_token = token})));
+}
+
+auto list_cancellable(Arc<storage::ObjectStore const> const& store,
+                      storage::ListOptions list_opts,
+                      folly::CancellationToken const& token)
+  -> Result<storage::ListPage, storage::Error> {
+  if (not token.canBeCancelled() or in_blocking_worker) {
+    return storage::detail::retry_sync(
+      storage::RetryPolicy::standard(),
+      storage::CallOptions{.cancel_token = token}, /*allow_retry=*/true,
+      [&](storage::CallOptions const& opts) {
+        return store->list(list_opts, opts);
+      });
+  }
+  auto async = storage::AsyncObjectStore{store};
+  return folly::coro::blockingWait(folly::coro::co_withExecutor(
+    folly::getGlobalCPUExecutor(),
+    async.list(std::move(list_opts),
+               storage::CallOptions{.cancel_token = token})));
+}
+
+/// Checks whether at least one non-placeholder object or common prefix exists
+/// beneath `prefix`, paging across pages that only contained filtered folder
+/// markers / HNS stubs and guarding against repeated continuation tokens.
+auto prefix_has_any_entry(Arc<storage::ObjectStore const> const& store,
+                          std::string prefix,
+                          folly::CancellationToken const& token)
+  -> Result<bool, storage::Error> {
+  auto page_token = Option<std::string>{None{}};
+  auto seen_tokens = std::unordered_set<std::string>{};
+  while (true) {
+    auto page = list_cancellable(store,
+                                 storage::ListOptions{
+                                   .prefix = prefix,
+                                   .delimiter = std::string{"/"},
+                                   .max_keys = uint32_t{16},
+                                   .page_token = page_token,
+                                 },
+                                 token);
+    if (page.is_err()) {
+      return Err{std::move(page).unwrap_err()};
+    }
+    auto unwrapped = std::move(page).unwrap();
+    if (not unwrapped.objects.empty()
+        or not unwrapped.common_prefixes.empty()) {
+      return true;
+    }
+    if (not unwrapped.next_page_token or unwrapped.next_page_token->empty()) {
+      return false;
+    }
+    if (not seen_tokens.insert(*unwrapped.next_page_token).second) {
+      return Err{storage::Error{
+        .kind = storage::ErrorKind::backend,
+        .provider = store->provider(),
+        .op = storage::Op::list,
+        .location = store->describe(prefix),
+        .detail = "object listing returned repeated pagination token",
+      }};
+    }
+    page_token = std::move(unwrapped.next_page_token);
+  }
+}
+
+auto list_store_prefix(Arc<storage::ObjectStore const> const& store,
+                       std::string prefix, Option<std::string> delimiter,
+                       folly::CancellationToken const& token,
+                       size_t max_entries = default_max_dir_entries,
+                       size_t max_bytes = default_max_listing_bytes)
+  -> Result<StoreListing, StoreListErr> {
+  if (token.isCancellationRequested()) {
+    return Err{StoreListErr{.message = std::string{"cancelled"}}};
+  }
+  auto listing = StoreListing{};
+  auto page_token = Option<std::string>{None{}};
+  auto seen_tokens = std::unordered_set<std::string>{};
   while (true) {
     if (token.isCancellationRequested()) {
-      return Err{ArrowListErr{.message = std::string{"cancelled"}}};
+      return Err{StoreListErr{.message = std::string{"cancelled"}}};
     }
-    auto batch_res = wait_arrow_future(gen(), token);
-    if (not batch_res) {
-      return Err{ArrowListErr{.message = std::move(batch_res).unwrap_err()}};
+    auto page_res = list_cancellable(store,
+                                     storage::ListOptions{
+                                       .prefix = prefix,
+                                       .delimiter = delimiter,
+                                       .page_token = page_token,
+                                     },
+                                     token);
+    if (page_res.is_err()) {
+      auto const& err = page_res.unwrap_err();
+      if (err.kind == storage::ErrorKind::cancelled
+          or token.isCancellationRequested()) {
+        return Err{StoreListErr{.message = std::string{"cancelled"}}};
+      }
+      return Err{StoreListErr{
+        .message = std::string{categorize_storage_error(err)},
+        .not_found = err.kind == storage::ErrorKind::not_found
+                     or err.kind == storage::ErrorKind::bucket_not_found,
+      }};
     }
-    auto batch = std::move(batch_res).unwrap();
-    if (arrow::IsIterationEnd(batch)) {
-      break;
-    }
-    if (batch.size() > max_entries - listing.entries.size()) {
-      return Err{ArrowListErr{
+    auto page = std::move(page_res).unwrap();
+    auto const total_now
+      = listing.objects.size() + listing.common_prefixes.size();
+    auto const page_count = page.objects.size() + page.common_prefixes.size();
+    if (page_count > max_entries - total_now) {
+      return Err{StoreListErr{
         .message = fmt::format(
           "object listing exceeded maximum limit of {} entries", max_entries),
         .limit_exceeded = true,
       }};
     }
-    for (auto const& info : batch) {
-      auto cost = checked_add(sizeof(arrow::fs::FileInfo), info.path().size());
+    for (auto const& obj : page.objects) {
+      auto cost = checked_sum(std::array<size_t, 3>{
+        sizeof(storage::ObjectInfo),
+        obj.key.size(),
+        obj.tag ? obj.tag->value().size() : size_t{0},
+      });
       if (not cost or *cost > max_bytes - listing.bytes) {
-        return Err{ArrowListErr{
+        return Err{StoreListErr{
           .message = fmt::format("object listing exceeded maximum memory "
                                  "budget of {} bytes",
                                  max_bytes),
@@ -526,9 +549,35 @@ auto list_arrow_selector(arrow::fs::FileSystem& fs,
       }
       listing.bytes += *cost;
     }
-    listing.entries.insert(listing.entries.end(),
-                           std::make_move_iterator(batch.begin()),
-                           std::make_move_iterator(batch.end()));
+    for (auto const& cp : page.common_prefixes) {
+      auto cost = checked_add(sizeof(std::string), cp.size());
+      if (not cost or *cost > max_bytes - listing.bytes) {
+        return Err{StoreListErr{
+          .message = fmt::format("object listing exceeded maximum memory "
+                                 "budget of {} bytes",
+                                 max_bytes),
+          .limit_exceeded = true,
+        }};
+      }
+      listing.bytes += *cost;
+    }
+    listing.objects.insert(listing.objects.end(),
+                           std::make_move_iterator(page.objects.begin()),
+                           std::make_move_iterator(page.objects.end()));
+    listing.common_prefixes.insert(
+      listing.common_prefixes.end(),
+      std::make_move_iterator(page.common_prefixes.begin()),
+      std::make_move_iterator(page.common_prefixes.end()));
+    if (not page.next_page_token or page.next_page_token->empty()) {
+      break;
+    }
+    if (not seen_tokens.insert(*page.next_page_token).second) {
+      return Err{StoreListErr{
+        .message = std::string{"object listing returned repeated pagination "
+                               "token"},
+      }};
+    }
+    page_token = std::move(page.next_page_token);
   }
   return listing;
 }
@@ -1145,25 +1194,17 @@ auto is_http_or_https_url(std::string_view url) -> bool {
 
 } // namespace
 
+ScopedBlockingWorker::ScopedBlockingWorker() noexcept
+  : previous_{in_blocking_worker} {
+  in_blocking_worker = true;
+}
+
+ScopedBlockingWorker::~ScopedBlockingWorker() noexcept {
+  in_blocking_worker = previous_;
+}
+
 auto is_azure_https_url(std::string_view url) -> bool {
-  auto uri = arrow::util::Uri{};
-  if (not uri.Parse(std::string{url}).ok()) {
-    return false;
-  }
-  if (ascii_lower(uri.scheme()) != "https") {
-    return false;
-  }
-  auto host = ascii_lower(uri.host());
-  auto is_account_host = [&](std::string_view suffix) {
-    if (host.size() <= suffix.size() or not host.ends_with(suffix)) {
-      return false;
-    }
-    auto account
-      = std::string_view{host}.substr(0, host.size() - suffix.size());
-    return not account.empty() and account.find('.') == std::string_view::npos;
-  };
-  return is_account_host(".blob.core.windows.net")
-         or is_account_host(".dfs.core.windows.net");
+  return tenzir::is_azure_https_url(url);
 }
 
 auto parse_period_table_name(std::string_view name)
@@ -1293,15 +1334,16 @@ auto ArchiveStorage::open(std::string_view url, StorageAuth const& auth,
     TRY(validate_storage_auth(StorageBackend::local, url, auth));
     auto local_path = std::string{url};
     if (url.starts_with("file://")) {
-      auto uri = arrow::util::Uri{};
-      if (auto status = uri.Parse(std::string{url}); not status.ok()) {
+      auto parsed_file = boost::urls::parse_uri(url);
+      if (not parsed_file) {
         return Err{fmt::format("invalid `file://` URL `{}`: malformed URI "
                                "syntax",
                                safe_url)};
       }
-      local_path = uri.path();
-      if (not uri.host().empty() and uri.host() != "localhost") {
-        local_path = "/" + uri.host() + local_path;
+      local_path = std::string{parsed_file->path()};
+      auto host = std::string{parsed_file->host()};
+      if (not host.empty() and host != "localhost") {
+        local_path = "/" + host + local_path;
       }
     }
     if (local_path.empty()) {
@@ -1381,114 +1423,69 @@ auto ArchiveStorage::open(std::string_view url, StorageAuth const& auth,
       = fmt::format("local:dev={}:ino={}:{}", static_cast<uint64_t>(st.st_dev),
                     static_cast<uint64_t>(st.st_ino), canonical_root.string());
     return ArchiveStorage{StorageBackend::local,
-                          nullptr,
-                          nullptr,
+                          None{},
                           std::move(local_handle),
+                          {},
+                          {},
                           canonical_root.string(),
                           std::move(identity)};
   }
-  auto uri = arrow::util::Uri{};
-  if (auto status = uri.Parse(std::string{url}); not status.ok()) {
+  auto parsed_base = boost::urls::parse_uri(url);
+  if (not parsed_base) {
     return Err{fmt::format("invalid Loki archive URL `{}`: malformed URI "
                            "syntax",
                            safe_url)};
   }
-  auto scheme = uri.scheme();
+  auto scheme = ascii_lower(parsed_base->scheme());
   if (scheme == "s3") {
     TRY(validate_storage_auth(StorageBackend::s3, url, auth));
 #ifdef TENZIR_LOKI_S3
-    if (auto status = amazon::ensure_s3(); not status.ok()) {
-      return Err{std::string{"failed to initialize S3 storage client"}};
-    }
-    auto path = std::string{};
-    auto opts_res = arrow::fs::S3Options::FromUri(uri, &path);
-    if (not opts_res.ok()) {
+    auto parsed = parse_s3_uri(url);
+    if (parsed.is_err()) {
       return Err{fmt::format("invalid S3 archive URL `{}`: unsupported or "
                              "malformed S3 URI option",
                              safe_url)};
     }
-    auto opts = opts_res.MoveValueUnsafe();
-    if (opts.connect_timeout < 0) {
-      opts.connect_timeout = default_s3_connect_timeout_s;
+    auto s3 = std::move(parsed).unwrap();
+    if (warnings != nullptr) {
+      warnings->insert(warnings->end(), s3.warnings.begin(), s3.warnings.end());
     }
-    if (opts.request_timeout < 0) {
-      opts.request_timeout = default_s3_request_timeout_s;
+    if (not s3.has_connect_timeout) {
+      s3.config.connect_timeout = default_s3_connect_timeout;
     }
-    if (auth.anonymous) {
-      opts.ConfigureAnonymousCredentials();
-    } else {
-      auto creds = auth.aws_iam ? auth.aws_iam->credentials : None{};
-      auto region = Option<std::string>{};
-      if (creds and not creds->region.empty()) {
-        region = creds->region;
-        opts.region = *region;
-      }
-      auto provider = make_aws_credentials_provider(creds, region);
-      if (not provider) {
-        return Err{std::string{"failed to configure AWS credentials"}};
-      }
-      opts.credentials_provider = std::move(*provider);
-      if (creds) {
-        if (not creds->access_key_id.empty() or not creds->profile.empty()) {
-          opts.credentials_kind = arrow::fs::S3CredentialsKind::Explicit;
-        } else if (not creds->role.empty()) {
-          opts.credentials_kind = arrow::fs::S3CredentialsKind::Role;
-        }
-      }
+    if (not s3.has_request_timeout) {
+      s3.config.request_timeout = default_s3_request_timeout;
     }
-    auto const& ps = get_proxy_settings();
-    auto proxy = opts.scheme == "http" ? ps.http_proxy : ps.https_proxy;
-    auto proxy_key = opts.scheme == "http"
-                       ? std::string_view{"tenzir.http-proxy"}
-                       : std::string_view{"tenzir.https-proxy"};
-    if (not opts.endpoint_override.empty()) {
-      auto endpoint = opts.endpoint_override;
-      if (endpoint.find("://") == std::string::npos) {
-        endpoint = opts.scheme + "://" + endpoint;
-      }
-      auto endpoint_uri = arrow::util::Uri{};
-      if (auto st = endpoint_uri.Parse(endpoint);
-          st.ok() and not endpoint_uri.host().empty()) {
-        if (auto target_proxy
-            = proxy_for_target(opts.scheme, endpoint_uri.host())) {
-          proxy = *target_proxy;
-        } else {
-          proxy.reset();
-        }
-      }
+    auto resolved_s3 = ResolvedS3Auth{
+      .anonymous = auth.anonymous,
+      .aws_iam = auth.aws_iam,
+    };
+    if (auto applied = apply_s3_auth(s3, resolved_s3); applied.is_err()) {
+      return Err{std::string{"failed to configure AWS credentials"}};
     }
-    if (proxy) {
-      if (auto proxy_opts = arrow::fs::S3ProxyOptions::FromUri(proxy->url);
-          proxy_opts.ok()) {
-        opts.proxy_options = proxy_opts.MoveValueUnsafe();
-      } else if (warnings != nullptr) {
-        warnings->push_back(
-          fmt::format("`{}` is not usable for S3; running `from_loki_storage` "
-                      "without a proxy",
-                      proxy_key));
-      }
-    }
-    auto stop_source = std::make_shared<arrow::StopSource>();
-    auto io_ctx = arrow::io::IOContext{stop_source->token()};
-    auto fs_res = arrow::fs::S3FileSystem::Make(opts, io_ctx);
-    if (not fs_res.ok()) {
-      return Err{fmt::format("failed to initialize S3 filesystem for `{}` ({})",
+    auto endpoint_for_id = s3.config.endpoint.value_or(s3.endpoint_override);
+    auto region_for_id = s3.config.region.value_or(std::string{});
+    auto client = storage::S3Client::make(std::move(s3.config));
+    if (client.is_err()) {
+      return Err{fmt::format("failed to initialize S3 storage for `{}` ({})",
                              safe_url,
-                             categorize_arrow_status(fs_res.status()))};
+                             categorize_storage_error(client.unwrap_err()))};
     }
     if (cache_dir) {
       TRY(local_handle->cache_fd, open_cache_dir_fd(*cache_dir));
     }
-    auto clean_path = strip_trailing_slashes(std::move(path));
+    auto clean_path = strip_trailing_slashes(s3.path());
+    auto clean_key = strip_trailing_slashes(s3.key);
     auto identity
       = clean_path.empty()
           ? std::string{}
-          : fmt::format("s3:scheme={}|endpoint={}|region={}|path={}",
-                        opts.scheme, opts.endpoint_override, opts.region,
-                        clean_path);
-    return ArchiveStorage{StorageBackend::s3,     fs_res.MoveValueUnsafe(),
-                          std::move(stop_source), std::move(local_handle),
-                          std::move(clean_path),  std::move(identity)};
+          : fmt::format("s3:scheme={}|endpoint={}|region={}|path={}", s3.scheme,
+                        endpoint_for_id, region_for_id, clean_path);
+    auto store = std::move(client).unwrap()->bucket(s3.bucket);
+    return ArchiveStorage{StorageBackend::s3,      std::move(store),
+                          std::move(local_handle), std::move(s3.bucket),
+                          std::move(clean_key),    std::move(clean_path),
+                          std::move(identity)};
 #else
     return Err{std::string{"S3 support is not enabled in this build"}};
 #endif
@@ -1496,41 +1493,44 @@ auto ArchiveStorage::open(std::string_view url, StorageAuth const& auth,
   if (scheme == "gs") {
     TRY(validate_storage_auth(StorageBackend::gcs, url, auth));
 #ifdef TENZIR_LOKI_GCS
-    auto path = std::string{};
-    auto opts_res = arrow::fs::GcsOptions::FromUri(uri, &path);
-    if (not opts_res.ok()) {
+    auto parsed = parse_gcs_uri(url);
+    if (parsed.is_err()) {
       return Err{fmt::format("invalid GCS archive URL `{}`: unsupported or "
                              "malformed GCS URI option",
                              safe_url)};
     }
-    auto opts = opts_res.MoveValueUnsafe();
-    if (not opts.retry_limit_seconds) {
-      opts.retry_limit_seconds = default_gcs_retry_limit_s;
+    auto gcs = std::move(parsed).unwrap();
+    if (warnings != nullptr) {
+      warnings->insert(warnings->end(), gcs.warnings.begin(),
+                       gcs.warnings.end());
+    }
+    if (not gcs.retry_limit_seconds) {
+      gcs.config.default_stall_timeout = default_gcs_stall_timeout;
     }
     if (auth.anonymous) {
-      opts.credentials = arrow::fs::GcsOptions::Anonymous().credentials;
+      gcs.config.credentials = storage::GcsAnonymousCredentials{};
     }
-    auto stop_source = std::make_shared<arrow::StopSource>();
-    auto io_ctx = arrow::io::IOContext{stop_source->token()};
-    auto fs_res = arrow::fs::GcsFileSystem::Make(opts, io_ctx);
-    if (not fs_res.ok()) {
-      return Err{fmt::format("failed to initialize GCS filesystem for `{}` "
-                             "({})",
+    auto client = storage::GcsClient::make(std::move(gcs.config));
+    if (client.is_err()) {
+      return Err{fmt::format("failed to initialize GCS storage for `{}` ({})",
                              safe_url,
-                             categorize_arrow_status(fs_res.status()))};
+                             categorize_storage_error(client.unwrap_err()))};
     }
     if (cache_dir) {
       TRY(local_handle->cache_fd, open_cache_dir_fd(*cache_dir));
     }
-    auto clean_path = strip_trailing_slashes(std::move(path));
+    auto clean_path = strip_trailing_slashes(gcs.path());
+    auto clean_key = strip_trailing_slashes(gcs.key);
     auto identity
       = clean_path.empty()
           ? std::string{}
-          : fmt::format("gs:scheme={}|endpoint={}|path={}", opts.scheme,
-                        opts.endpoint_override, clean_path);
-    return ArchiveStorage{StorageBackend::gcs,    fs_res.MoveValueUnsafe(),
-                          std::move(stop_source), std::move(local_handle),
-                          std::move(clean_path),  std::move(identity)};
+          : fmt::format("gs:scheme={}|endpoint={}|path={}", gcs.scheme,
+                        gcs.endpoint_override, clean_path);
+    auto store = std::move(client).unwrap()->bucket(gcs.bucket);
+    return ArchiveStorage{StorageBackend::gcs,     std::move(store),
+                          std::move(local_handle), std::move(gcs.bucket),
+                          std::move(clean_key),    std::move(clean_path),
+                          std::move(identity)};
 #else
     return Err{std::string{"Google Cloud Storage support is not enabled in "
                            "this build"}};
@@ -1540,94 +1540,44 @@ auto ArchiveStorage::open(std::string_view url, StorageAuth const& auth,
       or is_azure_https) {
     TRY(validate_storage_auth(StorageBackend::azure, url, auth));
 #ifdef TENZIR_LOKI_AZURE
-    auto path = std::string{};
-    if (is_azure_https) {
-      auto host = ascii_lower(uri.host());
-      auto rewritten = std::string{};
-      if (host.ends_with(".dfs.core.windows.net")) {
-        // Arrow's `AzureOptions::FromUri` expects ADLS Gen2 DFS URIs in
-        // `abfss://<container>@<account>.dfs.core.windows.net[/<path>]` form.
-        auto path_str = uri.path();
-        auto path_sv = std::string_view{path_str};
-        while (not path_sv.empty() and path_sv.front() == '/') {
-          path_sv.remove_prefix(1);
-        }
-        auto slash = path_sv.find('/');
-        auto container = slash == std::string_view::npos
-                           ? path_sv
-                           : path_sv.substr(0, slash);
-        auto rest = slash == std::string_view::npos ? std::string_view{}
-                                                    : path_sv.substr(slash);
-        auto query_pos = url.find('?');
-        auto query = query_pos == std::string_view::npos
-                       ? std::string_view{}
-                       : url.substr(query_pos);
-        if (container.empty()) {
-          rewritten = fmt::format("abfss://{}{}", uri.host(), query);
-        } else {
-          rewritten = fmt::format("abfss://{}@{}{}{}", container, uri.host(),
-                                  rest, query);
-        }
-      } else {
-        auto colon_pos = url.find("://");
-        rewritten = fmt::format("abfss{}", url.substr(colon_pos));
-      }
-      auto az_uri = arrow::util::Uri{};
-      if (auto status = az_uri.Parse(rewritten); not status.ok()) {
-        return Err{fmt::format("invalid Azure archive URL `{}`: malformed URI "
-                               "syntax",
-                               safe_url)};
-      }
-      uri = std::move(az_uri);
-    }
-    auto opts_res = arrow::fs::AzureOptions::FromUri(uri, &path);
-    if (not opts_res.ok()) {
+    auto parsed = parse_azure_uri(url);
+    if (parsed.is_err()) {
       return Err{fmt::format("invalid Azure archive URL `{}`: unsupported or "
                              "malformed Azure URI option",
                              safe_url)};
     }
-    auto opts = opts_res.MoveValueUnsafe();
-    if (not auth.azure_account_key.empty()) {
-      auto st = opts.ConfigureAccountKeyCredential(auth.azure_account_key);
-      if (not st.ok()) {
-        return Err{std::string{"failed to configure Azure account key"}};
-      }
+    auto az = std::move(parsed).unwrap();
+    if (warnings != nullptr) {
+      warnings->insert(warnings->end(), az.warnings.begin(), az.warnings.end());
     }
-    if (auth.azure_auth) {
-      auto cred = make_azure_token_credential(*auth.azure_auth);
-      if (not cred) {
-        return Err{std::string{"failed to configure Azure credentials"}};
-      }
-      if (auto st = opts.ConfigureCredential(std::move(*cred)); not st.ok()) {
-        return Err{std::string{"failed to configure Azure credentials"}};
-      }
+    auto resolved_az = ResolvedAzureStorageAuth{
+      .account_key = auth.azure_account_key,
+      .azure_auth = auth.azure_auth,
+    };
+    if (auto applied = apply_azure_auth(az, resolved_az); applied.is_err()) {
+      return Err{not auth.azure_account_key.empty()
+                   ? std::string{"failed to configure Azure account key"}
+                   : std::string{"failed to configure Azure credentials"}};
     }
-    auto stop_source = std::make_shared<arrow::StopSource>();
-    auto io_ctx = arrow::io::IOContext{stop_source->token()};
-    auto fs_res = arrow::fs::AzureFileSystem::Make(opts, io_ctx);
-    if (not fs_res.ok()) {
-      return Err{fmt::format("failed to initialize Azure filesystem for `{}` "
-                             "({})",
+    auto client = storage::AzureBlobClient::make(std::move(az.config));
+    if (client.is_err()) {
+      return Err{fmt::format("failed to initialize Azure storage for `{}` ({})",
                              safe_url,
-                             categorize_arrow_status(fs_res.status()))};
+                             categorize_storage_error(client.unwrap_err()))};
     }
     if (cache_dir) {
       TRY(local_handle->cache_fd, open_cache_dir_fd(*cache_dir));
     }
-    auto clean_path = strip_trailing_slashes(std::move(path));
-    auto blob_url = opts.account_name.empty()
-                      ? std::string{}
-                      : opts.AccountBlobUrl(opts.account_name);
-    auto dfs_url = opts.account_name.empty()
-                     ? std::string{}
-                     : opts.AccountDfsUrl(opts.account_name);
+    auto clean_path = strip_trailing_slashes(az.path());
+    auto clean_key = strip_trailing_slashes(az.key);
     auto identity = make_azure_storage_identity(
-      opts.blob_storage_scheme, opts.blob_storage_authority, blob_url,
-      opts.dfs_storage_scheme, opts.dfs_storage_authority, dfs_url,
-      opts.account_name, clean_path);
-    return ArchiveStorage{StorageBackend::azure,  fs_res.MoveValueUnsafe(),
-                          std::move(stop_source), std::move(local_handle),
-                          std::move(clean_path),  std::move(identity)};
+      az.blob_scheme, az.blob_authority, az.account_blob_url, az.dfs_scheme,
+      az.dfs_authority, az.account_dfs_url, az.account_name, clean_path);
+    auto store = std::move(client).unwrap()->bucket(az.container);
+    return ArchiveStorage{StorageBackend::azure,   std::move(store),
+                          std::move(local_handle), std::move(az.container),
+                          std::move(clean_key),    std::move(clean_path),
+                          std::move(identity)};
 #else
     return Err{std::string{"Azure Blob Storage support is not enabled in this "
                            "build"}};
@@ -1652,6 +1602,35 @@ auto ArchiveStorage::join(std::string_view relative) const -> std::string {
     return fmt::format("{}{}", root_path_, relative);
   }
   return fmt::format("{}/{}", root_path_, relative);
+}
+
+auto ArchiveStorage::join_key(std::string_view relative) const -> std::string {
+  while (not relative.empty() and relative.front() == '/') {
+    relative.remove_prefix(1);
+  }
+  if (key_prefix_.empty()) {
+    return std::string{relative};
+  }
+  if (relative.empty()) {
+    return key_prefix_;
+  }
+  return fmt::format("{}/{}", key_prefix_, relative);
+}
+
+auto ArchiveStorage::key_from_path(std::string_view path) const
+  -> Option<std::string> {
+  if (bucket_.empty()) {
+    return None{};
+  }
+  if (path.starts_with(bucket_) and path.size() > bucket_.size()
+      and path[bucket_.size()] == '/') {
+    return std::string{path.substr(bucket_.size() + 1)};
+  }
+  return None{};
+}
+
+auto ArchiveStorage::path_from_key(std::string_view key) const -> std::string {
+  return join_bucket_and_key(bucket_, key);
 }
 
 auto ArchiveStorage::discover_local(
@@ -2132,86 +2111,127 @@ auto ArchiveStorage::discover(PushdownConstraints const& constraints,
                           token, max_direct_chunks, max_dir_entries,
                           max_listing_bytes);
   }
-  auto stop_cb = folly::CancellationCallback{
-    token, [ss = stop_source_]() {
-      if (ss) {
-        ss->RequestStop(arrow::Status::Cancelled("cancelled"));
-      }
-    }};
+  if (not store_) {
+    return Err{std::string{"object storage client is not open"}};
+  }
+  auto const& store = *store_;
   auto discovery = ArchiveDiscovery{};
-  auto root_infos
-    = wait_arrow_future(fs_->GetFileInfoAsync({root_path_}), token);
-  if (not root_infos) {
-    if (token.isCancellationRequested()) {
-      return Err{std::string{"cancelled"}};
+  if (not key_prefix_.empty()) {
+    auto headed = head_cancellable(store, key_prefix_, token);
+    if (headed.is_ok()) {
+      auto info = std::move(headed).unwrap();
+      auto is_dir_stub = false;
+      // Zero-byte objects can be Azure HNS directory stubs (`hdi_isfolder`) or
+      // S3/GCS folder markers. Check whether children exist beneath `prefix/`
+      // (or whether Azure `list` filters out `key_prefix_` as an HNS stub)
+      // before treating it as a single-file archive.
+      if (info.size == 0) {
+        auto has_children
+          = prefix_has_any_entry(store, key_prefix_ + "/", token);
+        if (has_children.is_ok() and has_children.unwrap()) {
+          is_dir_stub = true;
+        } else if (backend_ == StorageBackend::azure) {
+          auto exact_page = list_cancellable(store,
+                                             storage::ListOptions{
+                                               .prefix = key_prefix_,
+                                               .max_keys = uint32_t{16},
+                                             },
+                                             token);
+          if (exact_page.is_ok()) {
+            auto found_file = std::ranges::any_of(
+              exact_page.unwrap().objects, [&](storage::ObjectInfo const& obj) {
+                return obj.key == key_prefix_;
+              });
+            if (not found_file) {
+              is_dir_stub = true;
+            }
+          }
+        }
+      }
+      if (not is_dir_stub) {
+        discovery.single_file = true;
+        auto [key, parsed] = parse_single_file_key(root_path_);
+        discovery.direct_chunks.push_back(ChunkTask{
+          .path = root_path_,
+          .key = std::move(key),
+          .parsed_key = std::move(parsed),
+          .size = detail::narrow<int64_t>(info.size),
+        });
+        return discovery;
+      }
+    } else {
+      auto const& herr = headed.unwrap_err();
+      if (herr.kind == storage::ErrorKind::cancelled
+          or token.isCancellationRequested()) {
+        return Err{std::string{"cancelled"}};
+      }
+      if (herr.kind == storage::ErrorKind::bucket_not_found) {
+        return Err{std::string{"failed to inspect Loki archive (object or path "
+                               "not found)"}};
+      }
+      if (herr.kind != storage::ErrorKind::not_found) {
+        return Err{fmt::format("failed to inspect Loki archive ({})",
+                               categorize_storage_error(herr))};
+      }
+      // Not a single object — verify at least one entry exists under prefix/,
+      // paging past filtered folder-marker / HNS-stub pages.
+      auto has_entry = prefix_has_any_entry(store, key_prefix_ + "/", token);
+      if (has_entry.is_err()) {
+        auto const& perr = has_entry.unwrap_err();
+        if (perr.kind == storage::ErrorKind::cancelled
+            or token.isCancellationRequested()) {
+          return Err{std::string{"cancelled"}};
+        }
+        return Err{fmt::format("failed to inspect Loki archive ({})",
+                               categorize_storage_error(perr))};
+      }
+      if (not has_entry.unwrap()) {
+        return Err{std::string{"failed to inspect Loki archive (object or path "
+                               "not found)"}};
+      }
     }
-    return Err{fmt::format("failed to inspect Loki archive ({})",
-                           root_infos.unwrap_err())};
   }
-  if (root_infos.unwrap().empty()) {
-    return Err{std::string{"failed to inspect Loki archive (object or path not "
-                           "found)"}};
-  }
-  auto const& root_info = root_infos.unwrap().front();
-  if (root_info.type() == arrow::fs::FileType::NotFound) {
-    return Err{std::string{"failed to inspect Loki archive (object or path not "
-                           "found)"}};
-  }
-  if (root_info.type() == arrow::fs::FileType::File) {
-    discovery.single_file = true;
-    auto [key, parsed] = parse_single_file_key(root_path_);
-    discovery.direct_chunks.push_back(ChunkTask{
-      .path = root_path_,
-      .key = std::move(key),
-      .parsed_key = std::move(parsed),
-      .size = root_info.size(),
-    });
-    return discovery;
-  }
-  if (root_info.type() != arrow::fs::FileType::Directory) {
-    return Err{std::string{"failed to inspect Loki archive (unsupported object "
-                           "type)"}};
-  }
-  auto period_dirs = std::vector<arrow::fs::FileInfo>{};
+  auto period_prefixes = std::vector<std::string>{};
   auto index_state_bytes = size_t{0};
   auto saw_delete_requests_dir = false;
   {
-    auto index_root = join("index");
-    auto index_sel = arrow::fs::FileSelector{};
-    index_sel.base_dir = index_root;
-    index_sel.allow_not_found = true;
-    index_sel.recursive = false;
-    auto index_entries_res = list_arrow_selector(
-      *fs_, index_sel, token, max_dir_entries, max_listing_bytes);
+    auto index_prefix = join_key("index") + "/";
+    auto index_entries_res
+      = list_store_prefix(store, index_prefix, std::string{"/"}, token,
+                          max_dir_entries, max_listing_bytes);
     if (not index_entries_res) {
       if (token.isCancellationRequested()) {
         return Err{std::string{"cancelled"}};
       }
-      return Err{fmt::format("failed to list `index/` ({})",
-                             index_entries_res.unwrap_err().message)};
+      auto const& lerr = index_entries_res.unwrap_err();
+      if (lerr.not_found) {
+        return Err{std::string{"failed to inspect Loki archive (object or path "
+                               "not found)"}};
+      }
+      return Err{fmt::format("failed to list `index/` ({})", lerr.message)};
     }
-    for (auto const& entry : index_entries_res.unwrap().entries) {
+    auto index_entries = std::move(index_entries_res).unwrap();
+    for (auto const& obj : index_entries.objects) {
+      auto name = base_name(obj.key);
+      if (name == "delete_requests" and discover_deletes) {
+        discovery.delete_requests_error
+          = std::string{"`index/delete_requests` is not a directory"};
+      }
+    }
+    for (auto const& cp : index_entries.common_prefixes) {
       if (token.isCancellationRequested()) {
         return Err{std::string{"cancelled"}};
       }
-      auto name = base_name(entry.path());
+      auto clean_cp = strip_trailing_slashes(cp);
+      auto name = base_name(clean_cp);
       if (name == "delete_requests") {
-        if (entry.type() == arrow::fs::FileType::Directory) {
-          saw_delete_requests_dir = true;
-        } else if (discover_deletes) {
-          discovery.delete_requests_error
-            = std::string{"`index/delete_requests` is not a directory"};
-        }
-        continue;
-      }
-      if (entry.type() != arrow::fs::FileType::Directory) {
+        saw_delete_requests_dir = true;
         continue;
       }
       if (not is_safe_path_component(name)) {
         continue;
       }
-      auto dir_cost
-        = checked_add(sizeof(arrow::fs::FileInfo), entry.path().size());
+      auto dir_cost = checked_add(sizeof(std::string), cp.size());
       if (not dir_cost
           or *dir_cost
                > remaining_budget(max_listing_bytes, index_state_bytes)) {
@@ -2220,19 +2240,15 @@ auto ArchiveStorage::discover(PushdownConstraints const& constraints,
                                max_listing_bytes)};
       }
       index_state_bytes += *dir_cost;
-      period_dirs.push_back(entry);
+      period_prefixes.push_back(cp);
     }
   }
   if (discover_deletes and saw_delete_requests_dir
       and not discovery.delete_requests_error) {
-    auto dr_dir = join("index/delete_requests");
-    auto dr_sel = arrow::fs::FileSelector{};
-    dr_sel.base_dir = dr_dir;
-    dr_sel.allow_not_found = false;
-    dr_sel.recursive = false;
-    auto dr_files = list_arrow_selector(*fs_, dr_sel, token, max_dir_entries,
-                                        remaining_budget(max_listing_bytes,
-                                                         index_state_bytes));
+    auto dr_prefix = join_key("index/delete_requests") + "/";
+    auto dr_files = list_store_prefix(
+      store, dr_prefix, std::string{"/"}, token, max_dir_entries,
+      remaining_budget(max_listing_bytes, index_state_bytes));
     if (not dr_files) {
       if (token.isCancellationRequested()) {
         return Err{std::string{"cancelled"}};
@@ -2242,19 +2258,25 @@ auto ArchiveStorage::discover(PushdownConstraints const& constraints,
                       dr_files.unwrap_err().message);
     } else {
       auto candidates = std::vector<std::pair<std::string, std::string>>{};
-      for (auto const& f : dr_files.unwrap().entries) {
-        auto name = base_name(f.path());
-        if (not is_known_delete_requests_filename(name)) {
-          continue;
-        }
-        if (f.type() != arrow::fs::FileType::File) {
+      auto const& dr = dr_files.unwrap();
+      for (auto const& cp : dr.common_prefixes) {
+        auto name = base_name(cp);
+        if (is_known_delete_requests_filename(name)) {
           discovery.delete_requests_error = fmt::format(
             "`index/delete_requests/{}` is not a regular object", name);
           break;
         }
-        candidates.emplace_back(std::string{name}, f.path());
       }
-      finalize_delete_requests_candidates(candidates, discovery);
+      if (not discovery.delete_requests_error) {
+        for (auto const& f : dr.objects) {
+          auto name = base_name(f.key);
+          if (not is_known_delete_requests_filename(name)) {
+            continue;
+          }
+          candidates.emplace_back(std::string{name}, path_from_key(f.key));
+        }
+        finalize_delete_requests_candidates(candidates, discovery);
+      }
     }
   }
   auto push_index_file
@@ -2276,22 +2298,18 @@ auto ArchiveStorage::discover(PushdownConstraints const& constraints,
     discovery.index_files.push_back(std::move(file));
     return {};
   };
-  std::ranges::sort(period_dirs, {}, &arrow::fs::FileInfo::path);
+  std::ranges::sort(period_prefixes);
   auto min_ms = constraints.min_time_ms();
   auto max_ms = constraints.max_time_ms();
   auto saw_tsdb_files = false;
   auto saw_legacy_boltdb = false;
   auto pruned_period_indices = std::vector<size_t>{};
   auto inspect_period_dir
-    = [&](arrow::fs::FileInfo const& period_dir,
+    = [&](std::string const& period_prefix,
           bool collect_files) -> Result<void, std::string> {
-    auto period_name = std::string{base_name(period_dir.path())};
-    auto psel = arrow::fs::FileSelector{};
-    psel.base_dir = period_dir.path();
-    psel.allow_not_found = true;
-    psel.recursive = false;
-    auto children_res = list_arrow_selector(
-      *fs_, psel, token,
+    auto period_name = std::string{base_name(period_prefix)};
+    auto children_res = list_store_prefix(
+      store, period_prefix, std::string{"/"}, token,
       remaining_budget(max_dir_entries, discovery.index_files.size()),
       remaining_budget(max_listing_bytes, index_state_bytes));
     if (not children_res) {
@@ -2308,104 +2326,106 @@ auto ArchiveStorage::discover(PushdownConstraints const& constraints,
       return {};
     }
     auto children = std::move(children_res).unwrap();
-    for (auto const& child : children.entries) {
+    for (auto const& child : children.objects) {
       if (token.isCancellationRequested()) {
         return Err{std::string{"cancelled"}};
       }
-      if (child.type() == arrow::fs::FileType::File) {
-        auto fname = base_name(child.path());
+      auto fname = base_name(child.key);
+      if (is_tsdb_filename(fname)) {
+        saw_tsdb_files = true;
+        if (collect_files) {
+          TRY(push_index_file(DiscoveredIndexFile{
+            .period = period_name,
+            .default_tenant = {},
+            .path = path_from_key(child.key),
+            .size = detail::narrow<int64_t>(child.size),
+            .mtime_ns = to_mtime_ns(child.last_modified),
+            .version_tag
+            = child.tag ? std::string{child.tag->value()} : std::string{},
+          }));
+        }
+      } else if (is_legacy_boltdb_filename(fname)) {
+        saw_legacy_boltdb = true;
+      }
+    }
+    auto const children_count
+      = children.objects.size() + children.common_prefixes.size();
+    for (auto const& tenant_prefix : children.common_prefixes) {
+      if (token.isCancellationRequested()) {
+        return Err{std::string{"cancelled"}};
+      }
+      auto tenant = std::string{base_name(tenant_prefix)};
+      if (not is_safe_path_component(tenant)) {
+        discovery.warnings.push_back(
+          fmt::format("skipping unsafe tenant directory name `{}`", tenant));
+        continue;
+      }
+      auto allow_this_tenant = include_all_periods or not collect_files
+                               or constraints.allows_tenant(tenant);
+      if (not allow_this_tenant and saw_tsdb_files) {
+        continue;
+      }
+      auto live_entries
+        = checked_add(discovery.index_files.size(), children_count)
+            .value_or(max_dir_entries);
+      auto live_bytes = checked_add(index_state_bytes, children.bytes)
+                          .value_or(max_listing_bytes);
+      auto tfiles_res
+        = list_store_prefix(store, tenant_prefix, std::string{"/"}, token,
+                            remaining_budget(max_dir_entries, live_entries),
+                            remaining_budget(max_listing_bytes, live_bytes));
+      if (not tfiles_res) {
+        if (token.isCancellationRequested()) {
+          return Err{std::string{"cancelled"}};
+        }
+        if (tfiles_res.unwrap_err().limit_exceeded) {
+          return Err{
+            fmt::format("failed to list index tenant directory `{}/{}` ({})",
+                        period_name, tenant, tfiles_res.unwrap_err().message)};
+        }
+        discovery.warnings.push_back(
+          fmt::format("failed to list index tenant directory `{}/{}` ({})",
+                      period_name, tenant, tfiles_res.unwrap_err().message));
+        continue;
+      }
+      for (auto const& f : tfiles_res.unwrap().objects) {
+        auto fname = base_name(f.key);
         if (is_tsdb_filename(fname)) {
           saw_tsdb_files = true;
-          if (collect_files) {
+          if (collect_files and allow_this_tenant) {
             TRY(push_index_file(DiscoveredIndexFile{
               .period = period_name,
-              .default_tenant = {},
-              .path = child.path(),
-              .size = child.size(),
-              .mtime_ns = to_mtime_ns(child),
+              .default_tenant = tenant,
+              .path = path_from_key(f.key),
+              .size = detail::narrow<int64_t>(f.size),
+              .mtime_ns = to_mtime_ns(f.last_modified),
+              .version_tag
+              = f.tag ? std::string{f.tag->value()} : std::string{},
             }));
           }
         } else if (is_legacy_boltdb_filename(fname)) {
           saw_legacy_boltdb = true;
         }
-      } else if (child.type() == arrow::fs::FileType::Directory) {
-        auto tenant = std::string{base_name(child.path())};
-        if (not is_safe_path_component(tenant)) {
-          discovery.warnings.push_back(
-            fmt::format("skipping unsafe tenant directory name `{}`", tenant));
-          continue;
-        }
-        auto allow_this_tenant = include_all_periods or not collect_files
-                                 or constraints.allows_tenant(tenant);
-        if (not allow_this_tenant and saw_tsdb_files) {
-          continue;
-        }
-        auto tsel = arrow::fs::FileSelector{};
-        tsel.base_dir = child.path();
-        tsel.allow_not_found = true;
-        tsel.recursive = false;
-        auto live_entries
-          = checked_add(discovery.index_files.size(), children.entries.size())
-              .value_or(max_dir_entries);
-        auto live_bytes = checked_add(index_state_bytes, children.bytes)
-                            .value_or(max_listing_bytes);
-        auto tfiles_res = list_arrow_selector(
-          *fs_, tsel, token, remaining_budget(max_dir_entries, live_entries),
-          remaining_budget(max_listing_bytes, live_bytes));
-        if (not tfiles_res) {
-          if (token.isCancellationRequested()) {
-            return Err{std::string{"cancelled"}};
-          }
-          if (tfiles_res.unwrap_err().limit_exceeded) {
-            return Err{fmt::format(
-              "failed to list index tenant directory `{}/{}` ({})", period_name,
-              tenant, tfiles_res.unwrap_err().message)};
-          }
-          discovery.warnings.push_back(
-            fmt::format("failed to list index tenant directory `{}/{}` ({})",
-                        period_name, tenant, tfiles_res.unwrap_err().message));
-          continue;
-        }
-        for (auto const& f : tfiles_res.unwrap().entries) {
-          if (f.type() != arrow::fs::FileType::File) {
-            continue;
-          }
-          auto fname = base_name(f.path());
-          if (is_tsdb_filename(fname)) {
-            saw_tsdb_files = true;
-            if (collect_files and allow_this_tenant) {
-              TRY(push_index_file(DiscoveredIndexFile{
-                .period = period_name,
-                .default_tenant = tenant,
-                .path = f.path(),
-                .size = f.size(),
-                .mtime_ns = to_mtime_ns(f),
-              }));
-            }
-          } else if (is_legacy_boltdb_filename(fname)) {
-            saw_legacy_boltdb = true;
-          }
-        }
       }
     }
     return {};
   };
-  for (auto i = size_t{0}; i < period_dirs.size(); ++i) {
+  for (auto i = size_t{0}; i < period_prefixes.size(); ++i) {
     if (token.isCancellationRequested()) {
       return Err{std::string{"cancelled"}};
     }
-    auto const& period_dir = period_dirs[i];
-    auto period_name = base_name(period_dir.path());
+    auto const& period_prefix = period_prefixes[i];
+    auto period_name = base_name(period_prefix);
     if (not include_all_periods
         and not period_table_overlaps(period_name, min_ms, max_ms)) {
       pruned_period_indices.push_back(i);
       continue;
     }
-    TRY(inspect_period_dir(period_dir, /*collect_files=*/true));
+    TRY(inspect_period_dir(period_prefix, /*collect_files=*/true));
   }
   if (not saw_tsdb_files and not saw_legacy_boltdb) {
     for (auto idx : pruned_period_indices) {
-      TRY(inspect_period_dir(period_dirs[idx], /*collect_files=*/false));
+      TRY(inspect_period_dir(period_prefixes[idx], /*collect_files=*/false));
       if (saw_tsdb_files or saw_legacy_boltdb) {
         break;
       }
@@ -2427,40 +2447,40 @@ auto ArchiveStorage::discover(PushdownConstraints const& constraints,
     std::ranges::sort(discovery.index_files, {}, &DiscoveredIndexFile::path);
     return discovery;
   }
-  // Stream listing pages incrementally from `GetFileInfoGenerator`, pruning
+  // Stream listing pages incrementally from `store.list()`, pruning
   // non-matching objects on the fly and enforcing `max_direct_chunks` so large
-  // indexless buckets cannot materialize unbounded FileInfo/ChunkTask vectors.
-  auto all_sel = arrow::fs::FileSelector{};
-  all_sel.base_dir = root_path_;
-  all_sel.allow_not_found = true;
-  all_sel.recursive = true;
-  auto gen = fs_->GetFileInfoGenerator(all_sel);
+  // indexless buckets cannot materialize unbounded metadata vectors.
+  auto list_prefix = key_prefix_.empty() ? std::string{} : key_prefix_ + "/";
+  auto page_token = Option<std::string>{None{}};
+  auto seen_tokens = std::unordered_set<std::string>{};
   auto direct_task_bytes = size_t{0};
   auto const max_direct_task_bytes = max_listing_bytes;
   while (true) {
     if (token.isCancellationRequested()) {
       return Err{std::string{"cancelled"}};
     }
-    auto batch_res = wait_arrow_future(gen(), token);
-    if (not batch_res) {
-      if (token.isCancellationRequested()) {
+    auto page_res = list_cancellable(store,
+                                     storage::ListOptions{
+                                       .prefix = list_prefix,
+                                       .page_token = page_token,
+                                     },
+                                     token);
+    if (page_res.is_err()) {
+      auto const& perr = page_res.unwrap_err();
+      if (perr.kind == storage::ErrorKind::cancelled
+          or token.isCancellationRequested()) {
         return Err{std::string{"cancelled"}};
       }
       return Err{fmt::format("failed to list Loki chunk objects ({})",
-                             batch_res.unwrap_err())};
+                             categorize_storage_error(perr))};
     }
-    auto batch = std::move(batch_res).unwrap();
-    if (arrow::IsIterationEnd(batch)) {
-      break;
-    }
-    for (auto const& obj : batch) {
+    auto page = std::move(page_res).unwrap();
+    for (auto const& obj : page.objects) {
       if (token.isCancellationRequested()) {
         return Err{std::string{"cancelled"}};
       }
-      if (obj.type() != arrow::fs::FileType::File) {
-        continue;
-      }
-      auto rel_opt = relative_to(root_path_, obj.path());
+      auto full_path = path_from_key(obj.key);
+      auto rel_opt = relative_to(root_path_, full_path);
       if (not rel_opt or rel_opt->empty() or rel_opt->starts_with("index/")
           or base_name(*rel_opt).starts_with(".")) {
         continue;
@@ -2483,7 +2503,7 @@ auto ArchiveStorage::discover(PushdownConstraints const& constraints,
         }
         parsed_key = std::move(parsed).unwrap();
       }
-      auto cost = sizeof(ChunkTask) + obj.path().size() + rel.size()
+      auto cost = sizeof(ChunkTask) + full_path.size() + rel.size()
                   + (parsed_key ? parsed_key->tenant.size() : size_t{0});
       if (discovery.direct_chunks.size() >= max_direct_chunks
           or cost > max_direct_task_bytes - direct_task_bytes) {
@@ -2495,12 +2515,20 @@ auto ArchiveStorage::discover(PushdownConstraints const& constraints,
       }
       direct_task_bytes += cost;
       discovery.direct_chunks.push_back(ChunkTask{
-        .path = obj.path(),
+        .path = std::move(full_path),
         .key = std::string{rel},
         .parsed_key = std::move(parsed_key),
-        .size = obj.size(),
+        .size = detail::narrow<int64_t>(obj.size),
       });
     }
+    if (not page.next_page_token or page.next_page_token->empty()) {
+      break;
+    }
+    if (not seen_tokens.insert(*page.next_page_token).second) {
+      return Err{std::string{"failed to list Loki chunk objects (repeated "
+                             "pagination token)"}};
+    }
+    page_token = std::move(page.next_page_token);
   }
   return discovery;
 }
@@ -2541,6 +2569,13 @@ auto ArchiveStorage::read_local_rel(std::string_view rel, size_t max_bytes,
 auto ArchiveStorage::read_object(std::string const& path, size_t max_bytes,
                                  folly::CancellationToken const& token) const
   -> Result<std::vector<std::byte>, std::string> {
+  return read_object_pinned(path, max_bytes, None{}, token);
+}
+
+auto ArchiveStorage::read_object_pinned(
+  std::string const& path, size_t max_bytes, Option<storage::Tag> if_match,
+  folly::CancellationToken const& token) const
+  -> Result<std::vector<std::byte>, std::string> {
   if (token.isCancellationRequested()) {
     return Err{std::string{"cancelled"}};
   }
@@ -2559,23 +2594,33 @@ auto ArchiveStorage::read_object(std::string const& path, size_t max_bytes,
     }
     return read_local_rel(*rel, max_bytes, token);
   }
-  auto stop_cb = folly::CancellationCallback{
-    token, [ss = stop_source_]() {
-      if (ss) {
-        ss->RequestStop(arrow::Status::Cancelled("cancelled"));
-      }
-    }};
-  auto stream_res
-    = wait_arrow_future_raw(fs_->OpenInputStreamAsync(path), token);
-  if (not stream_res.ok()) {
-    if (stream_res.status().IsCancelled() or token.isCancellationRequested()) {
+  if (not store_) {
+    return Err{std::string{"object storage client is not open"}};
+  }
+  auto key = key_from_path(path);
+  if (not key) {
+    return Err{std::string{"refusing to read path outside Loki archive root"}};
+  }
+  auto res = get_cancellable(*store_, std::move(*key),
+                             storage::GetOptions{
+                               .if_match = std::move(if_match),
+                               .max_bytes = static_cast<uint64_t>(max_bytes),
+                             },
+                             token);
+  if (res.is_err()) {
+    auto const& err = res.unwrap_err();
+    if (err.kind == storage::ErrorKind::cancelled
+        or token.isCancellationRequested()) {
       return Err{std::string{"cancelled"}};
     }
-    return Err{fmt::format("failed to open `{}` ({})", base_name(path),
-                           categorize_arrow_status(stream_res.status()))};
+    if (err.kind == storage::ErrorKind::limit_exceeded) {
+      return Err{fmt::format("object `{}` exceeds maximum size of {} bytes",
+                             base_name(path), max_bytes)};
+    }
+    return Err{fmt::format("failed to read `{}` ({})", base_name(path),
+                           categorize_storage_error(err))};
   }
-  return read_arrow_stream_cancellable(*fs_, stream_res.MoveValueUnsafe(),
-                                       base_name(path), max_bytes, token);
+  return string_to_bytes(res.unwrap().bytes);
 }
 
 auto ArchiveStorage::read_chunk_for_key(ChunkKey const& key, size_t max_bytes,
@@ -2635,87 +2680,42 @@ auto ArchiveStorage::read_chunk_for_key(ChunkKey const& key, size_t max_bytes,
         .bytes = std::move(bytes),
       };
     }
-    auto stop_cb = folly::CancellationCallback{
-      token, [ss = stop_source_]() {
-        if (ss) {
-          ss->RequestStop(arrow::Status::Cancelled("cancelled"));
-        }
-      }};
-    auto full = join(rel);
-    auto stream_res
-      = wait_arrow_future_raw(fs_->OpenInputStreamAsync(full), token);
-    if (not stream_res.ok()) {
-      if (stream_res.status().IsCancelled()
+    if (not store_) {
+      return Err{std::string{"object storage client is not open"}};
+    }
+    auto obj_key = join_key(rel);
+    auto res = get_cancellable(
+      *store_, std::move(obj_key),
+      storage::GetOptions{.max_bytes = static_cast<uint64_t>(max_bytes)},
+      token);
+    if (res.is_err()) {
+      auto const& err = res.unwrap_err();
+      if (err.kind == storage::ErrorKind::cancelled
           or token.isCancellationRequested()) {
         return Err{std::string{"cancelled"}};
       }
-      if (is_not_found_status(stream_res.status())) {
+      if (err.kind == storage::ErrorKind::not_found) {
         last_error = fmt::format("chunk `{}` not found", rel);
         continue;
       }
-      return Err{fmt::format("failed to open `{}` ({})", rel,
-                             categorize_arrow_status(stream_res.status()))};
+      if (err.kind == storage::ErrorKind::limit_exceeded) {
+        return Err{fmt::format("object `{}` exceeds maximum size of {} bytes",
+                               rel, max_bytes)};
+      }
+      return Err{fmt::format("failed to read `{}` ({})", rel,
+                             categorize_storage_error(err))};
     }
-    TRY(auto out, read_arrow_stream_cancellable(
-                    *fs_, stream_res.MoveValueUnsafe(), rel, max_bytes, token));
     preferred_key_style_->store(static_cast<int>(idx),
                                 std::memory_order_relaxed);
     return ChunkReadResult{
       .physical_key = rel,
-      .bytes = std::move(out),
+      .bytes = string_to_bytes(res.unwrap().bytes),
     };
   }
   return Err{last_error.empty()
                ? fmt::format("chunk `{}` not found", format_chunk_key(key))
                : std::move(last_error)};
 }
-
-namespace {
-
-auto fetch_remote_version_tag(arrow::fs::FileSystem& fs,
-                              std::shared_ptr<arrow::StopSource> const& ss,
-                              std::string const& path,
-                              folly::CancellationToken const& token)
-  -> Option<std::string> {
-  if (token.isCancellationRequested()) {
-    return None{};
-  }
-  auto stop_cb = folly::CancellationCallback{
-    token, [ss]() {
-      if (ss) {
-        ss->RequestStop(arrow::Status::Cancelled("cancelled"));
-      }
-    }};
-  auto file_res = wait_arrow_future_raw(fs.OpenInputFileAsync(path), token);
-  if (not file_res.ok()) {
-    return None{};
-  }
-  auto meta_res = file_res.MoveValueUnsafe()->ReadMetadata();
-  if (not meta_res.ok() or not meta_res.ValueUnsafe()) {
-    return None{};
-  }
-  auto const& kv = *meta_res.ValueUnsafe();
-  auto parts = std::vector<std::string>{};
-  for (int64_t i = 0; i < kv.size(); ++i) {
-    auto key = ascii_lower(kv.key(i));
-    auto const& val = kv.value(i);
-    if (val.empty()) {
-      continue;
-    }
-    if (key == "etag" or key == "version-id" or key == "versionid"
-        or key == "generation" or key == "metageneration" or key == "md5hash"
-        or key == "crc32c" or key == "content-md5") {
-      parts.push_back(fmt::format("{}={}", key, val));
-    }
-  }
-  if (parts.empty()) {
-    return None{};
-  }
-  std::ranges::sort(parts);
-  return fmt::format("{}", fmt::join(parts, "|"));
-}
-
-} // namespace
 
 auto ArchiveStorage::read_index_object(
   DiscoveredIndexFile const& file, size_t max_bytes,
@@ -2726,13 +2726,17 @@ auto ArchiveStorage::read_index_object(
     return Err{std::string{"cancelled"}};
   }
   auto cache_filename = Option<std::string>{};
+  auto pinned_tag = Option<storage::Tag>{None{}};
   if (local_ and local_->cache_fd) {
     auto effective_file = file;
     if (effective_file.version_tag.empty() and backend_ != StorageBackend::local
-        and fs_) {
-      if (auto tag = fetch_remote_version_tag(*fs_, stop_source_,
-                                              effective_file.path, token)) {
-        effective_file.version_tag = std::move(*tag);
+        and store_) {
+      if (auto key = key_from_path(effective_file.path)) {
+        auto headed = head_cancellable(*store_, std::move(*key), token);
+        if (headed.is_ok() and headed.unwrap().tag) {
+          effective_file.version_tag
+            = std::string{headed.unwrap().tag->value()};
+        }
       }
       if (token.isCancellationRequested()) {
         return Err{std::string{"cancelled"}};
@@ -2740,6 +2744,10 @@ auto ArchiveStorage::read_index_object(
     }
     if (auto hex = compute_index_cache_key(storage_identity_, effective_file)) {
       cache_filename = fmt::format("{}.tsdb", *hex);
+      if (backend_ != StorageBackend::local
+          and not effective_file.version_tag.empty()) {
+        pinned_tag = storage::Tag{effective_file.version_tag};
+      }
       if (auto cached = read_cache_file_at(local_->cache_fd.get(),
                                            *cache_filename, max_bytes, token)) {
         if (file.size >= 0
@@ -2758,7 +2766,8 @@ auto ArchiveStorage::read_index_object(
       }
     }
   }
-  TRY(auto bytes, read_object(file.path, max_bytes, token));
+  TRY(auto bytes,
+      read_object_pinned(file.path, max_bytes, std::move(pinned_tag), token));
   if (cache_filename
       and not write_cache_file_at(local_->cache_fd.get(), *cache_filename,
                                   bytes)) {
@@ -2780,13 +2789,17 @@ auto ArchiveStorage::open_tsdb_index(DiscoveredIndexFile const& file,
     return Err{std::string{"cancelled"}};
   }
   auto cache_filename = Option<std::string>{};
+  auto pinned_tag = Option<storage::Tag>{None{}};
   if (local_ and local_->cache_fd) {
     auto effective_file = file;
     if (effective_file.version_tag.empty() and backend_ != StorageBackend::local
-        and fs_) {
-      if (auto tag = fetch_remote_version_tag(*fs_, stop_source_,
-                                              effective_file.path, token)) {
-        effective_file.version_tag = std::move(*tag);
+        and store_) {
+      if (auto key = key_from_path(effective_file.path)) {
+        auto headed = head_cancellable(*store_, std::move(*key), token);
+        if (headed.is_ok() and headed.unwrap().tag) {
+          effective_file.version_tag
+            = std::string{headed.unwrap().tag->value()};
+        }
       }
       if (token.isCancellationRequested()) {
         return Err{std::string{"cancelled"}};
@@ -2794,6 +2807,10 @@ auto ArchiveStorage::open_tsdb_index(DiscoveredIndexFile const& file,
     }
     if (auto hex = compute_index_cache_key(storage_identity_, effective_file)) {
       cache_filename = fmt::format("{}.tsdb", *hex);
+      if (backend_ != StorageBackend::local
+          and not effective_file.version_tag.empty()) {
+        pinned_tag = storage::Tag{effective_file.version_tag};
+      }
       if (auto cached = read_cache_file_at(local_->cache_fd.get(),
                                            *cache_filename, max_bytes, token)) {
         auto opened = TsdbIndex::open(*cached, verify, max_bytes);
@@ -2814,7 +2831,8 @@ auto ArchiveStorage::open_tsdb_index(DiscoveredIndexFile const& file,
       }
     }
   }
-  TRY(auto bytes, read_object(file.path, max_bytes, token));
+  TRY(auto bytes,
+      read_object_pinned(file.path, max_bytes, std::move(pinned_tag), token));
   auto ext_bytes = uint64_t{bytes.size()};
   TRY(auto index, TsdbIndex::open(bytes, verify, max_bytes));
   if (cache_filename

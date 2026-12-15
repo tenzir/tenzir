@@ -310,11 +310,18 @@ struct Checkpoint {
   Option<CheckpointIdentity> file;
   Option<CheckpointPosition> position;
   bool done = false;
+  Option<std::string> file_tag;
+  bool legacy_v0 = false;
 
   auto snapshot(Serde& serde) -> void {
     serde("file", file);
     serde("position", position);
     serde("done", done);
+    auto ext_version = uint32_t{1};
+    if (not legacy_v0 and serde.trailing_version("ext_version", ext_version)) {
+      TENZIR_ASSERT(ext_version == 1);
+      serde("file_tag", file_tag);
+    }
   }
 };
 
@@ -348,6 +355,7 @@ auto checkpoint_at(std::shared_ptr<arrow::Buffer> const& buffer, uint64_t rows,
   auto state = Checkpoint{
     .file = CheckpointIdentity{std::string{path}, None{}, buffer->size()},
     .position = CheckpointPosition{rows, remaining},
+    .file_tag = None{},
   };
   return save(state);
 }
@@ -515,7 +523,7 @@ auto run(std::shared_ptr<arrow::Buffer> buffer, ir::OptimizeRequest request,
     co_await op->start(JobId{}, ctx);
     co_await op->process(
       FileHandle{
-        .file = result.file,
+        .source = LocalFileHandle{.file = result.file},
         .path = std::string{path},
         .mtime = None{},
         .size = size,
@@ -2153,4 +2161,22 @@ TEST("encrypted Parquet readers accept binary keys") {
     CHECK_EQUAL(total_rows(result.events),
                 uint64_t{row_groups * rows_per_group});
   }
+}
+
+TEST("legacy v0 ReadParquetFile checkpoints without file_tag restore cleanly") {
+  auto buffer = make_file();
+  auto legacy = Checkpoint{
+    .file = CheckpointIdentity{std::string{path}, None{}, buffer->size()},
+    .position = CheckpointPosition{rows_per_group + 25, None{}},
+    .done = false,
+    .file_tag = None{},
+    .legacy_v0 = true,
+  };
+  auto result = run(buffer, {.filter = {}, .order = EventOrder::ordered},
+                    {.restore = save(legacy)});
+  CHECK(result.diagnostics.empty());
+  CHECK_EQUAL(total_rows(result.events),
+              uint64_t{row_groups * rows_per_group - rows_per_group - 25});
+  REQUIRE(not result.events.empty());
+  CHECK_EQUAL(result.events.front().active_count(), 75);
 }

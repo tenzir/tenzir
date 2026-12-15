@@ -6,35 +6,27 @@
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-#include <tenzir/arrow_fs.hpp>
-#include <tenzir/aws_credentials.hpp>
-#include <tenzir/aws_iam.hpp>
-#include <tenzir/aws_sdk.hpp>
+#include <tenzir/async/blocking_executor.hpp>
+#include <tenzir/object_store_operator.hpp>
 #include <tenzir/operator_plugin.hpp>
 #include <tenzir/plugin/register.hpp>
-#include <tenzir/proxy_settings.hpp>
-
-#include <arrow/filesystem/s3fs.h>
-#include <arrow/util/uri.h>
-
-#include <string_view>
+#include <tenzir/storage/s3.hpp>
+#include <tenzir/storage_auth.hpp>
+#include <tenzir/storage_diagnostics.hpp>
+#include <tenzir/storage_uri.hpp>
 
 namespace tenzir::plugins::s3 {
 namespace {
 
-constexpr auto default_request_timeout = 30.0;
-
-struct ToS3Args : ToArrowFsArgs {
-  bool anonymous = false;
-  Option<StartupArgument<nova::Record>> aws_iam;
+struct ToS3Args : ToObjectStoreArgs, S3AuthArgs {
   location operator_location = location::unknown;
 };
 
 template <class Input>
-class ToS3Operator final : public ToArrowFsOperator<Input> {
+class ToS3Operator final : public ToObjectStoreOperator<Input> {
 public:
   explicit ToS3Operator(ToS3Args args)
-    : ToArrowFsOperator<Input>{static_cast<ToArrowFsArgs&>(args)},
+    : ToObjectStoreOperator<Input>{static_cast<ToObjectStoreArgs&>(args)},
       args_{std::move(args)} {
   }
 
@@ -42,115 +34,48 @@ protected:
   auto resolve_url(OpCtx& ctx) -> Task<failure_or<std::string>> override {
     CO_TRY(auto resolved, co_await args_.url.evaluate_string(ctx, "url"));
     if (not resolved.starts_with("s3://")) {
-      resolved = "s3://" + resolved;
+      resolved.insert(0, "s3://");
     }
-    resolved_ = co_await resolve_aws_iam_auth(args_.aws_iam, None{}, ctx);
-    if (not resolved_) {
-      co_return failure::promise();
-    }
+    CO_TRY(auth_, co_await args_.resolve(ctx));
     co_return std::move(resolved);
   }
 
-  auto make_filesystem(std::string const& url, diagnostic_handler& dh)
-    -> Task<failure_or<MakeFilesystemResult>> override {
-    auto uri = arrow::util::Uri{};
-    auto status = uri.Parse(url);
-    if (not status.ok()) {
+  auto open_target(std::string const& url, diagnostic_handler& dh)
+    -> Task<failure_or<SinkTarget>> override {
+    auto parsed = parse_s3_uri(url);
+    if (parsed.is_err()) {
       diagnostic::error("failed to parse S3 URL as URI")
-        .primary(args_.url)
-        .note(status.ToStringWithoutContextLines())
+        .note("{}", parsed.unwrap_err())
         .emit(dh);
       co_return failure::promise();
     }
-    CO_TRY(amazon::ensure_s3(args_.url.get_location(), dh));
-    auto path = std::string{};
-    auto opts_result = arrow::fs::S3Options::FromUri(uri, &path);
-    if (not opts_result.ok()) {
-      diagnostic::error("failed to create S3 options from URI")
-        .primary(args_.url)
-        .note(opts_result.status().ToStringWithoutContextLines())
-        .emit(dh);
-      co_return failure::promise();
-    }
-    auto opts = opts_result.MoveValueUnsafe();
-    if (opts.request_timeout < 0) {
-      opts.request_timeout = default_request_timeout;
-    }
-    if (args_.anonymous) {
-      opts.ConfigureAnonymousCredentials();
-    } else {
-      auto creds = resolved_ ? resolved_->credentials : None{};
-      auto region = Option<std::string>{};
-      if (creds and not creds->region.empty()) {
-        region = creds->region;
-        opts.region = *region;
-      }
-      auto provider = make_aws_credentials_provider(creds, region);
-      if (not provider) {
-        diagnostic::error(provider.error()).primary(args_.url).emit(dh);
-        co_return failure::promise();
-      }
-      opts.credentials_provider = std::move(*provider);
-      if (creds) {
-        if (not creds->access_key_id.empty() or not creds->profile.empty()) {
-          opts.credentials_kind = arrow::fs::S3CredentialsKind::Explicit;
-        } else if (not creds->role.empty()) {
-          opts.credentials_kind = arrow::fs::S3CredentialsKind::Role;
+    auto uri = std::move(parsed).unwrap();
+    emit_storage_uri_warnings(uri.warnings, dh);
+    CO_TRY(co_await apply_s3_auth_async(uri, auth_, dh));
+    auto client = co_await spawn_blocking(
+      [cfg = std::move(uri.config)]() mutable
+        -> Result<Arc<storage::ObjectStoreClient const>, storage::Error> {
+        auto made = storage::S3Client::make(std::move(cfg));
+        if (made.is_err()) {
+          return Err{std::move(made).unwrap_err()};
         }
-      }
-    }
-    auto proxy_key = opts.scheme == "http"
-                       ? std::string_view{"tenzir.http-proxy"}
-                       : std::string_view{"tenzir.https-proxy"};
-    auto const& ps = get_proxy_settings();
-    auto proxy = opts.scheme == "http" ? ps.http_proxy : ps.https_proxy;
-    // For normal `s3://bucket/...` URLs the URI host is the bucket name, not
-    // the actual S3 endpoint. When `endpoint_override` is set, it is the real
-    // connect target and can be matched against `tenzir.no-proxy`.
-    if (not opts.endpoint_override.empty()) {
-      auto endpoint = opts.endpoint_override;
-      if (endpoint.find("://") == std::string::npos) {
-        endpoint = opts.scheme + "://" + endpoint;
-      }
-      auto endpoint_uri = arrow::util::Uri{};
-      if (auto status = endpoint_uri.Parse(endpoint);
-          status.ok() and not endpoint_uri.host().empty()) {
-        if (auto target_proxy
-            = proxy_for_target(opts.scheme, endpoint_uri.host())) {
-          proxy = *target_proxy;
-        } else {
-          proxy.reset();
-        }
-      }
-    }
-    if (proxy) {
-      auto proxy_opts = arrow::fs::S3ProxyOptions::FromUri(proxy->url);
-      if (not proxy_opts.ok()) {
-        diagnostic::warning("`{}` is not usable for S3; "
-                            "running this operator without a proxy",
-                            proxy_key)
-          .primary(args_.operator_location)
-          .note("{}", proxy_opts.status().ToStringWithoutContextLines())
-          .emit(dh);
-      } else {
-        opts.proxy_options = proxy_opts.MoveValueUnsafe();
-      }
-    }
-    auto fs_result = arrow::fs::S3FileSystem::Make(opts);
-    if (not fs_result.ok()) {
-      diagnostic::error("failed to create S3 filesystem")
-        .primary(args_.url)
-        .note(fs_result.status().ToStringWithoutContextLines())
-        .emit(dh);
+        return Arc<storage::ObjectStoreClient const>{std::move(made).unwrap()};
+      });
+    if (client.is_err()) {
+      emit_storage_error("failed to create S3 client", client.unwrap_err(), dh);
       co_return failure::promise();
     }
-    co_return MakeFilesystemResult{fs_result.MoveValueUnsafe(),
-                                   std::move(path)};
+    auto path = uri.path();
+    co_return SinkTarget{CloudSinkTarget{
+      .client = std::move(client).unwrap(),
+      .bucket = std::move(uri.bucket),
+      .path = std::move(path),
+    }};
   }
 
 private:
   ToS3Args args_;
-  Option<ResolvedAwsIamAuth> resolved_;
+  ResolvedS3Auth auth_;
 };
 
 class ToS3Plugin final : public OperatorPlugin {
@@ -163,17 +88,8 @@ public:
     auto d = Describer<ToS3Args, ToS3Operator<table_slice>,
                        ToS3Operator<nova::Events>>{};
     d.operator_location(&ToS3Args::operator_location);
-    auto anon = d.named("anonymous", &ToS3Args::anonymous);
-    auto aws_iam_arg = d.named("aws_iam", &ToS3Args::aws_iam);
-    ToArrowFsArgs::describe_to(d, [=](DescribeCtx& ctx) {
-      auto anon_value = ctx.get(anon).value_or(false);
-      auto has_iam = ctx.get_location(aws_iam_arg).has_value();
-      if (anon_value and has_iam) {
-        diagnostic::error("`anonymous` cannot be used with `aws_iam`")
-          .primary(*ctx.get_location(anon))
-          .emit(ctx);
-      }
-    });
+    auto auth_validator = S3AuthArgs::describe_to(d);
+    ToObjectStoreArgs::describe_to(d, auth_validator);
     return d.without_optimize();
   }
 };

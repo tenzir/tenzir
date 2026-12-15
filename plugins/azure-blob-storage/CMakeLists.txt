@@ -5,19 +5,16 @@ project(
   DESCRIPTION "Azure Blob Storage plugin for Tenzir"
   LANGUAGES CXX)
 
-find_package(Arrow QUIET REQUIRED CONFIG)
-if (NOT ARROW_AZURE OR NOT ${ARROW_CS} STREQUAL "ON")
-  message(
-    WARNING
-      "Disabling Azure Blob Storage plugin because the ARROW_AZURE flag is not found/enabled. You probably need to enable ARROW_AZURE when installing Apache Arrow."
-  )
-  return()
-endif ()
-
 include(CTest)
 
 find_package(Tenzir REQUIRED)
-find_package(azure-storage-blobs-cpp CONFIG REQUIRED)
+if (NOT TENZIR_ENABLE_STORAGE_AZURE)
+  message(
+    WARNING
+      "Disabling Azure Blob Storage plugin because tenzir::storage_azure is not enabled in this build."
+  )
+  return()
+endif ()
 
 TenzirRegisterPlugin(
   TARGET azure-blob-storage
@@ -25,4 +22,5 @@ TenzirRegisterPlugin(
   INCLUDE_DIRECTORIES include
   BUILTINS GLOB "${CMAKE_CURRENT_SOURCE_DIR}/builtins/*.cpp")
 
-target_link_libraries(azure-blob-storage PUBLIC Azure::azure-storage-blobs)
+target_link_libraries(azure-blob-storage PUBLIC tenzir::storage_operators
+                                                tenzir::storage_azure)

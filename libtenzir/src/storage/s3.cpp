@@ -251,7 +251,9 @@ auto ensure_aws_sdk() -> void {
   struct Lifetime {
     Lifetime() {
       amazon::ensure_sdk();
-      Aws::InitAPI(Aws::SDKOptions{});
+      auto options = Aws::SDKOptions{};
+      options.httpOptions.preservePathSeparators = true;
+      Aws::InitAPI(options);
     }
   };
   [[maybe_unused]] static auto const lifetime = Lifetime{};

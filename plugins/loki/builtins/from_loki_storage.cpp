@@ -454,6 +454,7 @@ auto fetch_and_decode_chunk(std::shared_ptr<ArchiveStorage> storage,
   auto outcome = co_await spawn_blocking(
     [storage = std::move(storage), task = std::move(task), opts, use_key_lookup,
      ordered_by_from, safe_watermark_ns, token]() -> ChunkFetchOutcome {
+      auto blocking_guard = ScopedBlockingWorker{};
       if (token.isCancellationRequested()) {
         return ChunkFetchOutcome{.physical_key = task.key};
       }
@@ -552,6 +553,7 @@ auto load_delete_requests(ReaderConfig const& cfg,
   auto loaded = co_await spawn_blocking(
     [storage = cfg.storage, path, verify = cfg.verify_checksums, token]()
       -> Result<std::pair<uint64_t, ParsedDeleteRequests>, std::string> {
+      auto blocking_guard = ScopedBlockingWorker{};
       TRY(auto raw,
           storage->read_object(path, max_delete_requests_bytes, token));
       auto raw_size = uint64_t{raw.size()};
@@ -736,6 +738,7 @@ auto run_inventory_mode(ReaderConfig const& cfg,
           -> Result<std::tuple<uint64_t, std::vector<TsdbInventorySeries>,
                                std::vector<std::string>>,
                     std::string> {
+          auto blocking_guard = ScopedBlockingWorker{};
           auto warnings = std::vector<std::string>{};
           TRY(auto opened, storage->open_tsdb_index(
                              file, verify, max_index_bytes, warnings, token));
@@ -1419,6 +1422,7 @@ auto run_logs_mode(ReaderConfig const& cfg, ArchiveDiscovery const& discovery,
            token]() -> Result<std::tuple<uint64_t, std::vector<TsdbSeries>,
                                          std::vector<std::string>>,
                               std::string> {
+            auto blocking_guard = ScopedBlockingWorker{};
             auto warnings = std::vector<std::string>{};
             TRY(auto opened,
                 storage->open_tsdb_index(idx_file, verify, max_index_bytes,
@@ -1560,6 +1564,7 @@ auto run_reader_task(ReaderConfig cfg, std::shared_ptr<RuntimeState> runtime)
   auto discovered = co_await spawn_blocking([storage = cfg.storage, constraints,
                                              include_all, discover_deletes,
                                              token]() {
+    auto blocking_guard = ScopedBlockingWorker{};
     return storage->discover(constraints, include_all, discover_deletes, token);
   });
   if (not discovered) {

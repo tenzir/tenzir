@@ -34,6 +34,7 @@ if (Parquet_VERSION_MAJOR LESS 12)
   )
 endif ()
 
+target_link_libraries(parquet PUBLIC tenzir::storage)
 target_link_libraries(parquet PRIVATE "${PARQUET_LIBRARY}")
 if (TARGET parquet-test)
   target_link_libraries(parquet-test PRIVATE "${PARQUET_LIBRARY}")
