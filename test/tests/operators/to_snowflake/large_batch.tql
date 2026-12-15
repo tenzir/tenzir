@@ -1,0 +1,12 @@
+---
+assertions:
+  fixtures:
+    snowflake:
+      calls: [login, DESC, INSERT, renew, INSERT, result, logout]
+---
+// The two rows exceed 512 KiB together. Only session renewal retries the INSERT.
+from {id: 1}, {id: 2}
+batch 2
+nested = {text: "x".repeat(280000)}
+to_snowflake account_identifier="org-test", user_name="test", password="fixture",
+  database="DB", schema="PUBLIC", table="events\"2026", ingest_mode="append"
