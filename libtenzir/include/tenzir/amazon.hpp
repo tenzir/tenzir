@@ -35,6 +35,9 @@ namespace tenzir::amazon {
 /// Checks `AWS_ENDPOINT_URL_<service_suffix>` before `AWS_ENDPOINT_URL`.
 auto endpoint_override(std::string_view service_suffix) -> Option<std::string>;
 
+/// Returns the partition's DNS suffix without applying endpoint overrides.
+auto aws_partition_dns_suffix(std::string_view region) -> std::string;
+
 /// Builds the standard regional AWS service endpoint, respecting endpoint
 /// override environment variables.
 auto service_endpoint_url(std::string_view service, std::string_view region,
@@ -104,6 +107,10 @@ public:
            Aws::Http::HeaderValueCollection headers, std::string_view operation)
     -> Task<Result<http::Response, std::string>>;
 
+  auto put(std::string path, std::string body,
+           Aws::Http::HeaderValueCollection headers, std::string_view operation)
+    -> Task<Result<http::Response, std::string>>;
+
   auto post(std::string path, std::string body,
             std::vector<http::Header> headers, std::string_view operation)
     -> Task<Result<http::Response, std::string>>;
@@ -121,9 +128,15 @@ public:
 private:
   auto request_path(std::string path) const -> std::string;
 
-  auto sign_request(std::string_view path, std::string_view body,
-                    Aws::Http::HeaderValueCollection headers,
-                    std::string_view operation)
+  auto raw_request(Aws::Http::HttpMethod method, std::string path,
+                   std::string body, Aws::Http::HeaderValueCollection headers,
+                   std::string_view operation)
+    -> Task<Result<http::Response, std::string>>;
+
+  auto
+  sign_request(Aws::Http::HttpMethod method, std::string_view path,
+               std::string_view body, Aws::Http::HeaderValueCollection headers,
+               std::string_view operation)
     -> Result<std::vector<http::Header>, std::string>;
 
   std::string service_;

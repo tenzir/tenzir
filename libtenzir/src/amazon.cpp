@@ -25,6 +25,7 @@
 #include <aws/core/utils/StringUtils.h>
 #include <boost/url/parse.hpp>
 #include <boost/url/url.hpp>
+#include <proxygen/lib/http/HTTPMethod.h>
 
 #include <regex>
 
@@ -273,19 +274,42 @@ auto SignedHttpClient::raw_post(std::string path, std::string body,
                                 Aws::Http::HeaderValueCollection headers,
                                 std::string_view operation)
   -> Task<Result<http::Response, std::string>> {
+  return raw_request(Aws::Http::HttpMethod::HTTP_POST, std::move(path),
+                     std::move(body), std::move(headers), operation);
+}
+
+auto SignedHttpClient::put(std::string path, std::string body,
+                           Aws::Http::HeaderValueCollection headers,
+                           std::string_view operation)
+  -> Task<Result<http::Response, std::string>> {
+  auto response
+    = co_await raw_request(Aws::Http::HttpMethod::HTTP_PUT, std::move(path),
+                           std::move(body), std::move(headers), operation);
+  co_return aws_response(std::move(response), operation);
+}
+
+auto SignedHttpClient::raw_request(Aws::Http::HttpMethod method,
+                                   std::string path, std::string body,
+                                   Aws::Http::HeaderValueCollection headers,
+                                   std::string_view operation)
+  -> Task<Result<http::Response, std::string>> {
   auto pool_path = request_path(path);
   auto make_headers
-    = [this, path = std::move(path), body = body, headers = std::move(headers),
+    = [this, method, path = std::move(path), body = body,
+       headers = std::move(headers),
        operation = std::string{
          operation}]() -> Task<Result<std::vector<http::Header>, std::string>> {
     // Signing hashes the body, and it refreshes expired credentials
     // synchronously, which may take seconds of network calls.
     co_return co_await spawn_blocking([&] {
-      return sign_request(path, body, headers, operation);
+      return sign_request(method, path, body, headers, operation);
     });
   };
-  auto response = co_await pool_->post(std::move(pool_path), std::move(body),
-                                       std::move(make_headers));
+  auto verb = method == Aws::Http::HttpMethod::HTTP_PUT
+                ? proxygen::HTTPMethod::PUT
+                : proxygen::HTTPMethod::POST;
+  auto response = co_await pool_->request(
+    verb, std::move(pool_path), std::move(body), std::move(make_headers));
   if (response.is_err()) {
     co_return Err{fmt::format("{} request failed: {}", operation,
                               std::move(response).unwrap_err())};
@@ -323,7 +347,8 @@ auto SignedHttpClient::stream_post(std::string path, std::string body,
     // Signing hashes the body, and it refreshes expired credentials
     // synchronously, which may take seconds of network calls.
     co_return co_await spawn_blocking([&] {
-      return sign_request(path, body, headers, operation);
+      return sign_request(Aws::Http::HttpMethod::HTTP_POST, path, body, headers,
+                          operation);
     });
   };
   co_return co_await pool_->stream_post(std::move(pool_path), std::move(body),
@@ -342,7 +367,8 @@ auto SignedHttpClient::request_path(std::string path) const -> std::string {
   return fmt::format("{}{}", base_path_, path);
 }
 
-auto SignedHttpClient::sign_request(std::string_view path,
+auto SignedHttpClient::sign_request(Aws::Http::HttpMethod method,
+                                    std::string_view path,
                                     std::string_view body,
                                     Aws::Http::HeaderValueCollection headers,
                                     std::string_view operation)
@@ -353,8 +379,7 @@ auto SignedHttpClient::sign_request(std::string_view path,
   auto signed_path = request_path(std::string{path});
   auto url = fmt::format("{}{}", endpoint_, signed_path);
   auto uri = Aws::Http::URI{Aws::String{url.c_str(), url.size()}};
-  auto request = Aws::Http::Standard::StandardHttpRequest{
-    uri, Aws::Http::HttpMethod::HTTP_POST};
+  auto request = Aws::Http::Standard::StandardHttpRequest{uri, method};
   for (auto const& [name, value] : headers) {
     request.SetHeaderValue(name, value);
   }

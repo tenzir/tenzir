@@ -2,7 +2,7 @@
 assertions:
   fixtures:
     snowflake:
-      calls: [login, CREATE, DESC, INSERT, renew, INSERT, result, logout]
+      calls: [login, CREATE, stage, PUT, upload, COPY, renew, COPY, result, logout]
       rows:
         - {id: 1, nested: {text: "it's data"}, extra: true, payload: null}
         - {id: 2, nested: {text: other}, extra: false, payload: "dGVzdA=="}
