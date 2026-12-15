@@ -1,0 +1,5 @@
+from {id: 1}
+parallel 3 {
+  to_snowflake account_identifier="org-test", user_name="test", password="fixture",
+    database="DB", schema="PUBLIC", table="events", ingest_mode="append"
+}

@@ -1,0 +1,7 @@
+runner: dump-plan
+requires:
+  operators:
+    - to_snowflake
+skip:
+  on: capability-unavailable
+  reason: requires the to_snowflake plugin
