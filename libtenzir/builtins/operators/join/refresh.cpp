@@ -417,9 +417,9 @@ private:
       shadow_index_ = None{};
       co_return false;
     }
-    auto const diag_behavior = is_initial ? DiagnosticBehavior::Unchanged
-                                          : DiagnosticBehavior::ErrorToWarning;
-    co_await ctx.spawn_sub(data{gen}, std::move(*plan), diag_behavior);
+    plan->domains.front().errors
+      = is_initial ? ir::ErrorPolicy::propagate : ir::ErrorPolicy::demote;
+    co_await ctx.spawn_sub(data{gen}, std::move(*plan));
     co_return true;
   }
 

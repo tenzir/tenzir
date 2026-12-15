@@ -1,0 +1,4 @@
+// A source inside a diagnostic domain is fed by the plan input like any other.
+quiet {
+  from {x: 1}
+}

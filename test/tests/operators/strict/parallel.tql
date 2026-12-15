@@ -1,0 +1,10 @@
+---
+error: true
+---
+
+from {x: 1}
+strict {
+  parallel 2 {
+    y = int("invalid")
+  }
+}

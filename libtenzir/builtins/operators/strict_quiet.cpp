@@ -6,260 +6,173 @@
 // SPDX-FileCopyrightText: (c) 2025 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-#include <tenzir/concept/parseable/string/char_class.hpp>
-#include <tenzir/concept/parseable/tenzir/pipeline.hpp>
-#include <tenzir/detail/string_literal.hpp>
-#include <tenzir/error.hpp>
-#include <tenzir/ir.hpp>
-#include <tenzir/logger.hpp>
-#include <tenzir/operator_plugin.hpp>
-#include <tenzir/pipeline.hpp>
-#include <tenzir/plugin.hpp>
-#include <tenzir/tql2/plugin.hpp>
+#include "tenzir/compile_ctx.hpp"
+#include "tenzir/detail/scope_guard.hpp"
+#include "tenzir/ir.hpp"
+#include "tenzir/operator_plugin.hpp"
+#include "tenzir/panic.hpp"
+#include "tenzir/pipeline.hpp"
+#include "tenzir/plugin/register.hpp"
+#include "tenzir/substitute_ctx.hpp"
+#include "tenzir/tql2/plugin.hpp"
 
-#include <arrow/type.h>
+#include <string_view>
 
 namespace tenzir::plugins::strict_quiet {
 
 namespace {
 
-// --- New-executor implementation ---
-
-struct DiagnosticScopeArgs {
-  located<ir::pipeline> pipe;
+/// `strict { … }`: warnings within the block become errors.
+struct Strict {
+  static constexpr auto name = std::string_view{"strict"};
+  static constexpr auto warnings = ir::WarningPolicy::promote;
 };
 
-// Primary template: non-void input, non-void output.
-template <DiagnosticBehavior Behavior, class Input, class Output>
-class DiagnosticScopeOp final : public Operator<Input, Output> {
-public:
-  explicit DiagnosticScopeOp(DiagnosticScopeArgs args)
-    : args_{std::move(args)} {
-  }
-
-  auto start(OpCtx& ctx) -> Task<void> override {
-    if (not co_await ctx.plan_and_spawn_sub<Input>(int64_t{0}, args_.pipe.inner,
-                                                   Behavior)) {
-      co_return;
-    }
-  }
-
-  auto process(Input input, Push<Output>& push, OpCtx& ctx)
-    -> Task<void> override {
-    TENZIR_UNUSED(push);
-    auto sub = ctx.get_sub(int64_t{0});
-    if (not sub) {
-      co_return;
-    }
-    std::ignore = co_await as<SubHandle<Input>>(*sub).push(std::move(input));
-  }
-
-  auto process_sub(SubKeyView key, chunk_ptr chunk, Push<Output>& push,
-                   OpCtx& ctx) -> Task<void> override {
-    TENZIR_UNUSED(key, ctx);
-    if constexpr (std::same_as<Output, chunk_ptr>) {
-      co_await push(std::move(chunk));
-    } else {
-      TENZIR_UNREACHABLE();
-    }
-  }
-
-private:
-  DiagnosticScopeArgs args_;
+/// `quiet { … }`: warnings within the block are dropped.
+///
+/// Experimental: suppress runtime warnings until selective diagnostic handling
+/// and dead-letter queues have a defined contract.
+struct Quiet {
+  static constexpr auto name = std::string_view{"quiet"};
+  static constexpr auto warnings = ir::WarningPolicy::suppress;
 };
 
-// Partial specialisation: void output, non-void input.
-template <DiagnosticBehavior Behavior, class Input>
-class DiagnosticScopeOp<Behavior, Input, void> final
-  : public Operator<Input, void> {
-public:
-  explicit DiagnosticScopeOp(DiagnosticScopeArgs args)
-    : args_{std::move(args)} {
-  }
+struct DiagnosticScopeArgs {};
 
-  auto start(OpCtx& ctx) -> Task<void> override {
-    if (not co_await ctx.plan_and_spawn_sub<Input>(int64_t{0}, args_.pipe.inner,
-                                                   Behavior)) {
-      co_return;
-    }
-  }
-
-  auto process(Input input, OpCtx& ctx) -> Task<void> override {
-    auto sub = ctx.get_sub(int64_t{0});
-    if (not sub) {
-      co_return;
-    }
-    std::ignore = co_await as<SubHandle<Input>>(*sub).push(std::move(input));
-  }
-
-private:
-  DiagnosticScopeArgs args_;
-};
-
-// Partial specialisation: void input, non-void output.
-template <DiagnosticBehavior Behavior, class Output>
-class DiagnosticScopeOp<Behavior, void, Output> final
-  : public Operator<void, Output> {
-public:
-  explicit DiagnosticScopeOp(DiagnosticScopeArgs args)
-    : args_{std::move(args)} {
-  }
-
-  auto start(OpCtx& ctx) -> Task<void> override {
-    if (not co_await ctx.plan_and_spawn_sub<void>(int64_t{0}, args_.pipe.inner,
-                                                  Behavior)) {
-      co_return;
-    }
-  }
-
-  auto state() -> OperatorState override {
-    return OperatorState::done;
-  }
-
-  auto process_sub(SubKeyView key, chunk_ptr chunk, Push<Output>& push,
-                   OpCtx& ctx) -> Task<void> override {
-    TENZIR_UNUSED(key, ctx);
-    if constexpr (std::same_as<Output, chunk_ptr>) {
-      co_await push(std::move(chunk));
-    } else {
-      TENZIR_UNREACHABLE();
-    }
-  }
-
-private:
-  DiagnosticScopeArgs args_;
-};
-
-// Full specialisation: void input, void output.
-template <DiagnosticBehavior Behavior>
-class DiagnosticScopeOp<Behavior, void, void> final
-  : public Operator<void, void> {
-public:
-  explicit DiagnosticScopeOp(DiagnosticScopeArgs args)
-    : args_{std::move(args)} {
-  }
-
-  auto start(OpCtx& ctx) -> Task<void> override {
-    if (not co_await ctx.plan_and_spawn_sub<void>(int64_t{0}, args_.pipe.inner,
-                                                  Behavior)) {
-      co_return;
-    }
-  }
-
-  auto state() -> OperatorState override {
-    return OperatorState::done;
-  }
-
-private:
-  DiagnosticScopeArgs args_;
-};
-
-template <DiagnosticBehavior Behavior>
+template <class Traits>
 auto describe_diagnostic_scope() -> Description {
   auto d = Describer<DiagnosticScopeArgs>{};
-  // Optimize the subpipeline independently in plan_and_spawn_sub(). Pushing
-  // downstream predicates into it would change their diagnostic behavior.
-  auto pipe = d.pipeline(&DiagnosticScopeArgs::pipe, SubOptimize::off);
-  d.spawner([pipe]<class Input>(DescribeCtx& ctx)
-              -> failure_or<Option<SpawnWith<DiagnosticScopeArgs, Input>>> {
-    TRY(auto p, ctx.get(pipe));
-    TRY(auto output, p.inner.infer_type(tag_v<Input>, ctx));
-    // Files only feed readers, so the subpipeline must produce events.
-    if constexpr (std::same_as<Input, FileHandle>) {
-      if (output.template is_not<nova::Events>()) {
-        diagnostic::error("subpipeline must produce events, not {}", output)
-          .primary(p.source)
-          .emit(ctx);
-        return failure::promise();
-      }
-      return [](DiagnosticScopeArgs args) {
-        return DiagnosticScopeOp<Behavior, Input, nova::Events>{
-          std::move(args)};
-      };
-    } else {
-      return match(
-        output,
-        [&](tag<table_slice>)
-          -> failure_or<Option<SpawnWith<DiagnosticScopeArgs, Input>>> {
-          if constexpr (std::same_as<Input, nova::Events>) {
-            diagnostic::error("subpipeline must not produce events")
-              .primary(p.source)
-              .emit(ctx);
-            return failure::promise();
-          } else {
-            return [](DiagnosticScopeArgs args) {
-              return DiagnosticScopeOp<Behavior, Input, table_slice>{
-                std::move(args)};
-            };
-          }
-        },
-        [](tag<chunk_ptr>)
-          -> failure_or<Option<SpawnWith<DiagnosticScopeArgs, Input>>> {
-          return [](DiagnosticScopeArgs args) {
-            return DiagnosticScopeOp<Behavior, Input, chunk_ptr>{
-              std::move(args)};
-          };
-        },
-        [](tag<void>)
-          -> failure_or<Option<SpawnWith<DiagnosticScopeArgs, Input>>> {
-          return [](DiagnosticScopeArgs args) {
-            return DiagnosticScopeOp<Behavior, Input, void>{std::move(args)};
-          };
-        },
-        [&](tag<nova::Events>)
-          -> failure_or<Option<SpawnWith<DiagnosticScopeArgs, Input>>> {
-          if constexpr (concepts::one_of<Input, void, chunk_ptr, nova::Events>) {
-            return [](DiagnosticScopeArgs args) {
-              return DiagnosticScopeOp<Behavior, Input, nova::Events>{
-                std::move(args)};
-            };
-          } else {
-            diagnostic::error("subpipeline must not produce nova_events")
-              .primary(p.source)
-              .emit(ctx);
-            return failure::promise();
-          }
-        },
-        [](tag<FileHandle>)
-          -> failure_or<Option<SpawnWith<DiagnosticScopeArgs, Input>>> {
-          // Only an empty subpipeline over files produces files.
-          TENZIR_UNREACHABLE();
-        });
-    }
-  });
-  return d.without_optimize();
+  d.name(std::string{Traits::name});
+  // `DiagnosticScopeIr::optimize()` optimizes the subpipeline itself, as it
+  // must not let anything cross the block's boundary.
+  d.pipeline(SubOptimize::off);
+  d.inline_pipeline();
+  return d.only_arguments();
 }
 
-// --- Plugin ---
-
-struct strict : public virtual OperatorPlugin {
+/// Applies a warning policy to the runtime diagnostics of a subpipeline.
+///
+/// The block is no operator of its own at runtime. Planning lowers its
+/// subpipeline into the enclosing plan, within a diagnostic domain that
+/// applies the policy. Plan-time diagnostics are not affected.
+template <class Traits>
+class DiagnosticScopeIr final : public ir::Operator {
 public:
-  auto name() const -> std::string override {
-    return "strict";
+  using Arguments
+    = OperatorArguments<DiagnosticScopeArgs, describe_diagnostic_scope<Traits>>;
+
+  DiagnosticScopeIr() = default;
+
+  explicit DiagnosticScopeIr(Arguments args) : args_{std::move(args)} {
   }
 
-  auto describe() const -> Description override {
-    return describe_diagnostic_scope<DiagnosticBehavior::WarningToError>();
+  auto name() const -> std::string override {
+    return fmt::format("{}_ir", Traits::name);
+  }
+
+  auto copy() const -> Box<ir::Operator> override {
+    return DiagnosticScopeIr{args_};
+  }
+
+  auto move() && -> Box<ir::Operator> override {
+    return DiagnosticScopeIr{std::move(args_)};
+  }
+
+  auto infer_type(element_type_tag input, base_ctx ctx) const
+    -> failure_or<element_type_tag> override {
+    auto pipe = args_.pipe();
+    TENZIR_ASSERT(pipe);
+    return pipe->inner.infer_type(input, ctx);
+  }
+
+  auto substitute(substitute_ctx ctx, bool instantiate)
+    -> failure_or<void> override {
+    return args_.substitute(ctx, instantiate);
+  }
+
+  auto optimize(ir::OptimizeRequest req,
+                const ir::OptimizeCtx& octx) && -> ir::OptimizeResult override {
+    // The block is a full optimization barrier in both directions. Moving a
+    // predicate, a limit, or a projection across it would change which
+    // diagnostics occur and how the block treats them. So optimize the
+    // subpipeline as if nothing followed it.
+    auto pipe = args_.pipe();
+    TENZIR_ASSERT(pipe);
+    auto sub = std::move(pipe->inner)
+                 .optimize(
+                   ir::OptimizeRequest{
+                     .filter = {},
+                     .order = EventOrder::ordered,
+                     .limit = None{},
+                     .projection = None{},
+                   },
+                   octx);
+    // Filters that the subpipeline would push upstream stay inside the block.
+    pipe->inner = std::move(sub.replacement);
+    pipe->inner.prepend(std::move(sub.filter), octx.reg);
+    // Filters from downstream stay behind the block.
+    auto replacement = ir::pipeline{};
+    replacement.operators.push_back(std::move(*this).move());
+    replacement.append(std::move(req.filter), octx.reg);
+    return {
+      .filter = {},
+      .order = EventOrder::ordered,
+      .replacement = std::move(replacement),
+    };
+  }
+
+  auto spawn(element_type_tag, registry const&) const -> AnyOperator override {
+    panic("`{}` must be lowered into the plan before spawning", Traits::name);
+  }
+
+  auto plan(ir::PlanBuilder& builder, ir::PlanPorts input,
+            diagnostic_handler& dh) && -> failure_or<ir::PlanPorts> override {
+    auto pipe = args_.take_pipe();
+    builder.push_domain_scope(Traits::warnings, args_.main_location());
+    auto guard = detail::scope_guard([&]() noexcept {
+      builder.pop_domain_scope();
+    });
+    return builder.lower_pipeline(std::move(pipe.inner), std::move(input), dh);
+  }
+
+  auto main_location() const -> location override {
+    return args_.main_location();
+  }
+
+  friend auto inspect(auto& f, DiagnosticScopeIr& x) -> bool {
+    return f.apply(x.args_);
+  }
+
+private:
+  Arguments args_;
+};
+
+template <class Traits>
+class Plugin final : public virtual operator_compiler_plugin {
+public:
+  auto name() const -> std::string override {
+    return std::string{Traits::name};
+  }
+
+  auto compile(ast::invocation inv, compile_ctx ctx) const
+    -> failure_or<ir::CompileResult> override {
+    TRY(auto args,
+        DiagnosticScopeIr<Traits>::Arguments::parse(std::move(inv), ctx));
+    return DiagnosticScopeIr<Traits>{std::move(args)};
   }
 };
 
-// Experimental: suppress runtime warnings until selective diagnostic handling
-// and dead-letter queues have a defined contract.
-class QuietPlugin final : public OperatorPlugin {
-public:
-  auto name() const -> std::string override {
-    return "quiet";
-  }
-
-  auto describe() const -> Description override {
-    return describe_diagnostic_scope<DiagnosticBehavior::SuppressWarnings>();
-  }
-};
+using StrictPlugin = Plugin<Strict>;
+using QuietPlugin = Plugin<Quiet>;
+using StrictIrPlugin
+  = inspection_plugin<ir::Operator, DiagnosticScopeIr<Strict>>;
+using QuietIrPlugin = inspection_plugin<ir::Operator, DiagnosticScopeIr<Quiet>>;
 
 } // namespace
 
 } // namespace tenzir::plugins::strict_quiet
 
-TENZIR_REGISTER_PLUGIN(tenzir::plugins::strict_quiet::strict)
-
+TENZIR_REGISTER_PLUGIN(tenzir::plugins::strict_quiet::StrictPlugin)
 TENZIR_REGISTER_PLUGIN(tenzir::plugins::strict_quiet::QuietPlugin)
+TENZIR_REGISTER_PLUGIN(tenzir::plugins::strict_quiet::StrictIrPlugin)
+TENZIR_REGISTER_PLUGIN(tenzir::plugins::strict_quiet::QuietIrPlugin)

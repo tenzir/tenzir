@@ -1,0 +1,7 @@
+● {input}
+│
+● from [quiet]
+│
+● to_stdout
+│
+● {output}

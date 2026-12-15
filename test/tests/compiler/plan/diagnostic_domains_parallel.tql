@@ -1,0 +1,12 @@
+// Diagnostic domains and parallel blocks compose in either order.
+from {x: 1}
+parallel 2 {
+  quiet {
+    y = int("a")
+  }
+}
+strict {
+  parallel 3 {
+    z = 1
+  }
+}

@@ -298,8 +298,7 @@ public:
         // labels of its peer.
         if (not co_await ctx.plan_and_spawn_sub<void>(
               sub_key_for(conn_id), std::move(pipeline_copy),
-              DiagnosticBehavior::ErrorToWarning,
-              impl_.meter_labels(accepted.info))) {
+              ir::ErrorPolicy::demote, impl_.meter_labels(accepted.info))) {
           Impl::close_connection_state(state);
           close_stream_transport(std::move(transport));
           release_connection_slot();

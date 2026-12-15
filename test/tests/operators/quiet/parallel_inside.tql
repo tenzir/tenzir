@@ -1,0 +1,7 @@
+from {x: 1}, {x: 2}
+quiet {
+  parallel 2 {
+    y = int("invalid")
+  }
+}
+sort x

@@ -318,8 +318,7 @@ public:
   }
 
   auto start(OpCtx& ctx) -> Task<void> override {
-    co_await ctx.spawn_sub(int64_t{0}, forward_plan(),
-                           DiagnosticBehavior::Unchanged);
+    co_await ctx.spawn_sub(int64_t{0}, forward_plan());
     control_->ready.notify_one();
   }
 

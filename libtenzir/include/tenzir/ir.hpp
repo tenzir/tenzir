@@ -1037,6 +1037,46 @@ auto resolve(std::string_view source, Option<std::string_view> flag,
 
 } // namespace parallelism
 
+/// How a diagnostic domain treats warnings that its operators emit.
+enum class WarningPolicy {
+  /// Pass warnings on to the parent domain unchanged.
+  forward,
+  /// Emit warnings as errors, as `strict` does.
+  promote,
+  /// Drop warnings, as `quiet` does.
+  suppress,
+};
+
+/// How a diagnostic domain treats errors that its operators emit.
+enum class ErrorPolicy {
+  /// Pass errors on to the parent domain, which fails it.
+  propagate,
+  /// Emit errors as warnings and stop the domain instead of failing its
+  /// parent.
+  ///
+  /// Only the root domain of a plan that runs as a subpipeline may demote
+  /// errors. Stopping the plan then fails only the subpipeline, which the
+  /// operator that spawned it observes through `finish_sub`.
+  demote,
+};
+
+/// A static region of a plan whose runtime diagnostics share a policy.
+///
+/// Diagnostics flow from an operator's domain towards the root domain. Each
+/// domain applies its policy and forwards the result to its parent, so nested
+/// domains compose like nested diagnostic handlers. Plan-time diagnostics are
+/// not affected.
+struct Domain {
+  /// Index into `Plan::domains`, or `None` for the root domain.
+  Option<size_t> parent;
+  /// What happens to warnings emitted within the domain.
+  WarningPolicy warnings = WarningPolicy::forward;
+  /// What happens to errors emitted within the domain.
+  ErrorPolicy errors = ErrorPolicy::propagate;
+  /// The operator that introduced the domain.
+  location source = location::unknown;
+};
+
 /// A stage in the pipeline plan: one logical IR operator together with its
 /// degree of parallelism. When the plan is spawned, this stage becomes
 /// `parallelism` runtime operator instances.
@@ -1045,6 +1085,8 @@ struct PlannedOperator {
   OpId id;
   /// The (optimized, instantiated) IR operator backing this node.
   Box<Operator> op;
+  /// Index into `Plan::domains` of the diagnostic domain this node runs in.
+  size_t domain = 0;
   /// The number of runtime instances to spawn for this node.
   size_t parallelism = 1;
   /// The number of instances to assume when deriving the kind of this node's
@@ -1123,6 +1165,9 @@ struct Channel {
 struct Plan {
   std::vector<PlannedOperator> operators;
   std::vector<Channel> channels;
+  /// The diagnostic domains of the plan. `domains[0]` is the root domain,
+  /// which every plan has and which forwards everything.
+  std::vector<Domain> domains = {Domain{}};
   location definition_location = location::unknown;
 
   auto input_type() const -> element_type_tag;
@@ -1274,6 +1319,13 @@ public:
     par_scopes_.pop_back();
   }
 
+  /// Open a nested diagnostic domain. Nodes added until the matching
+  /// `pop_domain_scope()` run in it. Its parent is the current domain.
+  auto push_domain_scope(WarningPolicy warnings, location source) -> void;
+
+  /// Close the innermost domain opened with `push_domain_scope()`.
+  auto pop_domain_scope() -> void;
+
 private:
   struct IdEntry {
     size_t plan_node;
@@ -1309,6 +1361,8 @@ private:
   Plan& plan_;
   Ref<registry const> reg_;
   std::vector<Parallelism> par_scopes_;
+  /// Index into `Plan::domains` of the domain that new nodes run in.
+  size_t domain_ = 0;
   /// A tree of operator sequences mirroring the optimized IR. This is separate
   /// from the execution DAG so metrics IDs preserve IR order. Synthetic nodes
   /// are inserted at their physical position relative to neighboring nodes.

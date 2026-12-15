@@ -300,7 +300,12 @@ auto fan_line(const LaneSet& lanes, std::span<const Leg> legs, bool down)
 /// separated annotation group: `x<n>` for the number of parallel instances,
 /// and `keyed` when input is partitioned by key. Operators with no such
 /// properties carry no parentheses.
-auto plan_node_label(const ir::PlannedOperator& node) -> std::string {
+///
+/// Nodes outside the root diagnostic domain carry a bracketed suffix that
+/// names the policies of their enclosing domains, outermost first, such as
+/// `[quiet, strict]`.
+auto plan_node_label(const ir::Plan& plan, const ir::PlannedOperator& node)
+  -> std::string {
   auto label = node.op->display_name();
   auto annotations = std::vector<std::string>{};
   if (node.parallelism > 1) {
@@ -311,6 +316,26 @@ auto plan_node_label(const ir::PlannedOperator& node) -> std::string {
   }
   if (not annotations.empty()) {
     label += fmt::format("({})", fmt::join(annotations, ", "));
+  }
+  auto domains = std::vector<std::string_view>{};
+  for (auto domain = Option<size_t>{node.domain}; domain;) {
+    TENZIR_ASSERT(*domain < plan.domains.size());
+    const auto& d = plan.domains[*domain];
+    switch (d.warnings) {
+      case ir::WarningPolicy::forward:
+        break;
+      case ir::WarningPolicy::promote:
+        domains.emplace_back("strict");
+        break;
+      case ir::WarningPolicy::suppress:
+        domains.emplace_back("quiet");
+        break;
+    }
+    domain = d.parent;
+  }
+  if (not domains.empty()) {
+    std::ranges::reverse(domains);
+    label += fmt::format(" [{}]", fmt::join(domains, ", "));
   }
   return label;
 }
@@ -366,7 +391,7 @@ auto ir::fmt_ir_plan(const ir::Plan& plan) -> std::string {
     if (node == output_node) {
       return "{output}";
     }
-    return plan_node_label(plan.operators[node]);
+    return plan_node_label(plan, plan.operators[node]);
   };
   // Nodes without incoming channels are emitted in this order: the plan input
   // first, then the operators, and the plan output last.

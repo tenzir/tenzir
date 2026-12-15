@@ -9,6 +9,7 @@
 #include "tenzir/async/executor.hpp"
 
 #include "tenzir/arc.hpp"
+#include "tenzir/async/domain_diag_handler.hpp"
 #include "tenzir/async/fetch_node.hpp"
 #include "tenzir/async/join_set.hpp"
 #include "tenzir/async/log.hpp"
@@ -398,57 +399,24 @@ private:
   Ref<secret_censor> censor_;
 };
 
-// Suppression does not isolate failures: errors still reach the parent.
-class WarningSuppressingDiagHandler final : public DiagHandler {
+// Emits errors from a subpipeline as warnings to its parent handler, and
+// cancels the subpipeline via its own source so that the owner can stop the
+// isolated computation.
+class ErrorDemotingDiagHandler final : public DiagHandler {
 public:
-  explicit WarningSuppressingDiagHandler(DiagHandler& dh) : dh_{dh} {
-  }
-
-  auto emit(diagnostic diag) -> void override {
-    if (diag.severity != severity::warning) {
-      dh_->emit(std::move(diag));
-    }
-  }
-
-  auto failure() -> failure_or<void> override {
-    return dh_->failure();
-  }
-
-private:
-  Ref<DiagHandler> dh_;
-};
-
-// Transforms diagnostic severity between a subpipeline and its parent handler.
-//
-// ErrorToWarning (ErrorDemotingDiagHandler): emits errors as warnings
-//   and cancels the sub via its own source so the owner can stop the isolated
-//   computation.
-// WarningToError (WarningPromotingDiagHandler): promotes warnings to
-//   errors and forwards them to the parent handler which drives cancellation.
-template <DiagnosticBehavior Behaviour>
-  requires(Behaviour == DiagnosticBehavior::ErrorToWarning
-           or Behaviour == DiagnosticBehavior::WarningToError)
-class DiagTransformHandler final : public DiagHandler {
-public:
-  DiagTransformHandler(DiagHandler& dh,
-                       std::shared_ptr<folly::CancellationSource> source)
+  ErrorDemotingDiagHandler(DiagHandler& dh,
+                           std::shared_ptr<folly::CancellationSource> source)
     : dh_{dh}, cancel_source_{std::move(source)} {
   }
 
   auto emit(diagnostic d) -> void override {
     auto lock = std::scoped_lock{mutex_};
-    if constexpr (Behaviour == DiagnosticBehavior::WarningToError) {
-      if (d.severity == severity::warning) {
-        d.severity = severity::error;
+    if (d.severity == severity::error) {
+      if (not failure_.is_error()) {
+        failure_ = failure::promise();
+        cancel_source_->requestCancellation();
       }
-    } else {
-      if (d.severity == severity::error) {
-        if (not failure_.is_error()) {
-          failure_ = failure::promise();
-          cancel_source_->requestCancellation();
-        }
-        d.severity = severity::warning;
-      }
+      d.severity = severity::warning;
     }
     // The root handler observes every occurrence before deduplicating its
     // local output. Forward after severity transformation and censoring so
@@ -457,12 +425,8 @@ public:
   }
 
   auto failure() -> failure_or<void> override {
-    if constexpr (Behaviour == DiagnosticBehavior::WarningToError) {
-      return {};
-    } else {
-      auto lock = std::scoped_lock{mutex_};
-      return failure_;
-    }
+    auto lock = std::scoped_lock{mutex_};
+    return failure_;
   }
 
   auto cancellation_token() const -> folly::CancellationToken {
@@ -475,11 +439,6 @@ private:
   std::shared_ptr<folly::CancellationSource> cancel_source_;
   failure_or<void> failure_;
 };
-
-using ErrorDemotingDiagHandler
-  = DiagTransformHandler<DiagnosticBehavior::ErrorToWarning>;
-using WarningPromotingDiagHandler
-  = DiagTransformHandler<DiagnosticBehavior::WarningToError>;
 
 /// Core execution logic for a single operator.
 ///
@@ -886,15 +845,18 @@ private:
     co_return {};
   }
 
-  auto spawn_sub(SubKey key, ir::Plan plan, DiagnosticBehavior diag_behavior,
-                 std::vector<MetricsLabel> meter_labels)
+  auto
+  spawn_sub(SubKey key, ir::Plan plan, std::vector<MetricsLabel> meter_labels)
     -> Task<AnySubHandle&> override {
-    switch (diag_behavior) {
-      case DiagnosticBehavior::Unchanged:
+    // The root domain's error policy applies at the subpipeline boundary:
+    // demoting errors stops the whole subpipeline, so it gets a cancellation
+    // source of its own.
+    switch (plan.domains.front().errors) {
+      case ir::ErrorPolicy::propagate:
         return spawn_sub_impl(std::move(key), std::move(plan), dh_,
                               folly::CancellationToken{},
                               std::move(meter_labels));
-      case DiagnosticBehavior::ErrorToWarning: {
+      case ir::ErrorPolicy::demote: {
         auto cancel_source = std::make_shared<folly::CancellationSource>();
         auto sub_cancel_token = cancel_source->getToken();
         return spawn_sub_impl(
@@ -902,19 +864,6 @@ private:
           Arc<DiagHandler>{std::in_place_type<ErrorDemotingDiagHandler>, *dh_,
                            std::move(cancel_source)},
           sub_cancel_token, std::move(meter_labels));
-      }
-      case DiagnosticBehavior::SuppressWarnings:
-        return spawn_sub_impl(
-          std::move(key), std::move(plan),
-          Arc<DiagHandler>{std::in_place_type<WarningSuppressingDiagHandler>,
-                           *dh_},
-          folly::CancellationToken{}, std::move(meter_labels));
-      case DiagnosticBehavior::WarningToError: {
-        return spawn_sub_impl(
-          std::move(key), std::move(plan),
-          Arc<DiagHandler>{std::in_place_type<WarningPromotingDiagHandler>,
-                           *dh_, nullptr},
-          folly::CancellationToken{}, std::move(meter_labels));
       }
     }
     TENZIR_UNREACHABLE();
@@ -2009,7 +1958,7 @@ public:
       id_{std::move(id)},
       exec_ctx_{exec_ctx},
       sys_{sys},
-      dh_{dh} {
+      domains_{*plan_, dh} {
     // TODO: Validate types, just to make sure.
   }
 
@@ -2234,11 +2183,12 @@ private:
       (*registration_)
         ->attach_operator_stats(instance_of_[index], std::move(*stats));
     }
+    auto& dh = domains_[plan_->operators[instance_of_[index]].domain];
     auto task
       = run_operator(std::move(operators_[index]), job_id,
                      std::move(input_pulls), std::move(ports),
                      std::move(from_control_receiver),
-                     std::move(to_control_sender), op_id, exec_ctx_, sys_, dh_,
+                     std::move(to_control_sender), op_id, exec_ctx_, sys_, dh,
                      registration_, instance_of_[index], std::move(meters));
     driver_.add([task = std::move(task), index,
                  executor = std::move(
@@ -2388,7 +2338,9 @@ private:
   PipeId id_;
   ExecCtx& exec_ctx_;
   caf::actor_system& sys_;
-  DiagHandler& dh_;
+  /// The diagnostic handler of each domain of the plan. The root domain
+  /// forwards to the handler that the plan runs with.
+  DomainDiagHandlers domains_;
 
   struct OpControl {
     Option<Sender<FromControl>> sender;
@@ -2472,6 +2424,8 @@ struct GracefulStopRequested {};
 auto execute_plan(ir::Plan plan, ExecCtx& exec_ctx, caf::actor_system& sys,
                   DiagHandler& dh, Notify* graceful_stop)
   -> Task<PlanCompletion> {
+  // Only a subpipeline can demote its errors, as warnings to its parent.
+  TENZIR_ASSERT(plan.domains.front().errors == ir::ErrorPolicy::propagate);
   auto completion = PlanCompletion::completed;
   auto id = new_pipe_id();
   if (auto observer = exec_ctx.inspection()) {
@@ -2608,6 +2562,8 @@ auto execute_plan_with_io(ir::Plan plan, ExecCtx& exec_ctx,
                           caf::actor_system& sys, DiagHandler& dh,
                           PipelineFeeder<T> feed_input,
                           PipelineDrainer<T> drain_output) -> Task<void> {
+  // Only a subpipeline can demote its errors, as warnings to its parent.
+  TENZIR_ASSERT(plan.domains.front().errors == ir::ErrorPolicy::propagate);
   auto num_ops = std::max(plan.size(), size_t{1});
   auto id = new_pipe_id();
   auto [push_input, pull_input, input_stats]

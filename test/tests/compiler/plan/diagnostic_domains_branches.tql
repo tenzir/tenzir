@@ -1,0 +1,14 @@
+// Diagnostic domains apply to the operators of nested pipelines, which are
+// lowered into the enclosing plan.
+from {x: 1}
+fork {
+  quiet {
+    y = int("a")
+  }
+  discard
+}
+if x == 1 {
+  strict {
+    z = 1
+  }
+}

@@ -1,0 +1,11 @@
+// `strict` and `quiet` add no operators of their own. Their operators run in
+// the enclosing plan and carry the policies of their diagnostic domains,
+// outermost first.
+from {x: 1}
+quiet {
+  y = int("a")
+  strict {
+    z = 1
+  }
+}
+w = 2

@@ -1,0 +1,19 @@
+● {input}
+│
+● from
+│
+● fork
+├╌┐
+● ╎ If(x6)
+╟╌╌╌┐
+● ╎ ╎ set(x6) [strict]
+├╌╌╌┘
+● ╎ to_stdout
+│ ╎
+│ ● set(x6) [quiet]
+│ ║
+│ ● discard(x6)
+├─┘
+● pass
+│
+● {output}

@@ -1,0 +1,13 @@
+● {input}
+│
+● from
+╎
+● set(x6) [quiet]
+║
+● set(x6) [quiet, strict]
+║
+● set(x6)
+╎
+● to_stdout
+│
+● {output}

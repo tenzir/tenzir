@@ -1,0 +1,7 @@
+error: `int` failed to convert some string
+ --> tests/operators/strict/parallel.tql:8:13
+  |
+8 |     y = int("invalid")
+  |             ^^^^^^^^^
+  |
+  = note: tried to convert: invalid

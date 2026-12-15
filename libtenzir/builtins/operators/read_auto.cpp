@@ -266,8 +266,8 @@ private:
     TENZIR_ASSERT(resolved);
     auto pipe = std::move(*ast).compile(root);
     TENZIR_ASSERT(pipe);
-    if (not co_await ctx.plan_and_spawn_sub<chunk_ptr>(
-          int64_t{0}, std::move(*pipe), DiagnosticBehavior::Unchanged)) {
+    if (not co_await ctx.plan_and_spawn_sub<chunk_ptr>(int64_t{0},
+                                                       std::move(*pipe))) {
       co_return;
     }
     for (auto& chunk : buffered_) {
@@ -509,8 +509,8 @@ private:
     TENZIR_ASSERT(resolved);
     auto pipe = std::move(*ast).compile(root);
     TENZIR_ASSERT(pipe);
-    if (not co_await ctx.plan_and_spawn_sub<chunk_ptr>(
-          int64_t{0}, std::move(*pipe), DiagnosticBehavior::Unchanged)) {
+    if (not co_await ctx.plan_and_spawn_sub<chunk_ptr>(int64_t{0},
+                                                       std::move(*pipe))) {
       co_return;
     }
     for (auto& chunk : buffered_) {

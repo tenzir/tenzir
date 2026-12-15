@@ -400,8 +400,8 @@ public:
                                       .finished = msg.response_signal,
                                       .bytes_read = std::move(bytes_read)});
         }
-        co_await ctx.spawn_sub(request_id, std::move(*plan),
-                               DiagnosticBehavior::ErrorToWarning);
+        plan->domains.front().errors = ir::ErrorPolicy::demote;
+        co_await ctx.spawn_sub(request_id, std::move(*plan));
       },
       [&](RequestBody body) -> Task<void> {
         auto chunk = std::move(body.chunk);
@@ -719,8 +719,8 @@ public:
                                       .finished = msg.response_signal,
                                       .bytes_read = std::move(bytes_read)});
         }
-        co_await ctx.spawn_sub(request_id, std::move(*plan),
-                               DiagnosticBehavior::ErrorToWarning);
+        plan->domains.front().errors = ir::ErrorPolicy::demote;
+        co_await ctx.spawn_sub(request_id, std::move(*plan));
       },
       [&](RequestBody body) -> Task<void> {
         auto chunk = std::move(body.chunk);

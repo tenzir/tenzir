@@ -123,7 +123,7 @@ public:
         auto key = sub_key_for(conn_id);
         if (not co_await ctx.plan_and_spawn_sub<chunk_ptr>(
               std::move(key), std::move(pipeline_copy),
-              DiagnosticBehavior::ErrorToWarning)) {
+              ir::ErrorPolicy::demote)) {
           close_stream_transport(std::move(transport));
           release_connection_slot();
           maybe_finish_draining();

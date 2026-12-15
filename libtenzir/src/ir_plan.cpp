@@ -325,6 +325,7 @@ auto ir::PlanBuilder::push_node(Box<Operator> op, element_type_tag input,
   plan_.operators.push_back(PlannedOperator{
     .id = {},
     .op = std::move(op),
+    .domain = domain_,
     .parallelism = parallelism,
     .nominal_parallelism = nominal_parallelism,
     .partition_keys = std::move(partition_keys),
@@ -332,6 +333,24 @@ auto ir::PlanBuilder::push_node(Box<Operator> op, element_type_tag input,
     .output = output,
   });
   return node;
+}
+
+auto ir::PlanBuilder::push_domain_scope(WarningPolicy warnings, location source)
+  -> void {
+  TENZIR_ASSERT(domain_ < plan_.domains.size());
+  plan_.domains.push_back(Domain{
+    .parent = domain_,
+    .warnings = warnings,
+    .source = source,
+  });
+  domain_ = plan_.domains.size() - 1;
+}
+
+auto ir::PlanBuilder::pop_domain_scope() -> void {
+  TENZIR_ASSERT(domain_ < plan_.domains.size());
+  auto parent = plan_.domains[domain_].parent;
+  TENZIR_ASSERT(parent);
+  domain_ = *parent;
 }
 
 auto ir::PlanBuilder::add_channel(Port from, size_t to) -> void {
