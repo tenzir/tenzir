@@ -20,22 +20,23 @@ struct ArrayBuilder<Record>::Storage {
     uint64_t row_id = 0;
   };
 
+  struct CachedField {
+    std::string_view name;
+    storage::Index index;
+  };
+
   storage::DataOwner<storage::Index[]>::Builder shape_index_builder;
   ShapeTable shape_table;
   Array<Record>::Names names;
   /// Field names by index, viewing the keys of `names`.
   storage::Vector<std::string_view> field_names;
-  storage::Vector<storage::Index> current_row_indices;
-  /// The names of `current_row_indices`, viewing the keys of `names`, which
-  /// are stable because the map is node-based.
-  storage::Vector<std::string_view> current_row_names;
-  /// The previous row's fields, in order. Consecutive events usually share
-  /// their key order, so `field()` first checks whether the next key matches
-  /// the previous row's key at the same position and skips hashing if so, and
-  /// `finish_last_row()` reuses the previous shape when the rows agree.
-  storage::Vector<storage::Index> previous_row_indices;
-  storage::Vector<std::string_view> previous_row_names;
-  ShapeTable::ShapeId previous_shape = -1;
+  /// The first `row_size` entries are the current row's distinct fields in
+  /// order. The suffix predicts the next fields from the previous row. Keep
+  /// predicting even after a mismatch: only a few fields may have changed.
+  /// Names view the stable keys of the node-based `names` map.
+  storage::Vector<CachedField> row;
+  size_t row_size = 0;
+  ShapeTable::ShapeId shape = -1;
   /// Field builders are padded lazily: a field only catches up to the number
   /// of finished rows right before it receives a value, and every field
   /// catches up in `finish()`. Rows without a given field therefore cost
@@ -104,35 +105,40 @@ auto ArrayBuilder<Record>::RecordBuilder::take_field(std::string_view name,
 auto ArrayBuilder<Record>::RecordBuilder::join_row(std::string_view name)
   -> storage::Index {
   auto& storage = *parent_->storage_;
-  const auto position = storage.current_row_indices.size();
-  auto field_index = storage::Index{-1};
-  auto stored_name = std::string_view{};
-  if (position < storage.previous_row_names.size()
-      and storage.previous_row_names[position] == name) {
-    // Same key at the same position as in the previous row: no hashing.
-    field_index = storage.previous_row_indices[position];
-    stored_name = storage.previous_row_names[position];
-  } else if (const auto it = storage.names.find(name);
+  auto const position = storage.row_size;
+  auto const predicted
+    = position < storage.row.size() and storage.row[position].name == name;
+  auto field = Storage::CachedField{};
+  if (predicted) {
+    field = storage.row[position];
+  } else if (auto const it = storage.names.find(name);
              it != storage.names.end()) {
-    field_index = static_cast<storage::Index>(it->second);
-    stored_name = it->first;
+    field = {it->first, static_cast<storage::Index>(it->second)};
   } else {
     // Only a genuinely new field pays for the owning key string.
     const auto [inserted, did_insert] = storage.names.try_emplace(
       storage::String<>{name}, storage.fields.size());
     TENZIR_ASSERT(did_insert);
-    field_index = static_cast<storage::Index>(inserted->second);
-    stored_name = inserted->first;
+    field = {inserted->first, static_cast<storage::Index>(inserted->second)};
     storage.fields.emplace_back();
-    storage.field_names.push_back(stored_name);
+    storage.field_names.push_back(field.name);
   }
-  auto& row_id = storage.fields[static_cast<std::size_t>(field_index)].row_id;
-  if (row_id != storage.row_id) {
-    row_id = storage.row_id;
-    storage.current_row_indices.push_back(field_index);
-    storage.current_row_names.push_back(stored_name);
+  // After a reorder even a predicted field may be a duplicate.
+  auto& row_id = storage.fields[static_cast<std::size_t>(field.index)].row_id;
+  if (row_id == storage.row_id) {
+    return field.index;
   }
-  return field_index;
+  row_id = storage.row_id;
+  if (not predicted) {
+    storage.shape = -1;
+    if (position == storage.row.size()) {
+      storage.row.push_back(field);
+    } else {
+      storage.row[position] = field;
+    }
+  }
+  ++storage.row_size;
+  return field.index;
 }
 
 auto ArrayBuilder<Record>::RecordBuilder::open_record_field(
@@ -190,20 +196,20 @@ auto ArrayBuilder<Record>::finish_last_row() -> void {
     builder.value().null();
   }
   storage.reserved_fields.clear();
-  auto shape_index = storage.previous_shape;
-  if (shape_index < 0
-      or storage.current_row_indices != storage.previous_row_indices) {
-    shape_index = ShapeTable::empty_shape;
-    for (auto const& field : storage.current_row_indices) {
-      shape_index = storage.shape_table.with_field(shape_index, field);
+  if (storage.row_size < storage.row.size()) {
+    // The row ended before the predicted suffix.
+    storage.row.resize(storage.row_size);
+    storage.shape = -1;
+  }
+  if (storage.shape < 0) {
+    storage.shape = ShapeTable::empty_shape;
+    for (auto const& field : storage.row) {
+      storage.shape
+        = storage.shape_table.with_field(storage.shape, field.index);
     }
   }
-  storage.shape_index_builder.emplace_back(shape_index);
-  storage.previous_shape = shape_index;
-  std::swap(storage.current_row_indices, storage.previous_row_indices);
-  std::swap(storage.current_row_names, storage.previous_row_names);
-  storage.current_row_indices.clear();
-  storage.current_row_names.clear();
+  storage.shape_index_builder.emplace_back(storage.shape);
+  storage.row_size = 0;
   storage.row_open = false;
 }
 
@@ -258,9 +264,8 @@ auto ArrayBuilder<Record>::take_last() -> Data {
   }
   pop_padded_fields();
   // The row cache described the removed row.
-  storage.previous_shape = -1;
-  storage.previous_row_indices.clear();
-  storage.previous_row_names.clear();
+  storage.shape = -1;
+  storage.row.clear();
   return Data{std::move(result)};
 }
 

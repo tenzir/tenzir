@@ -28,6 +28,8 @@ TEST("null_type") {
   auto t = type{};
   auto n = null_type{};
   auto tn = type{null_type{}};
+  CHECK(not t);
+  CHECK(not tn);
   CHECK_EQUAL(t, n);
   CHECK_EQUAL(n, tn);
   CHECK_EQUAL(t.to_arrow_type(), arrow::null());

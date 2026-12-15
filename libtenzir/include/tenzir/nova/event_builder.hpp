@@ -158,9 +158,6 @@ public:
     auto descend(std::string_view key, value_path const& path) -> Field;
     auto lookup(std::string_view name, value_path const& path) -> Field;
     auto lookup_record(std::string_view name, value_path const& path) -> Record;
-    /// Takes the slot for `name`, which the seed and projection admit.
-    auto take_field(std::string_view name, value_path const& path, type seed,
-                    ProjectionTree::Node const* projection) -> Field;
 
     Ref<EventBuilder> parent_;
     /// Absent if everything written to this record is discarded.
@@ -201,9 +198,12 @@ public:
   private:
     friend class EventBuilder;
     friend class Record;
-    Field(EventBuilder& parent, Option<Slot> inner, type seed, value_path path,
-          Option<Data> previous = None{}, bool extend = false,
-          ProjectionTree::Node const* projection = nullptr);
+    Field(EventBuilder& parent, Option<Slot> inner, type seed, value_path path);
+    /// A literal field of an open record with no seed or projection.
+    Field(Record& record, std::string_view name);
+    /// Takes the slot for a field admitted by the schema and projection.
+    Field(Record& record, std::string_view name, value_path path,
+          ProjectionTree::Node const* projection, type seed = {});
 
     /// Rewrites the previous value as the list of the key's values, to which
     /// the caller appends the new value.
@@ -297,8 +297,8 @@ private:
   /// values in `extend`. With a policy, the last value wins unless structural
   /// merging is enabled.
   auto take(ArrayBuilder<nova::Record>::RecordBuilder& record,
-            std::string_view name, Option<Data>& previous, bool& extend,
-            bool record_prefix = false) -> FieldBuilder;
+            std::string_view name, Option<Data>& previous, bool& extend)
+    -> FieldBuilder;
   auto open_record(ArrayBuilder<nova::Record>::RecordBuilder& record,
                    std::string_view name)
     -> Option<ArrayBuilder<nova::Record>::RecordBuilder>;

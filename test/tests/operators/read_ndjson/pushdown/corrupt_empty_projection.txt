@@ -1,3 +1,22 @@
+warning: failed to parse a JSON object
+ --> tests/operators/read_ndjson/pushdown/corrupt_empty_projection.tql:3:3
+  |
+3 |   read_ndjson
+  |   ~~~~~~~~~~~
+  |
+
+warning: cannot continue parsing this line
+ --> tests/operators/read_ndjson/pushdown/corrupt_empty_projection.tql:3:3
+  |
+3 |   read_ndjson
+  |   ~~~~~~~~~~~
+  |
+  = note: line 3 column 4
+  = note: skipped invalid JSON
+  = note: context:
+          {"a"} {"x":1}
+              ^
+  = note: total buffer size: 13
 {
-  n: 3,
+  n: 4,
 }

@@ -735,14 +735,18 @@ EventBuilder::Record::Record(
 }
 
 auto EventBuilder::Record::field(std::string_view name) -> Field {
-  auto const path = path_.field(name);
-  if (parent_->settings_.unflatten_separator.empty()) {
-    return lookup(name, path);
+  if (not parent_->settings_.unflatten_separator.empty()) {
+    return descend(name, path_.field(name));
   }
-  return descend(name, path);
+  return exact_field(name);
 }
 
 auto EventBuilder::Record::exact_field(std::string_view name) -> Field {
+  // Without a schema or projection, every key is admitted. Construct the
+  // field directly rather than looking up and moving an empty seed.
+  if (inner_ and not projection_ and not seed_) {
+    return Field{*this, name};
+  }
   return lookup(name, path_.field(name));
 }
 
@@ -778,11 +782,12 @@ auto EventBuilder::Record::lookup_record(std::string_view name,
                     path,     State::reopened,    *projection};
     }
   }
-  return take_field(name, path, std::move(*seed), *projection).record();
+  return Field{*this, name, path, *projection, std::move(*seed)}.record();
 }
 
 auto EventBuilder::Record::lookup(std::string_view name, value_path const& path)
   -> Field {
+  // Only exact_field() bypasses lookup() for unrestricted records.
   if (not inner_) {
     return Field{*parent_, None{}, type{}, path};
   }
@@ -790,37 +795,39 @@ auto EventBuilder::Record::lookup(std::string_view name, value_path const& path)
   if (not projection) {
     return Field{*parent_, None{}, type{}, path};
   }
+  if (not seed_) {
+    return Field{*this, name, path, *projection};
+  }
   auto seed = field_seed(seed_, name, parent_->settings_.schema_only);
   if (not seed) {
     return Field{*parent_, None{}, type{}, path};
   }
-  return take_field(name, path, std::move(*seed), *projection);
-}
-
-auto EventBuilder::Record::take_field(std::string_view name,
-                                      value_path const& path, type seed,
-                                      ProjectionTree::Node const* projection)
-  -> Field {
-  auto previous = Option<Data>{};
-  auto extend = false;
-  auto inner = Slot{parent_->take(*inner_, name, previous, extend)};
-  return Field{*parent_,  std::move(inner),    std::move(seed),
-               path,      std::move(previous), extend,
-               projection};
+  return Field{*this, name, path, *projection, std::move(*seed)};
 }
 
 // -- Field -------------------------------------------------------------------
 
 EventBuilder::Field::Field(EventBuilder& parent, Option<Slot> inner, type seed,
-                           value_path path, Option<Data> previous, bool extend,
-                           ProjectionTree::Node const* projection)
+                           value_path path)
   : parent_{parent},
     inner_{std::move(inner)},
     seed_{std::move(seed)},
+    path_{path} {
+}
+
+EventBuilder::Field::Field(Record& record, std::string_view name)
+  : parent_{record.parent_}, path_{record.path_.field(name)} {
+  inner_.emplace(parent_->take(*record.inner_, name, previous_, extend_));
+}
+
+EventBuilder::Field::Field(Record& record, std::string_view name,
+                           value_path path,
+                           ProjectionTree::Node const* projection, type seed)
+  : parent_{record.parent_},
+    seed_{std::move(seed)},
     path_{path},
-    previous_{std::move(previous)},
-    extend_{extend},
     projection_{projection} {
+  inner_.emplace(parent_->take(*record.inner_, name, previous_, extend_));
 }
 
 auto EventBuilder::Field::repeat() -> List {
@@ -1238,20 +1245,21 @@ auto EventBuilder::schema(std::string const& name) -> Option<type> const& {
 
 auto EventBuilder::take(ArrayBuilder<nova::Record>::RecordBuilder& record,
                         std::string_view name, Option<Data>& previous,
-                        bool& extend, bool record_prefix) -> FieldBuilder {
+                        bool& extend) -> FieldBuilder {
   auto slot = record.take_field(name, previous);
+  if (not previous) {
+    return slot;
+  }
   if (not is<NoPolicy>(settings_.policy) and not settings_.merge_structural) {
     // Other readers keep the last value when a schema policy is active.
     previous = None{};
     return slot;
   }
-  if (previous and not record_prefix) {
-    auto key = RepeatedKey{record.parent_, record.parent_->length() - 1,
-                           std::string{name}};
-    extend = std::ranges::find(repeated_, key) != repeated_.end();
-    if (not extend) {
-      repeated_.push_back(std::move(key));
-    }
+  auto key = RepeatedKey{record.parent_, record.parent_->length() - 1,
+                         std::string{name}};
+  extend = std::ranges::find(repeated_, key) != repeated_.end();
+  if (not extend) {
+    repeated_.push_back(std::move(key));
   }
   return slot;
 }

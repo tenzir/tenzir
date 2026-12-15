@@ -1,0 +1,17 @@
+warning: failed to parse a JSON key-value pair
+ --> tests/operators/read_json/malformed_object.tql:5:3
+  |
+5 |   read_json
+  |   ~~~~~~~~~
+  |
+
+error: cannot continue parsing malformed JSON
+ --> tests/operators/read_json/malformed_object.tql:5:3
+  |
+5 |   read_json
+  |   ^^^^^^^^^
+  |
+  = note: context:
+          {"a"} {"x":1}\x0A{"id": 2}\x0A
+              ^
+  = note: total buffer size: 24

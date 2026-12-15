@@ -63,7 +63,9 @@
 #include <folly/coro/UnboundedQueue.h>
 #include <folly/executors/GlobalExecutor.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <deque>
 #include <initializer_list>
 #include <simdjson.h>
@@ -591,37 +593,47 @@ auto split_frames(split_at mode, std::string_view data, std::string& carry,
                   bool& ended_on_carriage_return, nova::JsonParser& parser)
   -> void {
   auto const newline = mode == split_at::newline;
-  auto const* begin = data.data();
-  auto const* const end = begin + data.size();
-  if (newline and ended_on_carriage_return and begin != end
-      and *begin == '\n') {
-    ++begin;
+  if (newline and ended_on_carriage_return and data.starts_with('\n')) {
+    data.remove_prefix(1);
   }
   ended_on_carriage_return = false;
-  for (auto const* current = begin; current != end; ++current) {
-    if (newline ? *current != '\n' and *current != '\r' : *current != '\0') {
-      continue;
-    }
-    auto const size = static_cast<size_t>(current - begin);
-    auto const capacity = static_cast<size_t>(end - begin);
-    if (carry.empty() and capacity >= size + simdjson::SIMDJSON_PADDING) {
-      parser.parse(simdjson::padded_string_view{begin, size, capacity});
+  auto parse_line = [&](size_t size) {
+    if (carry.empty() and data.size() >= size + simdjson::SIMDJSON_PADDING) {
+      parser.parse(
+        simdjson::padded_string_view{data.data(), size, data.size()});
     } else {
-      carry.append(begin, current);
+      carry.append(data.substr(0, size));
       parser.parse(carry);
       carry.clear();
     }
-    if (newline and *current == '\r') {
-      auto const* next = current + 1;
-      if (next == end) {
+  };
+  // Process up to the last CR, caching its offset so every byte is scanned at
+  // most once per delimiter.
+  for (auto next_cr = newline ? data.find('\r') : data.npos;
+       next_cr != data.npos;) {
+    auto const pos = std::min(next_cr, data.substr(0, next_cr).find('\n'));
+    parse_line(pos);
+    auto step = pos + 1;
+    if (pos == next_cr) {
+      if (step == data.size()) {
         ended_on_carriage_return = true;
-      } else if (*next == '\n') {
-        ++current;
+      } else if (data[step] == '\n') {
+        ++step;
       }
+      data.remove_prefix(step);
+      next_cr = data.find('\r');
+    } else {
+      data.remove_prefix(step);
+      next_cr -= step;
     }
-    begin = current + 1;
   }
-  carry.append(begin, end);
+  // No carriage returns remain: scan directly for the single delimiter.
+  auto const delim = newline ? '\n' : '\0';
+  for (auto pos = size_t{}; (pos = data.find(delim)) != data.npos;) {
+    parse_line(pos);
+    data.remove_prefix(pos + 1);
+  }
+  carry.append(data);
 }
 
 } // namespace nova_json
@@ -737,16 +749,16 @@ private:
       if (view.empty()) {
         co_return;
       }
-      auto stream = simdjson::ondemand::document_stream{};
-      auto err = parser_.iterate_many(view.data(), view.length(), batch_size_)
-                   .get(stream);
-      if (err) {
+      auto result
+        = parser_.iterate_many(view.data(), view.length(), batch_size_);
+      if (auto err = result.error()) {
         buffer_.reset();
         diagnostic::warning("{}", simdjson::error_message(err))
           .note("failed to parse")
           .emit(dh);
         co_return;
       }
+      auto stream = std::move(result).value_unsafe();
       auto current = size_t{0};
       for (auto doc_it = stream.begin(); doc_it != stream.end(); ++doc_it) {
         // Skip documents already processed on a previous (smaller) batch.
@@ -755,7 +767,8 @@ private:
           continue;
         }
         ++current;
-        auto doc = (*doc_it).get_value();
+        auto ref = *doc_it;
+        auto doc = ref.get_value();
         if (auto derr = doc.error()) {
           if (derr == simdjson::CAPACITY) {
             batch_size_ *= 2;
@@ -773,16 +786,25 @@ private:
         ++completed;
         if (args_.arrays_of_objects) {
           co_await parse_array(doc.value_unsafe(), builder, push, dh);
-          continue;
-        }
-        auto object = doc.value_unsafe().get_object();
-        if (object.error()) {
+        } else if (auto object = doc.value_unsafe().get_object();
+                   object.error()) {
           diagnostic::error("expected a JSON object").emit(dh);
-          continue;
+        } else {
+          nova::parse_json_object(object.value_unsafe(), builder.event(), dh);
+          if (builder.length() >= batch_size) {
+            co_await flush(push);
+          }
         }
-        nova::parse_json_object(object.value_unsafe(), builder.event(), dh);
-        if (builder.length() >= batch_size) {
-          co_await flush(push);
+        // Unlike NDJSON, a stream of JSON documents has no reliable frame
+        // boundary at which to resume after a fatal structural error.
+        simdjson::ondemand::document& document = ref.value_unsafe();
+        if (not document.is_alive()) {
+          with_surrounding_bytes(diagnostic::error("cannot continue parsing "
+                                                   "malformed JSON"),
+                                 view, document.current_location())
+            .emit(dh);
+          buffer_.reset();
+          co_return;
         }
       }
       if (not retry) {

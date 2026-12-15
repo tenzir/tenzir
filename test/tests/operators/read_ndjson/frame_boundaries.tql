@@ -1,0 +1,4 @@
+// Split a CRLF and a record across chunks, with a lone CR in between.
+from {data: b"{}\r"}, {data: b"\n{}\r{"}, {data: b"}\n{}"}
+write_chunks
+read_ndjson

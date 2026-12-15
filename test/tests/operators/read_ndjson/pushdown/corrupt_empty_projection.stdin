@@ -1,3 +1,4 @@
 {"id": 1, "bad": 123abc}
 {"id": 2, "bad": truX}
+{"a"} {"x":1}
 {"id": 3, "nested": {"bad": 99bad}}

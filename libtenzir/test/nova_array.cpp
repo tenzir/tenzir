@@ -3361,7 +3361,10 @@ TEST("record builder lists a requested field once") {
   std::ignore = row.field("a");
   row.field("b").data(std::int64_t{1});
   row.field("a").data(std::int64_t{2});
-  builder.record().field("b").data(std::int64_t{3});
+  auto next = builder.record();
+  std::ignore = next.field("b");
+  // The repeated key matches the previous row's second field.
+  next.field("b").data(std::int64_t{3});
   auto array = builder.finish();
   REQUIRE_EQUAL(array.length(), 2);
   CHECK_EQUAL(record_field_names(array.get(0)),

@@ -50,6 +50,60 @@ auto warn_malformed(diagnostic_handler& dh, std::string_view source,
   std::move(b).emit(dh);
 }
 
+/// Parses a JSON number after the signed 64-bit fast path did not match,
+/// handling floats, signed/unsigned/oversized integers, and malformed tokens.
+auto parse_number_fallback(auto&& val, auto&& out, diagnostic_handler& dh,
+                           std::string_view source, JsonDecodingOptions options)
+  -> bool {
+  auto fail = [&](std::string_view message = "failed to parse a JSON number") {
+    warn_malformed(dh, source, val.current_location(), message);
+    out.null();
+    return false;
+  };
+  auto kind = val.get_number_type();
+  if (kind.error()) {
+    return fail();
+  }
+  switch (kind.value_unsafe()) {
+    case simdjson::ondemand::number_type::floating_point_number: {
+      auto number = val.get_double();
+      if (number.error()) {
+        return fail();
+      }
+      out.data(number.value_unsafe());
+      return true;
+    }
+    case simdjson::ondemand::number_type::signed_integer: {
+      auto number = val.get_int64();
+      if (number.error()) {
+        return fail();
+      }
+      out.data(number.value_unsafe());
+      return true;
+    }
+    case simdjson::ondemand::number_type::unsigned_integer: {
+      auto number = val.get_uint64();
+      if (number.error()) {
+        return fail();
+      }
+      if (options.reject_unsigned_integers) {
+        return fail("JSON integer does not fit into int64");
+      }
+      out.data(number.value_unsafe());
+      return true;
+    }
+    case simdjson::ondemand::number_type::big_integer: {
+      if (options.reject_oversized_integers) {
+        return fail("JSON integer does not fit into 64 bits");
+      }
+      // Does not fit into 64 bits; store the raw token as a string.
+      out.data(std::string_view{val.raw_json_token()});
+      return true;
+    }
+  }
+  TENZIR_UNREACHABLE();
+}
+
 /// Recursively writes a single simdjson value into an event builder field or
 /// list. Emits warnings on malformed values and falls back to `null`. Returns
 /// whether the value was well-formed. `source`, if given, is the text of the
@@ -95,66 +149,16 @@ auto parse_value_impl(auto&& val, auto&& out, diagnostic_handler& dh,
       return true;
     }
     case simdjson::ondemand::json_type::number: {
-      auto kind = val.get_number_type();
-      if (kind.error()) {
-        warn_malformed(dh, source, val.current_location(),
-                       "failed to parse a JSON number");
-        out.null();
-        return false;
+      // Try the signed integer path directly to skip get_number_type()'s extra
+      // scan; disabled if an external build enables -0 as float.
+#if not defined(SIMDJSON_MINUS_ZERO_AS_FLOAT)                                  \
+  or not SIMDJSON_MINUS_ZERO_AS_FLOAT
+      if (auto number = val.get_int64(); not number.error()) {
+        out.data(number.value_unsafe());
+        return true;
       }
-      switch (kind.value_unsafe()) {
-        case simdjson::ondemand::number_type::floating_point_number: {
-          auto number = val.get_double();
-          if (number.error()) {
-            warn_malformed(dh, source, val.current_location(),
-                           "failed to parse a JSON number");
-            out.null();
-            return false;
-          }
-          out.data(number.value_unsafe());
-          return true;
-        }
-        case simdjson::ondemand::number_type::signed_integer: {
-          auto number = val.get_int64();
-          if (number.error()) {
-            warn_malformed(dh, source, val.current_location(),
-                           "failed to parse a JSON number");
-            out.null();
-            return false;
-          }
-          out.data(number.value_unsafe());
-          return true;
-        }
-        case simdjson::ondemand::number_type::unsigned_integer: {
-          auto number = val.get_uint64();
-          if (number.error()) {
-            warn_malformed(dh, source, val.current_location(),
-                           "failed to parse a JSON number");
-            out.null();
-            return false;
-          }
-          if (options.reject_unsigned_integers) {
-            warn_malformed(dh, source, val.current_location(),
-                           "JSON integer does not fit into int64");
-            out.null();
-            return false;
-          }
-          out.data(number.value_unsafe());
-          return true;
-        }
-        case simdjson::ondemand::number_type::big_integer: {
-          if (options.reject_oversized_integers) {
-            warn_malformed(dh, source, val.current_location(),
-                           "JSON integer does not fit into 64 bits");
-            out.null();
-            return false;
-          }
-          // Does not fit into 64 bits; store the raw token as a string.
-          out.data(std::string_view{val.raw_json_token()});
-          return true;
-        }
-      }
-      TENZIR_UNREACHABLE();
+#endif
+      return parse_number_fallback(val, out, dh, source, options);
     }
     case simdjson::ondemand::json_type::string: {
       auto str = val.get_string();
@@ -183,7 +187,7 @@ auto parse_value_impl(auto&& val, auto&& out, diagnostic_handler& dh,
                          "failed to parse a JSON array element");
           elements.null();
           ok = false;
-          continue;
+          break;
         }
         ok &= parse_value_impl(element.value_unsafe(), elements, dh, source,
                                options, depth + 1);
@@ -244,7 +248,7 @@ auto parse_object_impl(simdjson::ondemand::object object,
       warn_malformed(dh, source, location(),
                      "failed to parse a JSON key-value pair");
       ok = false;
-      continue;
+      break;
     }
     auto field_pair = pair.value_unsafe();
     // A key without escape sequences equals its unescaped form, so only keys
@@ -337,14 +341,15 @@ auto JsonParser::parse(simdjson::padded_string_view line) -> void {
   ++frames_;
   auto& dh = *dh_;
   auto source = std::string_view{line.data(), line.size()};
-  auto stream = simdjson::ondemand::document_stream{};
-  if (auto err = parser_
-                   .iterate_many(line.data(), line.size(),
-                                 std::max(line.size(), initial_batch_size))
-                   .get(stream)) {
+  // With thread support, simdjson allocates a worker even for an empty
+  // document_stream. Avoid constructing a second stream for every frame.
+  auto result = parser_.iterate_many(line.data(), line.size(),
+                                     std::max(line.size(), initial_batch_size));
+  if (auto err = result.error()) {
     diagnostic::warning("{}", error_message(err)).emit(dh);
     return;
   }
+  auto stream = std::move(result).value_unsafe();
   auto objects = size_t{0};
   auto failed = false;
   for (auto doc_it = stream.begin(); doc_it != stream.end(); ++doc_it) {
@@ -358,13 +363,9 @@ auto JsonParser::parse(simdjson::padded_string_view line) -> void {
       failed = true;
       break;
     }
-    auto doc = *doc_it;
-    auto object = doc.get_object();
-    if (auto err = object.error()) {
+    simdjson::ondemand::document& doc = (*doc_it).value_unsafe();
+    auto warn_invalid = [&](std::string_view message) {
       auto loc = doc.current_location();
-      auto message = err == simdjson::INCORRECT_TYPE
-                       ? std::string{"expected a JSON object"}
-                       : std::string{error_message(err)};
       auto column = loc.error()
                       ? size_t{0}
                       : static_cast<size_t>(loc.value_unsafe() - source.data());
@@ -374,6 +375,11 @@ auto JsonParser::parse(simdjson::padded_string_view line) -> void {
                              source, loc)
         .emit(dh);
       failed = true;
+    };
+    auto object = doc.get_object();
+    if (auto err = object.error()) {
+      warn_invalid(err == simdjson::INCORRECT_TYPE ? "expected a JSON object"
+                                                   : error_message(err));
       break;
     }
     parse_object_impl(object.value_unsafe(), builder_.event(), dh, {}, None{},
@@ -381,6 +387,12 @@ auto JsonParser::parse(simdjson::padded_string_view line) -> void {
     ++objects;
     if (length() >= settings_.batch_size) {
       flush();
+    }
+    // A structural error can invalidate the iterator shared by every
+    // document in the stream. Resume at the next frame, not the next token.
+    if (not doc.is_alive()) {
+      warn_invalid("cannot continue parsing this line");
+      break;
     }
   }
   if (objects == 0 and not failed) {

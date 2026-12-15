@@ -705,9 +705,10 @@ const fbs::Type& type::table(enum transparent transparent) const noexcept {
 }
 
 type::operator bool() const noexcept {
-  // TODO: Remove this function?
-  // TENZIR_UNREACHABLE();
-  return table(transparent::yes).type_type() != fbs::type::Type::NONE;
+  // A default-constructed type has no backing buffer. Avoid resolving the
+  // shared null representation on every field of an unseeded record.
+  return table_
+         and table(transparent::yes).type_type() != fbs::type::Type::NONE;
 }
 
 bool operator==(const type& lhs, const type& rhs) noexcept {
