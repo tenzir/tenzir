@@ -1,0 +1,1 @@
+error: Snowflake did not confirm loading all 2 events

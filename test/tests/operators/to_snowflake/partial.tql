@@ -1,0 +1,12 @@
+---
+assertions:
+  fixtures:
+    snowflake:
+      calls: [login, stage, PUT, upload, COPY]
+      rows: [{id: 1}, {id: 2}]
+error: true
+---
+from {id: 1}, {id: 2}
+batch 1
+to_snowflake account_identifier="org-test", user_name="azure", password="fixture",
+  database="DB", schema="PUBLIC", table="partial", ingest_mode="append"
