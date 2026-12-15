@@ -13,7 +13,9 @@
 #ifdef ARROW_S3
 #  include <arrow/filesystem/s3fs.h>
 #endif
-#include <aws/core/Aws.h>
+#ifndef TENZIR_NO_AWS_SDK
+#  include <aws/core/Aws.h>
+#endif
 
 namespace tenzir::amazon {
 
@@ -47,6 +49,7 @@ SdkGuard::~SdkGuard() {
 
 auto ensure_sdk() -> void {
   TENZIR_ASSERT(active != nullptr);
+#ifndef TENZIR_NO_AWS_SDK
   // First use may come from any worker, including a Kafka authentication
   // callback. The SDK requires InitAPI and ShutdownAPI on the same thread.
   auto& guard = *active;
@@ -60,6 +63,7 @@ auto ensure_sdk() -> void {
     }};
     guard.ready_.wait();
   });
+#endif
 }
 
 auto ensure_s3() -> arrow::Status {

@@ -4,6 +4,9 @@ endif ()
 
 file(GLOB_RECURSE test_sources CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
+if (NOT _tenzir_aws_libraries)
+  list(FILTER test_sources EXCLUDE REGEX "/amazon[.]cpp$")
+endif ()
 list(SORT test_sources)
 
 unset(suites)
@@ -46,10 +49,20 @@ TenzirTargetEnableTooling(tenzir-unit-test)
 target_include_directories(
   tenzir-unit-test
   PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
     "${PROJECT_SOURCE_DIR}/libtenzir/builtins/operators/from_mysql/include")
 target_link_libraries(
-  tenzir-unit-test PRIVATE tenzir::test tenzir::libtenzir tenzir::internal
-                           ${CMAKE_THREAD_LIBS_INIT})
+  tenzir-unit-test PRIVATE tenzir::test tenzir::libtenzir tenzir::storage
+                           tenzir::internal ${CMAKE_THREAD_LIBS_INIT})
+if (TARGET tenzir::storage_s3)
+  target_link_libraries(tenzir-unit-test PRIVATE tenzir::storage_s3)
+endif ()
+if (TARGET tenzir::storage_gcs)
+  target_link_libraries(tenzir-unit-test PRIVATE tenzir::storage_gcs)
+endif ()
+if (TARGET tenzir::storage_azure)
+  target_link_libraries(tenzir-unit-test PRIVATE tenzir::storage_azure)
+endif ()
 TenzirTargetLinkWholeArchive(tenzir-unit-test PRIVATE
                              tenzir::libtenzir_builtins)
 

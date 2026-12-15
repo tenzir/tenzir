@@ -10,6 +10,7 @@
 
 #include "tenzir/async/blocking_executor.hpp"
 #include "tenzir/concept/printable/tenzir/json.hpp"
+#include "tenzir/config.hpp"
 #include "tenzir/curl.hpp"
 #include "tenzir/detail/assert.hpp"
 #include "tenzir/http_pool.hpp"
@@ -26,7 +27,7 @@
 #include <chrono>
 #include <iterator>
 
-#ifdef ARROW_AZURE
+#if TENZIR_ENABLE_STORAGE_AZURE || defined(ARROW_AZURE)
 #  include <azure/core/context.hpp>
 #  include <azure/core/credentials/credentials.hpp>
 #  include <azure/identity/client_assertion_credential.hpp>
@@ -265,7 +266,7 @@ auto resolve_azure_auth(AzureAuthOptions options, std::string default_scope,
 
 auto make_azure_token_credential(ResolvedAzureAuth const& auth)
   -> caf::expected<std::shared_ptr<Azure::Core::Credentials::TokenCredential>> {
-#ifdef ARROW_AZURE
+#if TENZIR_ENABLE_STORAGE_AZURE || defined(ARROW_AZURE)
   using credential_ptr
     = std::shared_ptr<Azure::Core::Credentials::TokenCredential>;
   if (not auth.web_identity) {

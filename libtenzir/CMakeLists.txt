@@ -124,8 +124,10 @@ if (ARROW_VERSION VERSION_GREATER_EQUAL "21.0.0")
   endif ()
 endif ()
 
-# -- aws sdk (for direct S3 object deletion) -----------------------------------
+# -- native cloud storage SDKs (decoupled from Arrow FS) -----------------------
 
+set(TENZIR_ENABLE_STORAGE_S3 OFF)
+set(_tenzir_aws_libraries "")
 if (ARROW_S3)
   find_package(
     AWSSDK
@@ -143,13 +145,63 @@ if (ARROW_S3)
     "\nfind_package(AWSSDK COMPONENTS s3 sts identity-management REQUIRED CONFIG)"
   )
   dependency_summary("AWS SDK S3" ${AWSSDK_CORE_HEADER_FILE} "Dependencies")
+  set(_tenzir_aws_libraries ${AWSSDK_LINK_LIBRARIES})
+  set(TENZIR_ENABLE_STORAGE_S3 ON)
+else ()
+  # AWSSDKConfig.cmake performs REQUIRED lookups even for a QUIET probe.
+  # Discover the components individually: native S3 needs only core and S3,
+  # whereas libtenzir's existing credential helpers also need STS and IAM.
+  find_package(aws-cpp-sdk-core QUIET CONFIG)
+  if (TARGET aws-cpp-sdk-core)
+    find_package(aws-cpp-sdk-cognito-identity QUIET CONFIG)
+    find_package(aws-cpp-sdk-sts QUIET CONFIG)
+    find_package(aws-cpp-sdk-identity-management QUIET CONFIG)
+    if (TARGET aws-cpp-sdk-cognito-identity
+        AND TARGET aws-cpp-sdk-sts
+        AND TARGET aws-cpp-sdk-identity-management)
+      set(_tenzir_aws_libraries
+          aws-cpp-sdk-identity-management aws-cpp-sdk-cognito-identity
+          aws-cpp-sdk-sts aws-cpp-sdk-core)
+      foreach (_component IN ITEMS core cognito-identity sts
+                                   identity-management)
+        string(APPEND TENZIR_FIND_DEPENDENCY_LIST
+               "\nfind_package(aws-cpp-sdk-${_component} REQUIRED CONFIG)")
+      endforeach ()
+    endif ()
+    find_package(aws-cpp-sdk-s3 QUIET CONFIG)
+    if (TARGET aws-cpp-sdk-s3)
+      set(TENZIR_ENABLE_STORAGE_S3 ON)
+      if (NOT BUILD_SHARED_LIBS)
+        string(APPEND TENZIR_FIND_DEPENDENCY_LIST
+               "\nfind_package(aws-cpp-sdk-s3 REQUIRED CONFIG)")
+      endif ()
+      dependency_summary("AWS SDK S3" aws-cpp-sdk-s3 "Dependencies")
+    endif ()
+  endif ()
 endif ()
 
-# -- azure sdk (for direct Azure blob deletion) --------------------------------
+set(TENZIR_ENABLE_STORAGE_GCS OFF)
+find_package(google_cloud_cpp_storage QUIET CONFIG)
+if (google_cloud_cpp_storage_FOUND AND TARGET google-cloud-cpp::storage)
+  set(TENZIR_ENABLE_STORAGE_GCS ON)
+  if (NOT BUILD_SHARED_LIBS)
+    string(APPEND TENZIR_FIND_DEPENDENCY_LIST
+           "\nfind_package(google_cloud_cpp_storage REQUIRED CONFIG)")
+  endif ()
+  dependency_summary("Google Cloud Storage" google-cloud-cpp::storage
+                     "Dependencies")
+endif ()
 
+set(TENZIR_ENABLE_STORAGE_AZURE OFF)
 if (ARROW_AZURE)
   find_package(azure-storage-blobs-cpp CONFIG REQUIRED)
   find_package(azure-identity-cpp CONFIG REQUIRED)
+else ()
+  find_package(azure-storage-blobs-cpp CONFIG QUIET)
+  find_package(azure-identity-cpp CONFIG QUIET)
+endif ()
+if (azure-storage-blobs-cpp_FOUND AND azure-identity-cpp_FOUND)
+  set(TENZIR_ENABLE_STORAGE_AZURE ON)
   if (NOT BUILD_SHARED_LIBS)
     string(APPEND TENZIR_FIND_DEPENDENCY_LIST
            "\nfind_package(azure-storage-blobs-cpp CONFIG REQUIRED)")
@@ -348,6 +400,12 @@ list(APPEND libtenzir_builtins_sources "${libtenzir_sigma_catalog_output}")
 file(GLOB_RECURSE libtenzir_sources CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
      "${CMAKE_CURRENT_SOURCE_DIR}/include/tenzir/*.hpp")
+# Storage core and provider libraries are built as separate targets below.
+list(FILTER libtenzir_sources EXCLUDE REGEX "/src/storage/")
+if (NOT _tenzir_aws_libraries)
+  list(FILTER libtenzir_sources EXCLUDE REGEX
+       "/src/(amazon|aws_credentials)[.]cpp$")
+endif ()
 
 # The shared platform client/profiler sources and their unit tests are picked
 # up by the source globs, including when the deployment project is absent.
@@ -686,21 +744,27 @@ target_link_libraries(libtenzir PUBLIC ${ARROW_LIBRARY}
                                        ${ARROW_COMPUTE_LIBRARY})
 dependency_summary("Apache Arrow" ${ARROW_LIBRARY} "Dependencies")
 
-# Link against AWS SDK (for direct S3 deletion without Arrow directory markers).
-# Public because tenzir/aws_credentials.hpp exposes the SDK's types, so a
-# consumer compiles against its headers; the find_package call above is what
-# makes these names resolve on their end.
-if (ARROW_S3)
-  target_link_libraries(libtenzir PUBLIC ${AWSSDK_LINK_LIBRARIES})
-  if (ARROW_VERSION VERSION_GREATER_EQUAL "26.0.0")
-    find_package(ArrowS3 REQUIRED CONFIG)
+# The public credential helpers require the SDK. With a partial SDK, the
+# process-wide lazy SDK guard still needs core even if the helpers are absent.
+if (_tenzir_aws_libraries)
+  target_link_libraries(libtenzir PUBLIC ${_tenzir_aws_libraries})
+elseif (TARGET aws-cpp-sdk-core)
+  target_link_libraries(libtenzir PRIVATE aws-cpp-sdk-core)
+  if (NOT BUILD_SHARED_LIBS)
     string(APPEND TENZIR_FIND_DEPENDENCY_LIST
-           "\nfind_package(ArrowS3 REQUIRED CONFIG)")
-    if (BUILD_SHARED_LIBS)
-      target_link_libraries(libtenzir PUBLIC ArrowS3::arrow_s3_shared)
-    else ()
-      target_link_libraries(libtenzir PUBLIC ArrowS3::arrow_s3_static)
-    endif ()
+           "\nfind_package(aws-cpp-sdk-core REQUIRED CONFIG)")
+  endif ()
+else ()
+  target_compile_definitions(libtenzir PRIVATE TENZIR_NO_AWS_SDK)
+endif ()
+if (ARROW_S3 AND ARROW_VERSION VERSION_GREATER_EQUAL "26.0.0")
+  find_package(ArrowS3 REQUIRED CONFIG)
+  string(APPEND TENZIR_FIND_DEPENDENCY_LIST
+         "\nfind_package(ArrowS3 REQUIRED CONFIG)")
+  if (BUILD_SHARED_LIBS)
+    target_link_libraries(libtenzir PUBLIC ArrowS3::arrow_s3_shared)
+  else ()
+    target_link_libraries(libtenzir PUBLIC ArrowS3::arrow_s3_static)
   endif ()
 endif ()
 
@@ -1073,12 +1137,102 @@ if (TARGET tenzir-python-wheel)
   add_dependencies(libtenzir tenzir-python-wheel)
 endif ()
 
+# -- tenzir::storage -----------------------------------------------------------
+
+add_library(
+  libtenzir_storage
+  src/storage/async_object_store.cpp
+  src/storage/error.cpp
+  src/storage/http.cpp
+  src/storage/memory.cpp
+  src/storage/object_store.cpp
+  src/storage/retry.cpp
+  src/storage/types.cpp)
+TenzirTargetEnableTooling(libtenzir_storage)
+set_target_properties(
+  libtenzir_storage
+  PROPERTIES SOVERSION "${TENZIR_SOVERSION_MAJOR}.${TENZIR_SOVERSION_MINOR}"
+             OUTPUT_NAME tenzir_storage
+             EXPORT_NAME storage)
+add_library(tenzir::storage ALIAS libtenzir_storage)
+target_link_libraries(
+  libtenzir_storage
+  PUBLIC libtenzir
+  PRIVATE libtenzir_internal)
+set(_tenzir_storage_targets libtenzir_storage)
+
+if (TENZIR_ENABLE_STORAGE_S3)
+  add_library(libtenzir_storage_s3 src/storage/s3.cpp)
+  TenzirTargetEnableTooling(libtenzir_storage_s3)
+  set_target_properties(
+    libtenzir_storage_s3
+    PROPERTIES SOVERSION "${TENZIR_SOVERSION_MAJOR}.${TENZIR_SOVERSION_MINOR}"
+               OUTPUT_NAME tenzir_storage_s3
+               EXPORT_NAME storage_s3)
+  add_library(tenzir::storage_s3 ALIAS libtenzir_storage_s3)
+  # Shared AWS SDK targets do not propagate core to direct consumers.
+  if (TARGET aws-cpp-sdk-s3 AND TARGET aws-cpp-sdk-core)
+    set(_tenzir_storage_s3_sdk aws-cpp-sdk-s3 aws-cpp-sdk-core)
+  elseif (TARGET AWS::aws-cpp-sdk-s3 AND TARGET AWS::aws-cpp-sdk-core)
+    set(_tenzir_storage_s3_sdk AWS::aws-cpp-sdk-s3 AWS::aws-cpp-sdk-core)
+  else ()
+    set(_tenzir_storage_s3_sdk ${AWSSDK_LINK_LIBRARIES})
+  endif ()
+  target_link_libraries(
+    libtenzir_storage_s3
+    PUBLIC libtenzir_storage
+    PRIVATE libtenzir_internal ${_tenzir_storage_s3_sdk})
+  unset(_tenzir_storage_s3_sdk)
+  list(APPEND _tenzir_storage_targets libtenzir_storage_s3)
+endif ()
+
+if (TENZIR_ENABLE_STORAGE_GCS)
+  add_library(libtenzir_storage_gcs src/storage/gcs.cpp)
+  TenzirTargetEnableTooling(libtenzir_storage_gcs)
+  set_target_properties(
+    libtenzir_storage_gcs
+    PROPERTIES SOVERSION "${TENZIR_SOVERSION_MAJOR}.${TENZIR_SOVERSION_MINOR}"
+               OUTPUT_NAME tenzir_storage_gcs
+               EXPORT_NAME storage_gcs)
+  add_library(tenzir::storage_gcs ALIAS libtenzir_storage_gcs)
+  target_link_libraries(
+    libtenzir_storage_gcs
+    PUBLIC libtenzir_storage
+    PRIVATE libtenzir_internal google-cloud-cpp::storage)
+  list(APPEND _tenzir_storage_targets libtenzir_storage_gcs)
+endif ()
+
+if (TENZIR_ENABLE_STORAGE_AZURE)
+  add_library(libtenzir_storage_azure src/storage/azure.cpp)
+  TenzirTargetEnableTooling(libtenzir_storage_azure)
+  set_target_properties(
+    libtenzir_storage_azure
+    PROPERTIES SOVERSION "${TENZIR_SOVERSION_MAJOR}.${TENZIR_SOVERSION_MINOR}"
+               OUTPUT_NAME tenzir_storage_azure
+               EXPORT_NAME storage_azure)
+  add_library(tenzir::storage_azure ALIAS libtenzir_storage_azure)
+  target_link_libraries(
+    libtenzir_storage_azure
+    PUBLIC libtenzir_storage
+    PRIVATE libtenzir_internal Azure::azure-storage-blobs Azure::azure-identity)
+  list(APPEND _tenzir_storage_targets libtenzir_storage_azure)
+endif ()
+
+if (_tenzir_folly_include_dirs)
+  foreach (_tenzir_storage_target IN LISTS _tenzir_storage_targets)
+    target_include_directories(${_tenzir_storage_target} BEFORE
+                               PRIVATE ${_tenzir_folly_include_dirs})
+  endforeach ()
+  unset(_tenzir_storage_target)
+endif ()
+
 # Install libtenzir in PREFIX/lib and headers in PREFIX/include/tenzir. We also
 # install the static libtenzir_builtins archive for development targets because
 # the plugin unit test binaries need to be able to link against it.
 install(
-  TARGETS libtenzir libtenzir_builtins ${_tenzir_bundled_simdjson}
-          ${_tenzir_bundled_pfs} ${_tenzir_bundled_facebook}
+  TARGETS libtenzir libtenzir_builtins ${_tenzir_storage_targets}
+          ${_tenzir_bundled_simdjson} ${_tenzir_bundled_pfs}
+          ${_tenzir_bundled_facebook}
   EXPORT TenzirTargets
   ARCHIVE DESTINATION "${TENZIR_INSTALL_ARCHIVEDIR}" COMPONENT Development
   LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT Runtime
@@ -1106,4 +1260,13 @@ set(TENZIR_FIND_DEPENDENCY_LIST
     PARENT_SCOPE)
 set(TENZIR_EXTRA_TARGETS_FILES
     "${TENZIR_EXTRA_TARGETS_FILES}"
+    PARENT_SCOPE)
+set(TENZIR_ENABLE_STORAGE_S3
+    "${TENZIR_ENABLE_STORAGE_S3}"
+    PARENT_SCOPE)
+set(TENZIR_ENABLE_STORAGE_GCS
+    "${TENZIR_ENABLE_STORAGE_GCS}"
+    PARENT_SCOPE)
+set(TENZIR_ENABLE_STORAGE_AZURE
+    "${TENZIR_ENABLE_STORAGE_AZURE}"
     PARENT_SCOPE)
