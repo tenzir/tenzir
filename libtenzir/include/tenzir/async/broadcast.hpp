@@ -17,6 +17,8 @@
 #include <folly/concurrency/AtomicSharedPtr.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -36,16 +38,68 @@ enum class BroadcastMode { buffered, latest };
 /// receive. Closing replaces unread values in this mode.
 ///
 /// A receiver retains its queue and only a weak link to the registry.
-/// Destroying or cancelling it detaches immediately. Destroying the broadcaster
-/// closes its receivers; closing with a final value delivers that value before
-/// EOF and retains it for subscriptions created after closure.
+/// Destroying or cancelling it detaches immediately; closing it detaches it
+/// but keeps what it holds. Destroying the broadcaster closes its receivers;
+/// closing with a final value delivers that value before EOF and retains it
+/// for subscriptions created after closure.
 template <class T, BroadcastMode Mode = BroadcastMode::buffered>
 class Broadcast {
   struct Message {
     Option<T> value;
     bool final = false;
   };
-  using Queue = BoundedQueue<Message>;
+  struct Queue : BoundedQueue<Message> {
+    using BoundedQueue<Message>::BoundedQueue;
+    // The values that did not fit, since the receiver last took the count.
+    std::atomic<uint64_t> dropped = 0;
+
+    auto deliver(Message const& message) -> void {
+      if (message.final) {
+        // Sender closure is serialized with publication in both modes.
+        if (deliveries.fetch_or(closed) == 0) {
+          if constexpr (Mode == BroadcastMode::latest) {
+            std::ignore = this->try_dequeue();
+          }
+          this->force_enqueue(message);
+        }
+        return;
+      }
+      auto current = deliveries.load();
+      do {
+        if (current & closed) {
+          return;
+        }
+      } while (not deliveries.compare_exchange_weak(current, current + 1));
+      // Enqueue may resume a receiver that closes us inline. The last
+      // publisher completes that close, without waiting on itself.
+      auto done = detail::scope_guard{[this]() noexcept {
+        if (deliveries.fetch_sub(1) == closed + 1) {
+          this->force_enqueue(Message{None{}, true});
+        }
+      }};
+      if constexpr (Mode == BroadcastMode::latest) {
+        std::ignore = this->try_dequeue();
+      }
+      auto accepted = this->try_enqueue(message);
+      if constexpr (Mode == BroadcastMode::latest) {
+        TENZIR_ASSERT(accepted);
+      } else if (not accepted) {
+        dropped.fetch_add(1, std::memory_order_relaxed);
+      }
+    }
+
+    auto close() -> void {
+      if (deliveries.fetch_or(closed) == 0) {
+        this->force_enqueue(Message{None{}, true});
+      }
+    }
+
+  private:
+    // Admission and closure must be one atomic decision, even for publishers
+    // that took a snapshot of the registry before this queue detached.
+    static constexpr auto closed = uint64_t{1} << 63;
+    std::atomic<uint64_t> deliveries = 0;
+  };
   using Readers = std::vector<std::weak_ptr<Queue>>;
 
   struct State {
@@ -61,7 +115,7 @@ class Broadcast {
       if (closed) {
         auto final = Message{terminal, true};
         lock.unlock();
-        queue->force_enqueue(std::move(final));
+        queue->deliver(final);
       } else {
         auto current = readers.load();
         auto next = current ? *current : Readers{};
@@ -89,17 +143,7 @@ class Broadcast {
       -> void {
       for (auto const& reader : readers) {
         if (auto queue = reader.lock()) {
-          if constexpr (Mode == BroadcastMode::latest) {
-            std::ignore = queue->try_dequeue();
-          }
-          if (message.final) {
-            queue->force_enqueue(message);
-          } else {
-            auto accepted = queue->try_enqueue(message);
-            if constexpr (Mode == BroadcastMode::latest) {
-              TENZIR_ASSERT(accepted);
-            }
-          }
+          queue->deliver(message);
         }
       }
     }
@@ -176,12 +220,14 @@ public:
     }
     Receiver(Receiver&& other) noexcept
       : queue_{std::exchange(other.queue_, None{})},
+        close_queue_{std::move(other.close_queue_)},
         state_{std::move(other.state_)} {
     }
     auto operator=(Receiver&& other) noexcept -> Receiver& {
       if (this != &other) {
         reset();
         queue_ = std::exchange(other.queue_, None{});
+        close_queue_ = std::move(other.close_queue_);
         state_ = std::move(other.state_);
       }
       return *this;
@@ -200,10 +246,32 @@ public:
       }};
       co_await folly::coro::co_safe_point;
       auto message = co_await (*queue_)->dequeue();
-      if (not message.final) {
-        detach.disable();
+      detach.disable();
+      if (message.final) {
+        // Put back without its value, so that every later receive ends too.
+        (*queue_)->force_enqueue(Message{None{}, true});
       }
       co_return std::move(message.value);
+    }
+
+    /// Detaches this receiver and ends it after already admitted deliveries.
+    /// May run while a receive is in flight or being cancelled.
+    auto close() -> void {
+      if (auto queue = close_queue_.lock()) {
+        if (auto state = state_.lock()) {
+          state->detach(queue.get());
+        }
+        queue->close();
+      }
+    }
+
+    /// How many values this receiver lost because its queue was full, since
+    /// the last call.
+    auto take_dropped() -> uint64_t {
+      if (not queue_) {
+        return 0;
+      }
+      return (*queue_)->dropped.exchange(0, std::memory_order_relaxed);
     }
 
   private:
@@ -214,10 +282,12 @@ public:
           state->detach(&**queue_);
         }
         queue_ = None{};
-        state_.reset();
       }
     }
     Option<Arc<Queue>> queue_;
+    // Cancellation releases queue_. Both weak references remain immutable
+    // while close() can run, so it can acquire its own strong references.
+    std::weak_ptr<Queue> close_queue_;
     std::weak_ptr<State> state_;
   };
 
@@ -235,6 +305,7 @@ public:
   auto subscribe(Option<uint32_t> queue_capacity = None{}) -> Receiver {
     auto receiver = Receiver{};
     receiver.queue_ = state_->subscribe(queue_capacity);
+    receiver.close_queue_ = Arc{*receiver.queue_}.into_shared();
     receiver.state_ = Arc{state_}.into_shared();
     return receiver;
   }
@@ -248,6 +319,11 @@ public:
   auto close(T final) -> void {
     auto state = state_;
     state->close(std::move(final));
+  }
+  /// Ends its receivers once they received what was published before.
+  auto close() -> void {
+    auto state = state_;
+    state->close(None{});
   }
 
 private:

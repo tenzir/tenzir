@@ -168,6 +168,12 @@ access is necessary.
 Include project headers with fully scoped paths from CMake-registered `include/`
 directories, including internal helper headers; do not use relative includes.
 
+Comments in headers state a declaration's purpose and its contract, never how
+its definition works. Formats, algorithms, and implementation edge cases belong
+next to the code in the `.cpp`, if anywhere. Check every header comment you
+write or change against this rule before you finish. See
+[Comments](.agents/references/coding-conventions.md#comments).
+
 - [coding-conventions.md](.agents/references/coding-conventions.md): Formatting, structure, and idioms
 - [naming-conventions.md](.agents/references/naming-conventions.md): Naming patterns
 

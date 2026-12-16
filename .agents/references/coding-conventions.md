@@ -45,6 +45,25 @@ code should follow the new conventions.
 - Doxygen: `///` with Markdown. Do not use `@param`, `@returns`, `@pre`, `@post`.
   These tags are legacy patterns that should not be used in new code.
 - Comments must either explain a non-obvious property or act as a heading
+- A comment on a declaration in a header states what the declaration is for
+  and the contract its callers rely on. It never restates how the definition
+  does it: no formats it produces, algorithms, branches, step-by-step
+  behavior, or edge cases that only the implementation knows about. Put such
+  details in a comment next to the code in the `.cpp`, and only if the code
+  does not already say them. A header that repeats its implementation goes
+  stale with every change to it and defeats the split between declaration
+  and definition. For example:
+
+  ```cpp
+  // Wrong: the header specifies the implementation.
+  /// Returns `context/<name>` if `name` is a valid id segment, and
+  /// `context/encoded/<name in base58>` otherwise.
+  auto on_update_pipeline_id(std::string_view name) -> std::string;
+
+  // Right: the header states the purpose.
+  /// The id of the on-update pipeline of the context `name`.
+  auto on_update_pipeline_id(std::string_view name) -> std::string;
+  ```
 
 ## Errors
 

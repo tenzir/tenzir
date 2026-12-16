@@ -44,6 +44,132 @@ TEST("broadcast bounds receivers independently and delivers final values") {
   check(not folly::coro::blockingWait(late.recv()));
 }
 
+TEST("broadcast counts what a full receiver drops") {
+  auto broadcast = Broadcast<int>{2};
+  auto receiver = broadcast.subscribe();
+  for (auto i = 0; i < 5; ++i) {
+    broadcast.publish(i);
+  }
+  check_eq(receiver.take_dropped(), uint64_t{3});
+  check_eq(receiver.take_dropped(), uint64_t{0});
+  check_eq(folly::coro::blockingWait(receiver.recv()).unwrap(), 0);
+  check_eq(folly::coro::blockingWait(receiver.recv()).unwrap(), 1);
+}
+
+TEST("a closed receiver keeps what it holds and takes nothing more") {
+  auto broadcast = Broadcast<int>{4};
+  auto receiver = broadcast.subscribe();
+  broadcast.publish(1);
+  broadcast.publish(2);
+  receiver.close();
+  check(not broadcast.has_receivers());
+  broadcast.publish(3);
+  check_eq(folly::coro::blockingWait(receiver.recv()).unwrap(), 1);
+  check_eq(folly::coro::blockingWait(receiver.recv()).unwrap(), 2);
+  check(not folly::coro::blockingWait(receiver.recv()));
+  check(not folly::coro::blockingWait(receiver.recv()));
+}
+
+TEST("closing a receiver ends a receive in flight") {
+  auto broadcast = Broadcast<int>{2};
+  auto receiver = broadcast.subscribe();
+  auto executor = folly::ManualExecutor{};
+  auto pending = folly::coro::co_withExecutor(
+                   folly::getKeepAliveToken(&executor), receiver.recv())
+                   .start();
+  executor.drain();
+  require(not pending.isReady());
+  receiver.close();
+  executor.drain();
+  require(pending.isReady());
+  check(not std::move(pending).get());
+}
+
+TEST("receiver closure can race with cancellation of a pending receive") {
+  for (auto i = 0; i < 32; ++i) {
+    auto broadcast = Broadcast<int>{};
+    auto receiver = broadcast.subscribe();
+    auto executor = folly::ManualExecutor{};
+    auto cancel = folly::CancellationSource{};
+    auto receiving
+      = folly::coro::co_withCancellation(cancel.getToken(), receiver.recv());
+    auto pending
+      = folly::coro::co_withExecutor(folly::getKeepAliveToken(&executor),
+                                     catch_cancellation(std::move(receiving)))
+          .start();
+    executor.drain();
+    require(not pending.isReady());
+    // Queue the cancellation, then race its cleanup against close().
+    cancel.requestCancellation();
+    auto start = std::barrier{2};
+    auto closer = std::jthread{[&] {
+      start.arrive_and_wait();
+      receiver.close();
+    }};
+    start.arrive_and_wait();
+    executor.drain();
+    closer.join();
+    require(pending.isReady());
+    check(not std::move(pending).get());
+    check(not broadcast.has_receivers());
+    check(not folly::coro::blockingWait(receiver.recv()));
+  }
+}
+
+TEST("a publication snapshot cannot reopen a closed receiver") {
+  auto test = [&]<BroadcastMode Mode>() {
+    auto broadcast = Broadcast<int, Mode>{};
+    auto first = broadcast.subscribe();
+    auto second = broadcast.subscribe();
+    auto close_during_delivery = [&]() -> Task<void> {
+      check_eq((co_await first.recv()).unwrap(), 42);
+      // The first delivery is in flight. The second queue is still in
+      // the same snapshot but its delivery has not started yet.
+      first.close();
+      second.close();
+    };
+    auto pending
+      = folly::coro::co_withExecutor(
+          folly::getKeepAliveToken(&folly::InlineExecutor::instance()),
+          close_during_delivery())
+          .start();
+    require(not pending.isReady());
+    broadcast.publish(42);
+    require(pending.isReady());
+    std::move(pending).get();
+    check(not broadcast.has_receivers());
+    for (auto* receiver : {&first, &second}) {
+      check(not folly::coro::blockingWait(receiver->recv()));
+      receiver->close();
+      check(not folly::coro::blockingWait(receiver->recv()));
+    }
+  };
+  test.operator()<BroadcastMode::buffered>();
+  test.operator()<BroadcastMode::latest>();
+}
+
+TEST("receiver closure preserves an already delivered terminal value") {
+  auto broadcast = Broadcast<int, BroadcastMode::latest>{};
+  auto receiver = broadcast.subscribe();
+  broadcast.close(42);
+  receiver.close();
+  receiver.close();
+  check_eq(folly::coro::blockingWait(receiver.recv()).unwrap(), 42);
+  check(not folly::coro::blockingWait(receiver.recv()));
+  check(not folly::coro::blockingWait(receiver.recv()));
+}
+
+TEST("closing without a final value ends receivers after what they hold") {
+  auto broadcast = Broadcast<int>{2};
+  auto receiver = broadcast.subscribe();
+  broadcast.publish(1);
+  broadcast.close();
+  check_eq(folly::coro::blockingWait(receiver.recv()).unwrap(), 1);
+  check(not folly::coro::blockingWait(receiver.recv()));
+  auto late = broadcast.subscribe();
+  check(not folly::coro::blockingWait(late.recv()));
+}
+
 TEST("broadcast receiver replacement releases idle subscriptions and "
      "payloads") {
   auto first = Broadcast<std::shared_ptr<int>>{2};
