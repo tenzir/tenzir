@@ -6,13 +6,12 @@
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-#include "parquet/object_random_access_file.hpp"
-
 #include <tenzir/compile_ctx.hpp>
 #include <tenzir/diagnostics.hpp>
 #include <tenzir/file_handle.hpp>
 #include <tenzir/nova/materialize.hpp>
 #include <tenzir/nova_flag.hpp>
+#include <tenzir/object_random_access_file.hpp>
 #include <tenzir/operator_plugin.hpp>
 #include <tenzir/pipeline.hpp>
 #include <tenzir/session.hpp>

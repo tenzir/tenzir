@@ -12,9 +12,6 @@ the same patch (see nix/iceberg-cpp/default.nix).
 - Fetch CRoaring's checksum-pinned amalgamation files instead
   of its repository archive containing benchmark data; disable CPM for
   custom CRoaring source archives. Keep system-package discovery intact.
-- arrow_s3_file_io.cc: EnsureS3Initialized() fails (and caches the failure)
-  when the host application already initialized Arrow's S3 subsystem, which
-  Tenzir's s3 plugin always does; treat that as already-initialized.
 - partition_summary.cc: PartitionSummary::Update casts every partition value
   to the partition field type, but LiteralCaster::CastTo refuses null
   literals, so any data file with a null partition value fails to commit.
@@ -85,6 +82,12 @@ the same patch (see nix/iceberg-cpp/default.nix).
   are null and never prunes; contains_null itself stays reliable, so IsNull
   still prunes on it. For every other type a consistent summary (no bounds
   and contains_null, or only NaN values) prunes as before.
+- arrow_io.cc, arrow_io_util.h, resolving_file_io.h: expose a
+  SupportsArrowRandomAccessFile mix-in checked by OpenArrowInputStream
+  (after unwrapping ResolvingFileIO) so non-ArrowFS FileIOs such as
+  Tenzir's ObjectStoreFileIO can hand Parquet/Avro readers a native,
+  ReadAsync-capable arrow::io::RandomAccessFile directly instead of
+  serializing reads behind InputStreamAdapter's mutex.
 
 diff --git a/cmake_modules/IcebergThirdpartyToolchain.cmake b/cmake_modules/IcebergThirdpartyToolchain.cmake
 index fef63f6..97069ae 100644
@@ -209,10 +212,18 @@ index fef63f6..97069ae 100644
    resolve_cpr_dependency()
  endif()
 diff --git a/src/iceberg/arrow/arrow_io.cc b/src/iceberg/arrow/arrow_io.cc
-index 998f8c5..473293a 100644
+index 998f8c5..efe61b8 100644
 --- a/src/iceberg/arrow/arrow_io.cc
 +++ b/src/iceberg/arrow/arrow_io.cc
-@@ -489,21 +489,74 @@ Result<std::string> ArrowFileSystemFileIO::ResolvePath(const std::string& file_l
+@@ -35,6 +35,7 @@
+ #include "iceberg/arrow/arrow_io_internal.h"
+ #include "iceberg/arrow/arrow_io_util.h"
+ #include "iceberg/arrow/arrow_status_internal.h"
++#include "iceberg/resolving_file_io.h"
+ #include "iceberg/util/macros.h"
+ 
+ namespace iceberg::arrow {
+@@ -489,21 +490,74 @@ Result<std::string> ArrowFileSystemFileIO::ResolvePath(const std::string& file_l
      return file_location;
    }
  
@@ -292,16 +303,40 @@ index 998f8c5..473293a 100644
  }
  
  Result<std::shared_ptr<::arrow::io::RandomAccessFile>> OpenArrowInputStream(
-@@ -512,7 +565,7 @@ Result<std::shared_ptr<::arrow::io::RandomAccessFile>> OpenArrowInputStream(
+@@ -511,8 +565,18 @@ Result<std::shared_ptr<::arrow::io::RandomAccessFile>> OpenArrowInputStream(
+     std::optional<size_t> length) {
    ICEBERG_PRECHECK(io != nullptr, "FileIO cannot be null");
  
-   if (auto arrow_io = std::dynamic_pointer_cast<ArrowFileSystemFileIO>(io)) {
+-  if (auto arrow_io = std::dynamic_pointer_cast<ArrowFileSystemFileIO>(io)) {
 -    ICEBERG_ASSIGN_OR_RAISE(auto resolved_path, arrow_io->ResolvePath(path));
++  std::shared_ptr<FileIO> effective_io = io;
++  if (auto resolving = std::dynamic_pointer_cast<ResolvingFileIO>(io)) {
++    ICEBERG_ASSIGN_OR_RAISE(effective_io, resolving->FileIOForPath(path));
++  }
++
++  if (auto* direct =
++          dynamic_cast<SupportsArrowRandomAccessFile*>(effective_io.get())) {
++    return direct->OpenArrowRandomAccessFile(path, length);
++  }
++
++  if (auto arrow_io = std::dynamic_pointer_cast<ArrowFileSystemFileIO>(effective_io)) {
 +    ICEBERG_ASSIGN_OR_RAISE(auto resolved_path, arrow_io->ResolveInputPath(path));
      ::arrow::fs::FileInfo file_info(resolved_path, ::arrow::fs::FileType::File);
      if (length.has_value()) {
        ICEBERG_ASSIGN_OR_RAISE(auto size, ToInt64Length(*length));
-@@ -568,7 +621,7 @@ Result<std::shared_ptr<::arrow::io::OutputStream>> OpenArrowOutputStream(
+@@ -526,9 +590,9 @@ Result<std::shared_ptr<::arrow::io::RandomAccessFile>> OpenArrowInputStream(
+   int64_t size;
+   std::unique_ptr<InputFile> input_file;
+   if (length.has_value()) {
+-    ICEBERG_ASSIGN_OR_RAISE(input_file, io->NewInputFile(path, *length));
++    ICEBERG_ASSIGN_OR_RAISE(input_file, effective_io->NewInputFile(path, *length));
+   } else {
+-    ICEBERG_ASSIGN_OR_RAISE(input_file, io->NewInputFile(path));
++    ICEBERG_ASSIGN_OR_RAISE(input_file, effective_io->NewInputFile(path));
+   }
+   ICEBERG_ASSIGN_OR_RAISE(size, input_file->Size());
+   if (size < 0) {
+@@ -568,7 +632,7 @@ Result<std::shared_ptr<::arrow::io::OutputStream>> OpenArrowOutputStream(
  
  Result<std::unique_ptr<InputFile>> ArrowFileSystemFileIO::NewInputFile(
      std::string file_location) {
@@ -310,7 +345,7 @@ index 998f8c5..473293a 100644
    return std::make_unique<ArrowInputFile>(arrow_fs_, std::move(file_location),
                                            std::move(path), std::nullopt);
  }
-@@ -576,7 +629,7 @@ Result<std::unique_ptr<InputFile>> ArrowFileSystemFileIO::NewInputFile(
+@@ -576,7 +640,7 @@ Result<std::unique_ptr<InputFile>> ArrowFileSystemFileIO::NewInputFile(
  Result<std::unique_ptr<InputFile>> ArrowFileSystemFileIO::NewInputFile(
      std::string file_location, size_t length) {
    ICEBERG_ASSIGN_OR_RAISE(auto size, ToInt64Length(length));
@@ -320,10 +355,34 @@ index 998f8c5..473293a 100644
                                            std::move(path), size);
  }
 diff --git a/src/iceberg/arrow/arrow_io_internal.h b/src/iceberg/arrow/arrow_io_internal.h
-index f3007b0..c49b4ce 100644
+index f3007b0..33985cc 100644
 --- a/src/iceberg/arrow/arrow_io_internal.h
 +++ b/src/iceberg/arrow/arrow_io_internal.h
-@@ -116,6 +116,14 @@ class ICEBERG_BUNDLE_EXPORT ArrowFileSystemFileIO : public FileIO {
+@@ -31,6 +31,7 @@
+ #include <arrow/filesystem/type_fwd.h>
+ #include <arrow/io/type_fwd.h>
+ 
++#include "iceberg/arrow/arrow_io_util.h"
+ #include "iceberg/file_io.h"
+ #include "iceberg/iceberg_bundle_export.h"
+ #include "iceberg/util/executor.h"
+@@ -54,15 +55,6 @@ ICEBERG_BUNDLE_EXPORT Status BulkDeleteFiles(
+     std::span<const std::string> file_locations, Executor* executor, size_t parallelism,
+     const std::function<Status(const std::string&)>& delete_file);
+ 
+-/// \brief Open a FileIO input as an Arrow input stream.
+-///
+-/// Uses ArrowFileSystemFileIO's native Arrow stream directly when possible and falls
+-/// back to a FileIO stream adapter otherwise. The fallback requires FileIO to
+-/// implement NewInputFile.
+-ICEBERG_BUNDLE_EXPORT Result<std::shared_ptr<::arrow::io::RandomAccessFile>>
+-OpenArrowInputStream(const std::shared_ptr<FileIO>& io, const std::string& path,
+-                     std::optional<size_t> length = std::nullopt);
+-
+ /// \brief Open a FileIO output as an Arrow output stream.
+ ///
+ /// Uses ArrowFileSystemFileIO's native Arrow stream directly when possible and falls
+@@ -116,6 +108,14 @@ class ICEBERG_BUNDLE_EXPORT ArrowFileSystemFileIO : public FileIO {
    /// \brief Resolve a file location to a filesystem path.
    Result<std::string> ResolvePath(const std::string& file_location);
  
@@ -338,20 +397,47 @@ index f3007b0..c49b4ce 100644
    std::shared_ptr<::arrow::fs::FileSystem> arrow_fs_;
  };
  
-diff --git a/src/iceberg/arrow/s3/arrow_s3_file_io.cc b/src/iceberg/arrow/s3/arrow_s3_file_io.cc
-index 24b89bd..d674145 100644
---- a/src/iceberg/arrow/s3/arrow_s3_file_io.cc
-+++ b/src/iceberg/arrow/s3/arrow_s3_file_io.cc
-@@ -194,6 +194,9 @@ const std::string* FindProperty(
+diff --git a/src/iceberg/arrow/arrow_io_util.h b/src/iceberg/arrow/arrow_io_util.h
+index b486638..6168ee7 100644
+--- a/src/iceberg/arrow/arrow_io_util.h
++++ b/src/iceberg/arrow/arrow_io_util.h
+@@ -23,16 +23,36 @@
+ /// \brief Provide helpers to create Arrow-backed FileIO implementations.
  
- Status EnsureS3Initialized() {
-   static const ::arrow::Status init_status = []() {
-+    if (::arrow::fs::IsS3Initialized()) {
-+      return ::arrow::Status::OK();
-+    }
-     auto options = ::arrow::fs::S3GlobalOptions::Defaults();
-     return ::arrow::fs::InitializeS3(options);
-   }();
+ #include <memory>
++#include <optional>
+ #include <string>
+ #include <unordered_map>
+ 
++#include <arrow/io/type_fwd.h>
++
+ #include "iceberg/file_io.h"
+ #include "iceberg/iceberg_bundle_export.h"
+ #include "iceberg/result.h"
+ #include "iceberg/type_fwd.h"
+ 
++#define ICEBERG_SUPPORTS_ARROW_RANDOM_ACCESS_FILE 1
++
+ namespace iceberg::arrow {
+ 
++/// \brief Optional mix-in for FileIO implementations that open a native Arrow
++/// RandomAccessFile directly without going through InputStreamAdapter.
++class ICEBERG_BUNDLE_EXPORT SupportsArrowRandomAccessFile {
++ public:
++  virtual ~SupportsArrowRandomAccessFile() = default;
++
++  virtual Result<std::shared_ptr<::arrow::io::RandomAccessFile>>
++  OpenArrowRandomAccessFile(const std::string& path,
++                            std::optional<size_t> length = std::nullopt) = 0;
++};
++
++ICEBERG_BUNDLE_EXPORT Result<std::shared_ptr<::arrow::io::RandomAccessFile>>
++OpenArrowInputStream(const std::shared_ptr<FileIO>& io, const std::string& path,
++                     std::optional<size_t> length = std::nullopt);
++
+ ICEBERG_BUNDLE_EXPORT std::unique_ptr<FileIO> MakeMockFileIO();
+ 
+ ICEBERG_BUNDLE_EXPORT std::unique_ptr<FileIO> MakeLocalFileIO();
 diff --git a/src/iceberg/catalog/rest/error_handlers.cc b/src/iceberg/catalog/rest/error_handlers.cc
 index 78696a4..54b7e15 100644
 --- a/src/iceberg/catalog/rest/error_handlers.cc
@@ -750,6 +836,23 @@ index 2937ae2..8fef894 100644
      ICEBERG_ASSIGN_OR_RAISE(
          auto lit, val.get().CastTo(internal::checked_pointer_cast<PrimitiveType>(
                        field_stats_[i].type())));
+diff --git a/src/iceberg/resolving_file_io.h b/src/iceberg/resolving_file_io.h
+index 05e11eb..6ce6d23 100644
+--- a/src/iceberg/resolving_file_io.h
++++ b/src/iceberg/resolving_file_io.h
+@@ -75,10 +75,11 @@ class ICEBERG_EXPORT ResolvingFileIO final : public FileIO,
+ 
+   SupportsStorageCredentials* AsSupportsStorageCredentials() override { return this; }
+ 
+- private:
+   /// \brief Load or reuse the implementation serving `location`.
+   Result<std::shared_ptr<FileIO>> FileIOForPath(std::string_view location);
+ 
++ private:
++
+   std::unordered_map<std::string, std::string> properties_;
+   // Guards lazy resolution and credential state.
+   mutable std::shared_mutex mutex_;
 diff --git a/src/iceberg/util/url_encoder.cc b/src/iceberg/util/url_encoder.cc
 index 5f2469f..3924775 100644
 --- a/src/iceberg/util/url_encoder.cc

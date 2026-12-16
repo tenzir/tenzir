@@ -8,12 +8,12 @@
 
 #pragma once
 
-#include <tenzir/arc.hpp>
-#include <tenzir/pipeline_meters.hpp>
-#include <tenzir/pipeline_metrics.hpp>
-#include <tenzir/storage/object_store.hpp>
-#include <tenzir/storage/retry.hpp>
-#include <tenzir/storage/types.hpp>
+#include "tenzir/arc.hpp"
+#include "tenzir/pipeline_meters.hpp"
+#include "tenzir/pipeline_metrics.hpp"
+#include "tenzir/storage/object_store.hpp"
+#include "tenzir/storage/retry.hpp"
+#include "tenzir/storage/types.hpp"
 
 #include <arrow/buffer.h>
 #include <arrow/io/interfaces.h>
@@ -27,7 +27,7 @@
 #include <mutex>
 #include <vector>
 
-namespace tenzir::plugins::parquet {
+namespace tenzir {
 
 /// Random-access Arrow reader backed by ranged `tenzir::storage::ObjectStore`
 /// `get()` calls pinned to `info.tag` (when present) to detect torn reads as
@@ -98,4 +98,4 @@ private:
   arrow::io::IOContext io_context_{};
 };
 
-} // namespace tenzir::plugins::parquet
+} // namespace tenzir

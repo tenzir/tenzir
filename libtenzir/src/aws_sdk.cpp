@@ -8,11 +8,8 @@
 
 #include "tenzir/aws_sdk.hpp"
 
-#include <arrow/status.h>
-#include <arrow/util/config.h>
-#ifdef ARROW_S3
-#  include <arrow/filesystem/s3fs.h>
-#endif
+#include "tenzir/detail/assert.hpp"
+
 #ifndef TENZIR_NO_AWS_SDK
 #  include <aws/core/Aws.h>
 #endif
@@ -33,13 +30,6 @@ SdkGuard::SdkGuard() {
 }
 
 SdkGuard::~SdkGuard() {
-#ifdef ARROW_S3
-  // Iceberg can also initialize Arrow S3 internally from a catalog URI.
-  if (arrow::fs::IsS3Initialized()) {
-    auto status = arrow::fs::FinalizeS3();
-    TENZIR_ASSERT(status.ok(), status.ToString());
-  }
-#endif
   if (owner_.joinable()) {
     stop_.count_down();
     owner_.join();
@@ -65,30 +55,6 @@ auto ensure_sdk() -> void {
     guard.ready_.wait();
   });
 #endif
-}
-
-auto ensure_s3() -> arrow::Status {
-#ifdef ARROW_S3
-  // Arrow requires serialized initialization. Keep the SDK alive across
-  // Arrow's own InitAPI/ShutdownAPI pair for other services.
-  ensure_sdk();
-  static auto mutex = std::mutex{};
-  auto lock = std::scoped_lock{mutex};
-  return arrow::fs::EnsureS3Initialized();
-#else
-  return arrow::Status::NotImplemented("Arrow was built without S3 support");
-#endif
-}
-
-auto ensure_s3(location source, diagnostic_handler& dh) -> failure_or<void> {
-  if (auto status = ensure_s3(); not status.ok()) {
-    diagnostic::error("failed to initialize Arrow S3")
-      .primary(source)
-      .note(status.ToStringWithoutContextLines())
-      .emit(dh);
-    return failure::promise();
-  }
-  return {};
 }
 
 } // namespace tenzir::amazon

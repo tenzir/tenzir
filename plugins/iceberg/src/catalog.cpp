@@ -12,6 +12,7 @@
 
 #include <tenzir/atomic.hpp>
 #include <tenzir/aws_sdk.hpp>
+#include <tenzir/config.hpp>
 #include <tenzir/detail/assert.hpp>
 #include <tenzir/detail/narrow.hpp>
 #include <tenzir/detail/string.hpp>
@@ -20,11 +21,11 @@
 
 #include <arrow/api.h>
 #include <arrow/c/bridge.h>
-#include <arrow/filesystem/s3fs.h>
-#include <aws/core/auth/AWSCredentialsProvider.h>
+#if TENZIR_ENABLE_AWS_CREDENTIALS
+#  include <aws/core/auth/AWSCredentialsProvider.h>
+#endif
 #include <fmt/format.h>
 #include <fmt/ranges.h>
-#include <iceberg/arrow/arrow_io_internal.h>
 #include <iceberg/arrow/arrow_register.h>
 #include <iceberg/avro/avro_register.h>
 #include <iceberg/catalog.h>
@@ -61,8 +62,7 @@
 #include <iceberg/update/fast_append.h>
 #include <iceberg/update/update_schema.h>
 
-#ifdef TENZIR_ICEBERG_GCS
-#  include <arrow/filesystem/gcsfs.h>
+#if TENZIR_ENABLE_STORAGE_GCS
 #  include <google/cloud/storage/oauth2/google_credentials.h>
 #endif
 
@@ -86,16 +86,13 @@ namespace {
 constexpr auto writer_id_property = std::string_view{"tenzir.writer-id"};
 constexpr auto commit_seq_property = std::string_view{"tenzir.commit-seq"};
 
-/// Catalog property carrying the service-account key JSON into the "gcp"
-/// auth manager and the GCS FileIO; the property map is how iceberg-cpp
-/// hands configuration to registered auth managers and FileIO factories.
-constexpr auto gcp_credentials_property = std::string_view{"gcp."
-                                                           "credentials-json"};
 constexpr auto gcp_auth_type = std::string_view{"gcp"};
 
+#if TENZIR_ENABLE_AWS_CREDENTIALS
 /// Tenzir-owned auth type that supplies iceberg-cpp's SigV4 signer with the
 /// same live AWS credentials provider used by the S3 data plane.
 constexpr auto aws_auth_type = std::string_view{"tenzir-aws-sigv4"};
+#endif
 
 /// Routes iceberg-cpp's log records into Tenzir's logger. Without it,
 /// iceberg-cpp logs through its own spdlog logger to stdout, where the records
@@ -149,37 +146,81 @@ private:
   Atomic<ice::LogLevel> level_ = ice::LogLevel::kTrace;
 };
 
-#ifdef TENZIR_ICEBERG_GCS
+#if TENZIR_ENABLE_STORAGE_GCS
 
-/// Stamps a catalog request with a Google OAuth2 bearer token.
-/// google-cloud-cpp caches the token and refreshes it before its ~1h expiry,
-/// so long-running pipelines outlive individual tokens.
+auto make_gcp_oauth2_credentials(std::string_view credentials_json)
+  -> ice::Result<std::shared_ptr<google::cloud::storage::oauth2::Credentials>> {
+  if (not credentials_json.empty()) {
+    // The storage module's default token scope is devstorage-only, which
+    // Google's catalog rejects with ACCESS_TOKEN_SCOPE_INSUFFICIENT;
+    // request the cloud-platform scope explicitly.
+    auto made = google::cloud::storage::oauth2::
+      CreateServiceAccountCredentialsFromJsonContents(
+        std::string{credentials_json},
+        std::set<std::string>{"https://www.googleapis.com/auth/"
+                              "cloud-platform"},
+        {});
+    if (not made.ok()) {
+      return ice::AuthenticationFailed("invalid Google service account key: {}",
+                                       made.status().message());
+    }
+    return *std::move(made);
+  }
+  // Authorized-user ADC and metadata-server tokens carry the cloud-platform
+  // scope already; a GOOGLE_APPLICATION_CREDENTIALS service-account key gets
+  // the storage-only default scope and cannot reach the catalog — pass such
+  // keys via `gcp_service_account_key`.
+  auto made = google::cloud::storage::oauth2::GoogleDefaultCredentials();
+  if (not made.ok()) {
+    return ice::AuthenticationFailed("no Google Application Default "
+                                     "Credentials: {}",
+                                     made.status().message());
+  }
+  return *std::move(made);
+}
+
+auto make_gcs_token_provider(
+  std::shared_ptr<google::cloud::storage::oauth2::Credentials> credentials)
+  -> storage::GcsTokenProvider {
+  return storage::GcsTokenProvider{
+    .fetch_token = [creds = std::move(credentials)]()
+      -> tenzir::Result<storage::GcsAccessToken, std::string> {
+      auto header = creds->AuthorizationHeader();
+      if (not header.ok()) {
+        return Err{fmt::format("failed to obtain a Google access token: {}",
+                               header.status().message())};
+      }
+      constexpr auto prefix = std::string_view{"Authorization: Bearer "};
+      if (not header->starts_with(prefix)) {
+        return Err{std::string{"malformed authorization header from Google "
+                               "credentials"}};
+      }
+      return storage::GcsAccessToken{.token = header->substr(prefix.size())};
+    },
+  };
+}
+
+/// Stamps a catalog request with a Google OAuth2 bearer token obtained from a
+/// refreshing `GcsTokenProvider` shared with `ObjectStoreFileIO`.
 class GcpAuthSession final : public ice::rest::auth::AuthSession {
 public:
-  explicit GcpAuthSession(
-    std::shared_ptr<google::cloud::storage::oauth2::Credentials> credentials)
-    : credentials_{std::move(credentials)} {
+  explicit GcpAuthSession(storage::GcsTokenProvider provider)
+    : provider_{std::move(provider)} {
   }
 
   auto Authenticate(ice::rest::HttpRequest request)
     -> ice::Result<ice::rest::HttpRequest> override {
-    auto header = credentials_->AuthorizationHeader();
-    if (not header.ok()) {
-      return ice::AuthenticationFailed("failed to obtain a Google access "
-                                       "token: {}",
-                                       header.status().message());
+    auto token = provider_.fetch_token();
+    if (token.is_err()) {
+      return ice::AuthenticationFailed("{}", std::move(token).unwrap_err());
     }
-    auto const pos = header->find(": ");
-    if (pos == std::string::npos) {
-      return ice::AuthenticationFailed("malformed authorization header from "
-                                       "Google credentials");
-    }
-    request.headers[header->substr(0, pos)] = header->substr(pos + 2);
+    request.headers["Authorization"]
+      = fmt::format("Bearer {}", token.unwrap().token);
     return request;
   }
 
 private:
-  std::shared_ptr<google::cloud::storage::oauth2::Credentials> credentials_;
+  storage::GcsTokenProvider provider_;
 };
 
 /// Authenticates against Google-hosted catalogs (BigLake / Lakehouse for
@@ -193,39 +234,27 @@ public:
                  std::unordered_map<std::string, std::string> const& properties)
     -> ice::Result<std::shared_ptr<ice::rest::auth::AuthSession>> override {
     TENZIR_UNUSED(client);
-    auto credentials
-      = std::shared_ptr<google::cloud::storage::oauth2::Credentials>{};
-    auto const key = properties.find(std::string{gcp_credentials_property});
-    if (key != properties.end() and not key->second.empty()) {
-      // The storage module's default token scope is devstorage-only, which
-      // Google's catalog rejects with ACCESS_TOKEN_SCOPE_INSUFFICIENT;
-      // request the cloud-platform scope explicitly.
-      auto made = google::cloud::storage::oauth2::
-        CreateServiceAccountCredentialsFromJsonContents(
-          key->second,
-          std::set<std::string>{"https://www.googleapis.com/auth/"
-                                "cloud-platform"},
-          {});
-      if (not made.ok()) {
-        return ice::AuthenticationFailed("invalid Google service account "
-                                         "key: {}",
-                                         made.status().message());
+    if (auto const handle = properties.find(
+          std::string{file_io::gcs_token_provider_handle_property});
+        handle != properties.end() and not handle->second.empty()) {
+      auto provider = file_io::lookup_gcs_token_provider(handle->second);
+      if (not provider) {
+        return ice::InvalidArgument("stale GCS token provider handle");
       }
-      credentials = *std::move(made);
-    } else {
-      // Authorized-user ADC and metadata-server tokens carry the
-      // cloud-platform scope already; a GOOGLE_APPLICATION_CREDENTIALS
-      // service-account key gets the storage-only default scope and cannot
-      // reach the catalog — pass such keys via `gcp_service_account_key`.
-      auto made = google::cloud::storage::oauth2::GoogleDefaultCredentials();
-      if (not made.ok()) {
-        return ice::AuthenticationFailed("no Google Application Default "
-                                         "Credentials: {}",
-                                         made.status().message());
-      }
-      credentials = *std::move(made);
+      return std::make_shared<GcpAuthSession>(std::move(*provider));
     }
-    return std::make_shared<GcpAuthSession>(std::move(credentials));
+    auto key_json = std::string_view{};
+    if (auto const key
+        = properties.find(std::string{file_io::gcp_credentials_property});
+        key != properties.end()) {
+      key_json = key->second;
+    }
+    auto credentials = make_gcp_oauth2_credentials(key_json);
+    if (not credentials.has_value()) {
+      return std::unexpected{std::move(credentials).error()};
+    }
+    return std::make_shared<GcpAuthSession>(
+      make_gcs_token_provider(std::move(*credentials)));
   }
 };
 
@@ -309,56 +338,7 @@ auto translate_error(ice::Error const& error) -> Error {
 
 namespace {
 
-/// The S3 FileIO under a Tenzir-owned registry name. iceberg-cpp
-/// cross-checks its *builtin* FileIO names against the warehouse URI scheme,
-/// rejecting e.g. a `gs://` warehouse served through S3-compatible access
-/// (GCS interop HMAC credentials + `s3.endpoint`); custom names skip that
-/// check while the FileIO itself strips foreign schemes off object paths.
-constexpr auto s3_file_io = std::string_view{"tenzir-arrow-s3"};
-
-/// Catalog property carrying the handle of a registered live AWS credentials
-/// provider into the auth manager and S3 FileIO factory. iceberg-cpp hands
-/// configuration to extensions as a string map, so the provider object
-/// travels through this side table instead.
-constexpr auto aws_credentials_handle_property
-  = std::string_view{"tenzir.aws-credentials-handle"};
-
-// A plain std::mutex with a separate map rather than Mutex<T>: the registry
-// is read from iceberg-cpp's synchronous auth-manager and FileIO factory
-// callbacks, which run on arbitrary threads and cannot await an async mutex.
-auto aws_credentials_registry() -> std::pair<
-  std::mutex&,
-  std::unordered_map<std::string,
-                     std::shared_ptr<Aws::Auth::AWSCredentialsProvider>>&> {
-  static auto mutex = std::mutex{};
-  static auto providers
-    = std::unordered_map<std::string,
-                         std::shared_ptr<Aws::Auth::AWSCredentialsProvider>>{};
-  return {mutex, providers};
-}
-
-auto register_aws_credentials(
-  std::shared_ptr<Aws::Auth::AWSCredentialsProvider> provider) -> std::string {
-  auto [mutex, providers] = aws_credentials_registry();
-  auto handle = fmt::to_string(uuid::random());
-  auto const lock = std::lock_guard{mutex};
-  providers.emplace(handle, std::move(provider));
-  return handle;
-}
-
-auto lookup_aws_credentials(std::string const& handle)
-  -> std::shared_ptr<Aws::Auth::AWSCredentialsProvider> {
-  auto [mutex, providers] = aws_credentials_registry();
-  auto const lock = std::lock_guard{mutex};
-  auto const it = providers.find(handle);
-  return it == providers.end() ? nullptr : it->second;
-}
-
-auto unregister_aws_credentials(std::string const& handle) -> void {
-  auto [mutex, providers] = aws_credentials_registry();
-  auto const lock = std::lock_guard{mutex};
-  providers.erase(handle);
-}
+#if TENZIR_ENABLE_AWS_CREDENTIALS
 
 /// Signs every REST catalog request with a live AWS credentials provider.
 /// SigV4AuthSession asks the provider for credentials for every signature, so
@@ -376,6 +356,7 @@ public:
   auto CatalogSession(std::shared_ptr<ice::rest::HttpClient>,
                       std::unordered_map<std::string, std::string> const&)
     -> ice::Result<std::shared_ptr<ice::rest::auth::AuthSession>> override {
+    amazon::ensure_sdk();
     auto initialized = ice::rest::auth::InitializeAwsSdk();
     if (not initialized) {
       return std::unexpected{std::move(initialized.error())};
@@ -403,11 +384,11 @@ auto make_aws_auth_manager(
   std::unordered_map<std::string, std::string> const& properties)
   -> ice::Result<std::unique_ptr<ice::rest::auth::AuthManager>> {
   auto const handle
-    = properties.find(std::string{aws_credentials_handle_property});
+    = properties.find(std::string{file_io::aws_credentials_handle_property});
   if (handle == properties.end()) {
     return ice::InvalidArgument("missing AWS credentials provider handle");
   }
-  auto provider = lookup_aws_credentials(handle->second);
+  auto provider = file_io::lookup_aws_credentials(handle->second);
   if (not provider) {
     return ice::InvalidArgument("stale AWS credentials provider handle");
   }
@@ -425,87 +406,6 @@ auto make_aws_auth_manager(
                                           service->second);
 }
 
-/// An S3 FileIO whose requests sign through a live credentials provider.
-/// STS-backed IAM modes hand out expiring credentials that the provider
-/// refreshes transparently; the static `s3.*` properties of the builtin
-/// FileIO cannot. Falls through to the builtin behavior when no provider
-/// handle is present.
-auto make_s3_file_io(
-  std::unordered_map<std::string, std::string> const& properties)
-  -> ice::Result<std::unique_ptr<ice::FileIO>> {
-  if (auto status = amazon::ensure_s3(); not status.ok()) {
-    return ice::IOError("failed to initialize the S3 subsystem: {}",
-                        status.ToString());
-  }
-  auto const handle
-    = properties.find(std::string{aws_credentials_handle_property});
-  if (handle == properties.end()) {
-    return ice::FileIORegistry::Load(
-      std::string{ice::FileIORegistry::kArrowS3FileIO}, properties);
-  }
-  auto provider = lookup_aws_credentials(handle->second);
-  if (not provider) {
-    return ice::IOError("stale S3 credentials provider handle");
-  }
-  auto options = arrow::fs::S3Options::Defaults();
-  options.credentials_provider = std::move(provider);
-  options.credentials_kind = arrow::fs::S3CredentialsKind::Role;
-  if (auto const region = properties.find("client.region");
-      region != properties.end()) {
-    options.region = region->second;
-  }
-  if (auto const endpoint = properties.find("s3.endpoint");
-      endpoint != properties.end()) {
-    auto value = std::string_view{endpoint->second};
-    for (auto const scheme :
-         {std::string_view{"http"}, std::string_view{"https"}}) {
-      if (value.starts_with(scheme)
-          and value.substr(scheme.size()).starts_with("://")) {
-        options.scheme = std::string{scheme};
-        value.remove_prefix(scheme.size() + 3);
-        break;
-      }
-    }
-    options.endpoint_override = std::string{value};
-  }
-  if (auto const style = properties.find("s3.path-style-access");
-      style != properties.end()) {
-    options.force_virtual_addressing = style->second != "true";
-  }
-  auto fs = arrow::fs::S3FileSystem::Make(options);
-  if (not fs.ok()) {
-    return ice::IOError("failed to create the S3 filesystem: {}",
-                        fs.status().ToString());
-  }
-  return std::make_unique<ice::arrow::ArrowFileSystemFileIO>(*std::move(fs));
-}
-
-#ifdef TENZIR_ICEBERG_GCS
-
-/// A native GCS FileIO; iceberg-cpp has no `gs://` builtin, so `gs://`
-/// table locations are backed by Arrow's GcsFileSystem here, authenticated
-/// like the catalog: with the service-account key when configured,
-/// Application Default Credentials otherwise. This keeps one credential for
-/// both planes and avoids the S3-interop path (HMAC keys plus checksum
-/// incompatibilities between aws-sdk-cpp 1.11+ and GCS).
-constexpr auto gcs_file_io = std::string_view{"tenzir-arrow-gcs"};
-
-auto make_gcs_file_io(
-  std::unordered_map<std::string, std::string> const& properties)
-  -> ice::Result<std::unique_ptr<ice::FileIO>> {
-  auto options = arrow::fs::GcsOptions::Defaults();
-  auto const key = properties.find(std::string{gcp_credentials_property});
-  if (key != properties.end() and not key->second.empty()) {
-    options = arrow::fs::GcsOptions::FromServiceAccountCredentials(key->second);
-  }
-  auto fs = arrow::fs::GcsFileSystem::Make(options);
-  if (not fs.ok()) {
-    return ice::IOError("failed to create the GCS filesystem: {}",
-                        fs.status().ToString());
-  }
-  return std::make_unique<ice::arrow::ArrowFileSystemFileIO>(*std::move(fs));
-}
-
 #endif
 
 auto ensure_registered() -> void {
@@ -517,27 +417,18 @@ auto ensure_registered() -> void {
     ice::arrow::RegisterAll();
     ice::parquet::RegisterAll();
     ice::avro::RegisterAll();
+    file_io::register_object_store_file_io();
+#if TENZIR_ENABLE_AWS_CREDENTIALS
     ice::rest::auth::AuthManagers::Register(aws_auth_type,
                                             make_aws_auth_manager);
-    // Without an `accepts` callback, the custom S3 FileIO loads only through
-    // an explicit `io-impl` and never takes over scheme-based resolution.
-    ice::FileIORegistry::Register(
-      std::string{s3_file_io}, {.create = make_s3_file_io, .accepts = nullptr});
-#ifdef TENZIR_ICEBERG_GCS
+#endif
+#if TENZIR_ENABLE_STORAGE_GCS
     ice::rest::auth::AuthManagers::Register(
       gcp_auth_type,
       [](std::string_view, std::unordered_map<std::string, std::string> const&)
         -> ice::Result<std::unique_ptr<ice::rest::auth::AuthManager>> {
         return std::make_unique<GcpAuthManager>();
       });
-    // Register `gs` scheme resolution so `gs://` table locations automatically
-    // use native GCS FileIO even when a non-Google REST catalog backs a GCS
-    // bucket; explicit S3 configuration still overrides via `io-impl`.
-    ice::FileIORegistry::Register(std::string{gcs_file_io},
-                                  {.create = make_gcs_file_io,
-                                   .accepts = [](std::string_view scheme) {
-                                     return scheme == "gs";
-                                   }});
 #endif
   });
 }
@@ -1107,7 +998,15 @@ auto bind_partitioning(ice::Table const& table)
 }
 
 auto ensure_aws_sdk_initialized() -> Result<void> {
+#if TENZIR_ENABLE_AWS_CREDENTIALS
+  amazon::ensure_sdk();
   return translate(ice::rest::auth::InitializeAwsSdk());
+#else
+  return std::unexpected{Error{
+    Error::Kind::permanent,
+    "AWS STS/IAM SDK support is not enabled in this build",
+  }};
+#endif
 }
 
 namespace {
@@ -1212,11 +1111,26 @@ auto open_catalog(CatalogConfig config)
   // Computed up front: the signing settings move into the property map below.
   auto const aws_hint = aws_catalog_hint(
     config.uri, config.aws_catalog_signing_name, config.aws_signing_region);
+  auto credential_guards = std::vector<std::shared_ptr<void>>{};
   if (config.gcp_auth) {
     config.properties[ice::rest::auth::AuthProperties::kAuthType]
       = std::string{gcp_auth_type};
+#if TENZIR_ENABLE_STORAGE_GCS
+    TRY(auto gcp_creds,
+        translate(make_gcp_oauth2_credentials(config.gcp_credentials_json)));
+    auto gcp_handle = file_io::register_gcs_token_provider(
+      make_gcs_token_provider(std::move(gcp_creds)));
+    config.properties[std::string{file_io::gcs_token_provider_handle_property}]
+      = gcp_handle;
+    credential_guards.push_back(std::shared_ptr<void>(
+      new std::string{std::move(gcp_handle)}, [](void* handle) {
+        auto* stored = static_cast<std::string*>(handle);
+        file_io::unregister_gcs_token_provider(*stored);
+        delete stored;
+      }));
+#endif
     if (not config.gcp_credentials_json.empty()) {
-      config.properties[std::string{gcp_credentials_property}]
+      config.properties[std::string{file_io::gcp_credentials_property}]
         = std::move(config.gcp_credentials_json);
     }
     if (not config.gcp_user_project.empty()) {
@@ -1251,23 +1165,24 @@ auto open_catalog(CatalogConfig config)
   // accessed location.
   auto const selection = file_io::select_file_io(config);
   auto const has_aws_credentials = config.aws_credentials_provider != nullptr;
-  auto aws_credentials_guard = std::shared_ptr<void>{};
   if (config.aws_credentials_provider) {
-    auto handle
-      = register_aws_credentials(std::move(config.aws_credentials_provider));
-    config.properties[std::string{aws_credentials_handle_property}] = handle;
+    auto handle = file_io::register_aws_credentials(
+      std::move(config.aws_credentials_provider));
+    config.properties[std::string{file_io::aws_credentials_handle_property}]
+      = handle;
     // The guard must hold a non-null pointer: a null shared_ptr with a
     // deleter still runs the deleter, but converts to false, and the check
     // below would then drop the registration before any FileIO factory
     // could resolve the handle.
-    aws_credentials_guard = std::shared_ptr<void>(
+    credential_guards.push_back(std::shared_ptr<void>(
       new std::string{std::move(handle)}, [](void* handle) {
         auto* stored = static_cast<std::string*>(handle);
-        unregister_aws_credentials(*stored);
+        file_io::unregister_aws_credentials(*stored);
         delete stored;
-      });
+      }));
   }
   if (not config.aws_catalog_signing_name.empty()) {
+#if TENZIR_ENABLE_AWS_CREDENTIALS
     if (not has_aws_credentials) {
       return std::unexpected{Error{
         Error::Kind::permanent,
@@ -1286,27 +1201,22 @@ auto open_catalog(CatalogConfig config)
       = std::move(config.aws_signing_region);
     config.properties[ice::rest::auth::AuthProperties::kSigV4SigningName]
       = std::move(config.aws_catalog_signing_name);
+#else
+    TENZIR_UNUSED(has_aws_credentials);
+    return std::unexpected{Error{
+      Error::Kind::permanent,
+      "AWS catalog authentication requires AWS STS/IAM SDK support in this "
+      "build",
+    }};
+#endif
   }
   switch (selection) {
     case file_io::FileIO::automatic:
       break;
     case file_io::FileIO::s3:
       properties.Set(ice::rest::RestCatalogProperties::kIOImpl,
-                     std::string{s3_file_io});
+                     std::string{file_io::s3_file_io});
       break;
-    case file_io::FileIO::gcs:
-#ifdef TENZIR_ICEBERG_GCS
-      properties.Set(ice::rest::RestCatalogProperties::kIOImpl,
-                     std::string{gcs_file_io});
-      break;
-#else
-      // Unreachable: catalog argument validation and resolution reject Google
-      // authentication when the plugin is built without Google Cloud support.
-      return std::unexpected{Error{
-        Error::Kind::permanent,
-        "this build of the iceberg plugin lacks Google Cloud support",
-      }};
-#endif
   }
   for (auto const& [key, value] : config.properties) {
     properties.mutable_configs()[key] = value;
@@ -1342,15 +1252,15 @@ auto open_catalog(CatalogConfig config)
     return std::unexpected{std::move(error)};
   }
   TRY(auto catalog, translate((*rest_catalog)->AsCatalog()));
-  if (not aws_credentials_guard) {
+  if (credential_guards.empty()) {
     return catalog;
   }
-  // Tie the credentials registration to the catalog handle: auth sessions
-  // and FileIO factories resolve the provider through the registry for as
+  // Tie the credentials registrations to the catalog handle: auth sessions
+  // and FileIO factories resolve the providers through the registries for as
   // long as any copy of the returned pointer lives.
-  auto bundle = std::make_shared<
-    std::pair<std::shared_ptr<ice::Catalog>, std::shared_ptr<void>>>(
-    std::move(catalog), std::move(aws_credentials_guard));
+  auto bundle = std::make_shared<std::pair<std::shared_ptr<ice::Catalog>,
+                                           std::vector<std::shared_ptr<void>>>>(
+    std::move(catalog), std::move(credential_guards));
   return std::shared_ptr<ice::Catalog>{bundle, bundle->first.get()};
 }
 
@@ -1755,21 +1665,7 @@ auto new_file_writer(ice::Table const& table,
         translate(location_provider->NewDataLocation(*spec, values, filename)));
     path = std::move(located);
   }
-  // Arrow's local filesystem does not create parent directories on write;
-  // object stores have no such concept. Only relevant for file:// tables.
-  if (constexpr auto file_scheme = std::string_view{"file://"};
-      path.starts_with(file_scheme)) {
-    auto ec = std::error_code{};
-    std::filesystem::create_directories(
-      std::filesystem::path{path.substr(file_scheme.size())}.parent_path(), ec);
-    if (ec) {
-      return std::unexpected{Error{
-        Error::Kind::permanent,
-        fmt::format("failed to create data directory for {}: {}", path,
-                    ec.message()),
-      }};
-    }
-  }
+
   TRY(auto writer, translate(ice::DataWriter::Make(ice::DataWriterOptions{
                      .path = std::move(path),
                      .schema = std::move(schema),

@@ -252,7 +252,9 @@ public:
     if (offset < 0) {
       return Err{BackendError{.message = "negative file read offset"}};
     }
-    auto fd = UniqueFd{::open(path.c_str(), O_RDONLY | O_CLOEXEC)};
+    // Open with O_NONBLOCK so a FIFO with no writer (e.g., TOCTOU swap or
+    // explicit path) never blocks a BlockingExecutor worker indefinitely.
+    auto fd = UniqueFd{::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC)};
     if (not fd) {
       return Err{BackendError{.message = std::strerror(errno)}};
     }
@@ -262,6 +264,17 @@ public:
     }
     if (S_ISDIR(st.st_mode)) {
       return Err{BackendError{.message = std::strerror(EISDIR)}};
+    }
+    if (S_ISFIFO(st.st_mode) or S_ISSOCK(st.st_mode)) {
+      return Err{BackendError{
+        .message = "special files such as FIFOs and sockets are not supported",
+      }};
+    }
+    if (not S_ISREG(st.st_mode)) {
+      auto const flags = ::fcntl(fd.get(), F_GETFL);
+      if (flags != -1 and (flags & O_NONBLOCK) != 0) {
+        std::ignore = ::fcntl(fd.get(), F_SETFL, flags & ~O_NONBLOCK);
+      }
     }
     auto size_hint = Option<uint64_t>{None{}};
     auto identity = Option<LocalFileIdentity>{None{}};
@@ -1413,12 +1426,11 @@ auto FromObjectStoreOperator<Output>::spawn_scan_task(OpCtx& ctx) -> void {
                                             entry_path, std::strerror(err));
                     return out;
                   }
-                } else if (not S_ISDIR(est.st_mode)) {
+                } else if (S_ISREG(est.st_mode)) {
                   out.files.push_back(DiscoveredObject{
                     .path = std::move(entry_path),
                     .mtime = stat_mtime(est),
-                    .size
-                    = S_ISREG(est.st_mode) ? int64_t{est.st_size} : int64_t{0},
+                    .size = int64_t{est.st_size},
                   });
                 }
                 it.increment(ec);

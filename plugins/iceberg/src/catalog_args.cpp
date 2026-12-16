@@ -10,11 +10,13 @@
 
 #include "tenzir/plugins/iceberg/catalog.hpp"
 
-#include <tenzir/amazon.hpp>
 #include <tenzir/async/blocking_executor.hpp>
-#include <tenzir/aws_credentials.hpp>
 #include <tenzir/aws_iam.hpp>
 #include <tenzir/config.hpp>
+#if TENZIR_ENABLE_AWS_CREDENTIALS
+#  include <tenzir/amazon.hpp>
+#  include <tenzir/aws_credentials.hpp>
+#endif
 #include <tenzir/detail/assert.hpp>
 #include <tenzir/detail/string.hpp>
 
@@ -111,7 +113,7 @@ auto validate_catalog_args(CatalogArgValidation const& args,
             "authentication, which mints and refreshes tokens automatically")
       .emit(dh);
   }
-#ifndef TENZIR_ICEBERG_GCS
+#if not TENZIR_ENABLE_STORAGE_GCS
   if (has_gcp_args) {
     auto const loc = args.gcp_service_account_key_loc
                        ? *args.gcp_service_account_key_loc
@@ -119,8 +121,8 @@ auto validate_catalog_args(CatalogArgValidation const& args,
     diagnostic::error("this build of `{}` lacks Google Cloud support",
                       operator_name)
       .primary(loc)
-      .note("rebuild against an Arrow with `ARROW_GCS=ON` and "
-            "google-cloud-cpp installed")
+      .note("rebuild with Google Cloud Storage support "
+            "(`TENZIR_ENABLE_STORAGE_GCS`) enabled")
       .emit(dh);
   }
 #else
@@ -180,7 +182,7 @@ auto resolve_catalog_config(CatalogArgs const& args,
   config.gcp_auth
     = has_gcp_args
       or (is_google_url and token.empty() and not uses_managed_aws_catalog);
-#ifndef TENZIR_ICEBERG_GCS
+#if not TENZIR_ENABLE_STORAGE_GCS
   if (config.gcp_auth) {
     auto const loc = args.gcp_service_account_key
                        ? args.gcp_service_account_key->get_location()
@@ -189,8 +191,8 @@ auto resolve_catalog_config(CatalogArgs const& args,
     diagnostic::error("this build of `{}` lacks Google Cloud support",
                       operator_name)
       .primary(loc)
-      .note("rebuild against an Arrow with `ARROW_GCS=ON` and "
-            "google-cloud-cpp installed")
+      .note("rebuild with Google Cloud Storage support "
+            "(`TENZIR_ENABLE_STORAGE_GCS`) enabled")
       .emit(dh);
     co_return None{};
   }
@@ -229,6 +231,7 @@ auto resolve_catalog_config(CatalogArgs const& args,
                or not auth->credentials->profile.empty()
                or auth->credentials->web_identity.has_value()));
   if (needs_provider) {
+#if TENZIR_ENABLE_AWS_CREDENTIALS
     // Profile, assume-role, and web-identity providers talk to STS and the
     // shared config machinery, so the AWS SDK must be initialized for every
     // provider, not just for managed AWS catalogs.
@@ -308,6 +311,16 @@ auto resolve_catalog_config(CatalogArgs const& args,
       }
     }
     config.aws_credentials_provider = std::move(*provider);
+#else
+    auto const source = args.aws_iam ? args.aws_iam->get_location()
+                                     : args.catalog_aws_service->source;
+    diagnostic::error("AWS catalog signing, role assumption, named profiles, "
+                      "and web-identity authentication require AWS STS/IAM "
+                      "SDK support in this build")
+      .primary(source)
+      .emit(dh);
+    co_return None{};
+#endif
   } else if (auth->credentials) {
     auto const& creds = *auth->credentials;
     if (not creds.access_key_id.empty()) {

@@ -10,6 +10,7 @@
 
 #include "tenzir/plugins/iceberg/catalog.hpp"
 
+#include <tenzir/config.hpp>
 #include <tenzir/diagnostics.hpp>
 #include <tenzir/test/test.hpp>
 
@@ -169,7 +170,7 @@ TEST("validate_catalog_args checks auth mutual exclusion and gcp_project") {
   project_only.gcp_project_loc = location::unknown;
   catalog_args_detail::validate_catalog_args(project_only, "from_iceberg",
                                              project_only_dh);
-#ifdef TENZIR_ICEBERG_GCS
+#if TENZIR_ENABLE_STORAGE_GCS
   CHECK(project_only_dh.empty());
 #else
   CHECK(not project_only_dh.empty());

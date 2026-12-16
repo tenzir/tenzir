@@ -1113,6 +1113,54 @@ TEST("GCS classification and config validation") {
     GcsConfig{.credentials = GcsServiceAccountJson{.json = ""}});
   require(bad_sa.is_err());
   check_eq(bad_sa.unwrap_err().kind, ErrorKind::invalid_argument);
+  auto bad_tp = GcsClient::make(
+    GcsConfig{.credentials = GcsTokenProvider{.fetch_token = {}}});
+  require(bad_tp.is_err());
+  check_eq(bad_tp.unwrap_err().kind, ErrorKind::invalid_argument);
+}
+
+TEST("GcsTokenProvider refreshes bearer tokens and surfaces provider errors") {
+  auto seen_auth = std::vector<std::string>{};
+  auto mu = std::mutex{};
+  auto server = LoopbackHttpServer{[&](HttpRequest const& req) -> HttpResponse {
+    {
+      auto lock = std::scoped_lock{mu};
+      auto it = req.headers.find("authorization");
+      seen_auth.push_back(it != req.headers.end() ? it->second : "");
+    }
+    return HttpResponse{
+      .status = 200,
+      .headers = {{"Content-Type", "application/json"}},
+      .body = R"({"bucket":"bkt","name":"obj","size":"5","generation":"1"})",
+    };
+  }};
+  auto call_count = std::atomic<int>{0};
+  auto client_res = GcsClient::make(GcsConfig{
+    .endpoint = server.base_url(),
+    .credentials = GcsTokenProvider{
+      .fetch_token = [&]() -> Result<GcsAccessToken, std::string> {
+        auto const n = call_count.fetch_add(1) + 1;
+        if (n == 3) {
+          return Err{std::string{"token refresh failed"}};
+        }
+        return GcsAccessToken{.token = fmt::format("tok-{}", n)};
+      },
+    },
+  });
+  require(client_res.is_ok());
+  auto bucket = client_res.unwrap()->bucket("bkt");
+  auto h1 = bucket->head("obj");
+  require(h1.is_ok());
+  check_eq(h1.unwrap().size, uint64_t{5});
+  auto h2 = bucket->head("obj");
+  require(h2.is_ok());
+  auto h3 = bucket->head("obj");
+  require(h3.is_err());
+  check_eq(h3.unwrap_err().kind, ErrorKind::unauthenticated);
+  auto lock = std::scoped_lock{mu};
+  require_eq(seen_auth.size(), size_t{2});
+  check_eq(seen_auth[0], "Bearer tok-1");
+  check_eq(seen_auth[1], "Bearer tok-2");
 }
 
 TEST("GcsClient wire behavior: Accept-Encoding gzip, list markers, copy, "

@@ -1372,5 +1372,65 @@ TEST("cloud operator missing-object and sink-template diagnostics never render "
   CHECK(text.find("INLINE_CANARY_SECRET_42") == std::string::npos);
 }
 
+TEST("recursive local discovery skips FIFOs and LocalFileReader rejects FIFOs "
+     "without blocking") {
+  set_nova_enabled(true);
+  auto const& reg = test::builtin_registry();
+  auto tmp
+    = std::filesystem::temp_directory_path() / "tenzir_local_discovery_fifo";
+  auto ec = std::error_code{};
+  std::filesystem::remove_all(tmp, ec);
+  std::filesystem::create_directories(tmp);
+  auto regular = tmp / "good.json";
+  {
+    std::ofstream{regular} << "{\"ok\":1}\n";
+  }
+  auto fifo = tmp / "no_writer.fifo";
+  REQUIRE_EQUAL(::mkfifo(fifo.c_str(), 0600), 0);
+  // 1. Direct LocalFileReader::open on a FIFO with no writer fails immediately.
+  {
+    auto t0 = std::chrono::steady_clock::now();
+    auto opened = detail::open_local_file_reader(fifo.string(), 0, false);
+    auto elapsed = std::chrono::steady_clock::now() - t0;
+    CHECK(opened.is_err());
+    CHECK(elapsed < std::chrono::seconds{2});
+  }
+  // 2. Recursive directory scan discovers only regular files and ignores the
+  //    FIFO without blocking or emitting errors.
+  auto dh = collecting_diagnostic_handler{};
+  auto glob_path = (tmp / "*").string();
+  auto args = FromObjectStoreArgs{
+    .url = StartupArgument<nova::Secret>{ast::expression{
+      ast::constant{glob_path, location::unknown}}},
+    .watch = None{},
+    .remove = None{},
+    .rename = None{},
+    .max_age = None{},
+    .pipe = compile_subpipeline("read_json", dh, reg),
+    .file_info = let_id{1},
+  };
+  auto op = LocalTestSourceOperator{std::move(args), glob_path};
+  auto push = NullEventsPush{};
+  auto t0 = std::chrono::steady_clock::now();
+  folly::coro::blockingWait(async_scope([&](AsyncScope& scope) -> Task<void> {
+    auto ctx = BasicOpCtx{dh, reg, scope};
+    co_await op.start(JobId{}, ctx);
+    auto scan = co_await op.await_task(dh);
+    co_await op.process_task(std::move(scan), push, ctx);
+    auto ckpt = DirectCheckpointState{};
+    load_checkpoint(ckpt, save_checkpoint(op));
+    CHECK(ckpt.scan_complete);
+    REQUIRE(ckpt.processing.has_value());
+    CHECK_EQUAL(ckpt.processing->file.path,
+                regular.lexically_normal().string());
+    CHECK(ckpt.pending.empty());
+    scope.cancel();
+  }));
+  auto elapsed = std::chrono::steady_clock::now() - t0;
+  std::filesystem::remove_all(tmp, ec);
+  CHECK(elapsed < std::chrono::seconds{2});
+  CHECK(std::move(dh).collect().empty());
+}
+
 } // namespace
 } // namespace tenzir

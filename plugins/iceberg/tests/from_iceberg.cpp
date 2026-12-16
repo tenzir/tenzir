@@ -6,6 +6,8 @@
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+#include "tenzir/plugins/iceberg/detail/file_io.hpp"
+
 #include <tenzir/arrow_utils.hpp>
 #include <tenzir/async/scope.hpp>
 #include <tenzir/compile_ctx.hpp>
@@ -31,14 +33,12 @@
 #include <arpa/inet.h>
 #include <arrow/api.h>
 #include <arrow/c/bridge.h>
-#include <arrow/filesystem/localfs.h>
 #include <caf/binary_deserializer.hpp>
 #include <caf/binary_serializer.hpp>
 #include <fmt/format.h>
 #include <folly/ScopeGuard.h>
 #include <folly/coro/BlockingWait.h>
 #include <folly/coro/Sleep.h>
-#include <iceberg/arrow/arrow_io_internal.h>
 #include <iceberg/arrow/arrow_register.h>
 #include <iceberg/avro/avro_register.h>
 #include <iceberg/catalog/memory/in_memory_catalog.h>
@@ -175,8 +175,9 @@ struct TempParquetDir {
     dir = std::filesystem::temp_directory_path()
           / fmt::format("tenzir-from-iceberg-test-{}", uuid::random());
     std::filesystem::create_directories(dir);
-    io = std::make_shared<::iceberg::arrow::ArrowFileSystemFileIO>(
-      std::make_shared<arrow::fs::LocalFileSystem>());
+    auto made = plugins::iceberg::file_io::make_object_store_file_io();
+    REQUIRE(made.has_value());
+    io = std::shared_ptr<::iceberg::FileIO>{std::move(*made)};
   }
 
   ~TempParquetDir() {
@@ -2057,4 +2058,102 @@ TEST("from_iceberg stops promptly while prefetch workers wait on full "
   }));
   CHECK(dh.empty());
   CHECK(push.ids.size() < size_t{6 * 50'000});
+}
+
+TEST("from_iceberg redacts query secrets from data file diagnostics") {
+  auto tmp = TempParquetDir{};
+  auto const corrupt_path = tmp.dir / "bad.parquet";
+  {
+    auto out = std::ofstream{corrupt_path, std::ios::binary};
+    out << "not-a-valid-parquet-file";
+  }
+  auto const canary_uri = fmt::format(
+    "file://{}?sig=CANARY_FROM_ICEBERG_SECRET_666", corrupt_path.string());
+  // 1. Corrupt data file whose location carries a secret query parameter.
+  {
+    auto server = MockServerPlanRestServer{
+      {{planned_file({canary_uri, int64_t{24}}, 1)}},
+    };
+    auto source = spawn_from_iceberg([&](Description const& desc, Any& args) {
+      set_catalog_arg(desc, args, server.uri());
+    });
+    auto dh = collecting_diagnostic_handler{};
+    auto push = CollectingPush{};
+    run_to_end(*source, dh, push);
+    auto diags = std::move(dh).collect();
+    REQUIRE_EQUAL(diags.size(), size_t{1});
+    CHECK_EQUAL(diags.front().severity, severity::error);
+    CHECK(diags.front().message.find("CANARY_FROM_ICEBERG_SECRET_666")
+          == std::string::npos);
+    CHECK(diags.front().message.find("bad.parquet") != std::string::npos);
+  }
+  // 2. Mid-file checkpoint mismatch redacts both checkpointed and planned URLs.
+  {
+    auto const [good_path, good_size]
+      = tmp.write_ids_file("good.parquet", 1, 10);
+    auto const good_canary
+      = fmt::format("{}?sig=CANARY_CKPT_SECRET_777", good_path);
+    auto const other_canary
+      = fmt::format("{}?sig=CANARY_PLAN_SECRET_888", canary_uri);
+    auto server = MockServerPlanRestServer{
+      {{planned_file({good_canary, good_size}, 10)},
+       {planned_file({other_canary, int64_t{24}}, 10)}},
+    };
+    auto configure = [&](Description const& desc, Any& args) {
+      set_catalog_arg(desc, args, server.uri());
+    };
+    auto checkpoint = caf::byte_buffer{};
+    {
+      auto source = spawn_from_iceberg(configure);
+      auto dh = collecting_diagnostic_handler{};
+      auto push = CollectingPush{};
+      auto [ckpt, emitted] = run_to_checkpoint(*source, dh, push, [&] {
+        return not push.ids.empty();
+      });
+      TENZIR_UNUSED(emitted);
+      checkpoint = std::move(ckpt);
+    }
+    auto cp = decode_checkpoint(checkpoint);
+    cp.done = false;
+    cp.file_index = 0;
+    cp.rows_in_file = 5;
+    cp.current_file_path = good_canary;
+    cp.current_file_start = 0;
+    cp.current_file_length = good_size;
+    cp.completed_files_digest.clear();
+    auto mutated = caf::byte_buffer{};
+    {
+      auto serializer = caf::binary_serializer{mutated};
+      auto saving = Serde{serializer};
+      saving("table_uuid", cp.table_uuid);
+      saving("done", cp.done);
+      saving("pinned_snapshot_id", cp.pinned_snapshot_id);
+      saving("last_snapshot_id", cp.last_snapshot_id);
+      saving("active_to_snapshot_id", cp.active_to_snapshot_id);
+      saving("file_index", cp.file_index);
+      saving("rows_in_file", cp.rows_in_file);
+      saving("current_file_path", cp.current_file_path);
+      saving("current_file_start", cp.current_file_start);
+      saving("current_file_length", cp.current_file_length);
+      saving("completed_files_digest", cp.completed_files_digest);
+      saving("counted_from_metadata", cp.counted_from_metadata);
+      saving("remaining", cp.remaining);
+      saving("plan_schema_id", cp.plan_schema_id);
+    }
+    auto restored = spawn_from_iceberg(configure);
+    restore_from(*restored, mutated);
+    auto dh = collecting_diagnostic_handler{};
+    auto push = CollectingPush{};
+    run_to_end(*restored, dh, push);
+    auto diags = std::move(dh).collect();
+    REQUIRE_EQUAL(diags.size(), size_t{1});
+    CHECK_EQUAL(diags.front().severity, severity::error);
+    CHECK(diags.front().message.contains("cannot resume Iceberg scan"));
+    CHECK(diags.front().message.find("CANARY_CKPT_SECRET_777")
+          == std::string::npos);
+    CHECK(diags.front().message.find("CANARY_PLAN_SECRET_888")
+          == std::string::npos);
+    CHECK(diags.front().message.find("CANARY_FROM_ICEBERG_SECRET_666")
+          == std::string::npos);
+  }
 }

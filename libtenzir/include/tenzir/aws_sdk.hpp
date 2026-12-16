@@ -8,17 +8,13 @@
 
 #pragma once
 
-#include "tenzir/diagnostics.hpp"
-
-#include <arrow/type_fwd.h>
-
 #include <latch>
 #include <mutex>
 #include <thread>
 
 namespace tenzir::amazon {
 
-/// Own the lazy SDK thread and Arrow S3 for the duration of one executable.
+/// Own the lazy AWS SDK thread for the duration of one executable.
 /// Construct before loading plugins and destroy after all workers have stopped.
 class SdkGuard {
 public:
@@ -40,10 +36,5 @@ private:
 
 /// Initialize the AWS SDK once, before the first use of any AWS service.
 auto ensure_sdk() -> void;
-
-/// Initialize Arrow's S3 filesystem before constructing even anonymous options.
-auto ensure_s3() -> arrow::Status;
-
-auto ensure_s3(location source, diagnostic_handler& dh) -> failure_or<void>;
 
 } // namespace tenzir::amazon

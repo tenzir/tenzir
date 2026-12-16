@@ -7,15 +7,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "tenzir/plugins/iceberg/catalog.hpp"
+#include "tenzir/plugins/iceberg/detail/file_io.hpp"
 
 #include <tenzir/arrow_utils.hpp>
+#include <tenzir/storage/memory.hpp>
 #include <tenzir/test/test.hpp>
 
 #include <arrow/builder.h>
 #include <arrow/c/bridge.h>
-#include <arrow/filesystem/filesystem.h>
-#include <iceberg/arrow/arrow_io_internal.h>
-#include <iceberg/arrow/arrow_io_util.h>
 #include <iceberg/avro/avro_register.h>
 #include <iceberg/catalog/memory/in_memory_catalog.h>
 #include <iceberg/data/data_writer.h>
@@ -57,11 +56,19 @@ TEST("commit retries preserve the layout of buffered data files") {
     ice::avro::RegisterAll();
     ice::parquet::RegisterAll();
   });
-  auto io = std::shared_ptr<ice::FileIO>{ice::arrow::MakeMockFileIO()};
-  auto const& fs = static_cast<ice::arrow::ArrowFileSystemFileIO&>(*io).fs();
-  tenzir::check(fs->CreateDir("warehouse/test/events/metadata", true));
-  tenzir::check(fs->CreateDir("warehouse/test/events/data", true));
-  auto catalog_result = ice::InMemoryCatalog::Make("test", io, "warehouse", {});
+  auto mem = storage::MemoryObjectStore::make("warehouse");
+  auto made = file_io::make_object_store_file_io(
+    {}, file_io::ObjectStoreFileIOOptions{
+          .store_factory
+          = [mem](file_io::CloudTarget const&, file_io::Properties const&)
+            -> ice::Result<Arc<storage::ObjectStore const>> {
+            return mem;
+          },
+        });
+  REQUIRE(made.has_value());
+  auto io = std::shared_ptr<ice::FileIO>{std::move(*made)};
+  auto catalog_result
+    = ice::InMemoryCatalog::Make("test", io, "s3://warehouse", {});
   REQUIRE(catalog_result.has_value());
   auto catalog = *catalog_result;
   auto ns = ice::Namespace{{"test"}};
@@ -72,7 +79,7 @@ TEST("commit retries preserve the layout of buffered data files") {
   auto table_result = catalog->CreateTable({ns, "events"}, schema,
                                            ice::PartitionSpec::Unpartitioned(),
                                            ice::SortOrder::Unsorted(),
-                                           "warehouse/test/events", {});
+                                           "s3://warehouse/test/events", {});
   if (not table_result.has_value()) {
     FAIL("failed to create in-memory table: {}", table_result.error().message);
   }

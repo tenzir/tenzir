@@ -1,7 +1,7 @@
 """Minimal mock S3 fixture for testing stream close behavior.
 
 Provides a bare-bones S3-compatible HTTP server that tracks multipart upload
-lifecycle.  Arrow's S3FileSystem uses multipart uploads for OutputStream:
+lifecycle.  Tenzir's S3 object store uses multipart uploads for streaming writes:
   - InitiateMultipartUpload (POST ?uploads)
   - UploadPart (PUT ?partNumber&uploadId)
   - CompleteMultipartUpload (POST ?uploadId)

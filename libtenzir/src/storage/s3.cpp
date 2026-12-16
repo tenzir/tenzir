@@ -245,7 +245,7 @@ private:
 /// Initializes AWS SDK once for the process without shutting it down at exit.
 ///
 /// AWS SDK refcounts `InitAPI` / `ShutdownAPI`. Leaving this +1 reference alive
-/// prevents the engine's SdkGuard or Arrow's FinalizeS3 from tearing
+/// prevents the engine's SdkGuard from tearing
 /// down SDK globals while detached blocking calls may still be finishing.
 auto ensure_aws_sdk() -> void {
   struct Lifetime {

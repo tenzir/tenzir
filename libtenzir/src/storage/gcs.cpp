@@ -28,6 +28,7 @@ TENZIR_DIAGNOSTIC_IGNORE_DEPRECATED
 #include <google/cloud/storage/client.h>
 #include <google/cloud/storage/download_options.h>
 #include <google/cloud/storage/internal/object_requests.h>
+#include <google/cloud/storage/oauth2/credentials.h>
 #include <google/cloud/storage/options.h>
 #include <google/cloud/storage/well_known_headers.h>
 #include <google/cloud/storage/well_known_parameters.h>
@@ -60,6 +61,35 @@ constexpr auto max_int64_u64
 auto to_time(std::chrono::system_clock::time_point value) -> time {
   return std::chrono::time_point_cast<duration>(value);
 }
+
+class CallbackOauth2Credentials final : public gcs::oauth2::Credentials {
+public:
+  explicit CallbackOauth2Credentials(
+    std::function<Result<GcsAccessToken, std::string>()> fetch_token)
+    : fetch_token_{std::move(fetch_token)} {
+  }
+
+  auto AuthorizationHeader() -> google::cloud::StatusOr<std::string> override {
+    auto token = fetch_token_();
+    if (token.is_err()) {
+      return google::cloud::Status{
+        google::cloud::StatusCode::kUnauthenticated,
+        std::move(token).unwrap_err(),
+      };
+    }
+    auto value = std::move(token).unwrap();
+    if (value.token.empty()) {
+      return google::cloud::Status{
+        google::cloud::StatusCode::kUnauthenticated,
+        "GCS token provider returned an empty access token",
+      };
+    }
+    return fmt::format("Authorization: Bearer {}", value.token);
+  }
+
+private:
+  std::function<Result<GcsAccessToken, std::string>()> fetch_token_;
+};
 
 auto generation_tag(int64_t generation) -> Tag {
   return Tag{fmt::format("{}", generation)};
@@ -1474,6 +1504,16 @@ auto GcsClient::make(GcsConfig config) -> Result<Arc<GcsClient const>, Error> {
                      : std::chrono::system_clock::now() + std::chrono::hours{1};
         opts.set<google::cloud::UnifiedCredentialsOption>(
           google::cloud::MakeAccessTokenCredentials(at.token, exp));
+        return {};
+      },
+      [&](GcsTokenProvider const& tp) -> Result<void, Error> {
+        if (not tp.fetch_token) {
+          return Err{detail::make_error(
+            ErrorKind::invalid_argument, Provider::gcs, Op::open, {},
+            "GCS token provider callback must not be empty")};
+        }
+        opts.set<gcs::Oauth2CredentialsOption>(
+          std::make_shared<CallbackOauth2Credentials>(tp.fetch_token));
         return {};
       });
     TRY(std::move(cred_err));

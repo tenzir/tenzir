@@ -30,6 +30,7 @@
 #include <tenzir/operator_plugin.hpp>
 #include <tenzir/plugin/register.hpp>
 #include <tenzir/pushdown/read.hpp>
+#include <tenzir/storage_uri.hpp>
 #include <tenzir/tql2/plugin.hpp>
 #include <tenzir/variant.hpp>
 
@@ -711,7 +712,7 @@ private:
       if (not token.isCancellationRequested()) {
         slot->queue.force_enqueue(SlotItem{SlotError{
           .message = fmt::format("failed to read Iceberg data file `{}`: {}",
-                                 slot->file_path,
+                                 sanitize_storage_url(slot->file_path),
                                  open_res.exception().what().toStdString()),
         }});
       }
@@ -749,7 +750,7 @@ private:
         if (not token.isCancellationRequested()) {
           slot->queue.force_enqueue(SlotItem{SlotError{
             .message = fmt::format("failed to read Iceberg data file `{}`: {}",
-                                   slot->file_path,
+                                   sanitize_storage_url(slot->file_path),
                                    next_res.exception().what().toStdString()),
           }});
         }
@@ -951,7 +952,8 @@ private:
                 fmt::format("cannot resume Iceberg scan mid-file for `{}`: "
                             "checkpointed file `{}` [{}, +{}) is missing from "
                             "the planned scan",
-                            args_.table_id.inner, expected_file_path,
+                            args_.table_id.inner,
+                            sanitize_storage_url(expected_file_path),
                             expected_file_start, expected_file_length),
                 args_.operator_location);
               co_return false;
@@ -974,9 +976,10 @@ private:
               fmt::format("cannot resume Iceberg scan mid-file for `{}`: task "
                           "{} resolved to `{}` [{}, +{}) instead of "
                           "checkpointed file `{}` [{}, +{})",
-                          args_.table_id.inner, file_idx, file_path, task_start,
-                          task_length, expected_file_path, expected_file_start,
-                          expected_file_length),
+                          args_.table_id.inner, file_idx,
+                          sanitize_storage_url(file_path), task_start,
+                          task_length, sanitize_storage_url(expected_file_path),
+                          expected_file_start, expected_file_length),
               args_.operator_location);
             co_return false;
           }
@@ -997,9 +1000,10 @@ private:
               auto const token = co_await merged_cancel_token();
               if (not token.isCancellationRequested()) {
                 slot->queue.force_enqueue(SlotItem{SlotError{
-                  .message = fmt::format(
-                    "failed to read Iceberg data file `{}`: {}",
-                    slot->file_path, result.exception().what().toStdString()),
+                  .message
+                  = fmt::format("failed to read Iceberg data file `{}`: {}",
+                                sanitize_storage_url(slot->file_path),
+                                result.exception().what().toStdString()),
                 }});
               }
             }
@@ -1090,7 +1094,8 @@ private:
                   fmt::format("cannot resume Iceberg scan mid-file for `{}`: "
                               "data file `{}` ended {} row(s) before the "
                               "checkpointed offset",
-                              args_.table_id.inner, slot->file_path,
+                              args_.table_id.inner,
+                              sanitize_storage_url(slot->file_path),
                               slot_remaining_skip),
                   args_.operator_location);
                 co_return false;

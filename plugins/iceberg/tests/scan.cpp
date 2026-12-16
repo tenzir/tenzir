@@ -8,6 +8,8 @@
 
 #include "tenzir/plugins/iceberg/scan.hpp"
 
+#include "tenzir/plugins/iceberg/detail/file_io.hpp"
+
 #include <tenzir/arrow_utils.hpp>
 #include <tenzir/data.hpp>
 #include <tenzir/diagnostics.hpp>
@@ -25,7 +27,6 @@
 #include <arrow/extension/uuid.h>
 #include <arrow/json/from_string.h>
 #include <arrow/util/decimal.h>
-#include <iceberg/arrow/arrow_io_internal.h>
 #include <iceberg/arrow/arrow_register.h>
 #include <iceberg/avro/avro_register.h>
 #include <iceberg/catalog/memory/in_memory_catalog.h>
@@ -63,6 +64,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -115,7 +117,7 @@ struct TempWarehouse {
     root = std::filesystem::temp_directory_path()
            / fmt::format("tenzir-iceberg-scan-test-{}", uuid::random());
     std::filesystem::create_directories(root);
-    io = ice::arrow::ArrowFileSystemFileIO::MakeLocalFileIO();
+    io = unwrap_ice(file_io::make_object_store_file_io());
     catalog
       = unwrap_ice(ice::InMemoryCatalog::Make("test", io, root.string(), {}));
     unwrap_ice(catalog->CreateNamespace(ice::Namespace{.levels = {"db"}}, {}));
@@ -1610,6 +1612,45 @@ TEST("literal_dot_projection_disambiguated") {
                   data{std::string{"nested"}});
     }
   }
+}
+
+TEST("TaskBatchReader redacts query secrets from data file error messages") {
+  auto wh = TempWarehouse{};
+  auto const corrupt_path = wh.root / "corrupt.parquet";
+  {
+    auto out = std::ofstream{corrupt_path, std::ios::binary};
+    out << "not-a-valid-parquet-file";
+  }
+  auto schema = std::make_shared<ice::Schema>(
+    std::vector<ice::SchemaField>{
+      ice::SchemaField::MakeOptional(1, "id", ice::int64()),
+    },
+    /*schema_id=*/0);
+  auto plan = ScanPlan{
+    .snapshot_id = int64_t{1},
+    .table_schema = schema,
+    .schemas = {schema},
+    .projected_schema = schema,
+    .name_mapping = nullptr,
+    .io = wh.io,
+    .task_stream = nullptr,
+    .tasks = {},
+    .next_task_index = 0,
+    .counted_from_metadata = false,
+    .metrics = nullptr,
+  };
+  auto df = std::make_shared<ice::DataFile>();
+  df->file_path = fmt::format("file://{}?sig=CANARY_SCAN_SECRET_555",
+                              corrupt_path.string());
+  df->file_format = ice::FileFormatType::kParquet;
+  df->file_size_in_bytes = 24;
+  df->record_count = 1;
+  auto task = ice::FileScanTask{std::move(df)};
+  auto opened = TaskBatchReader::open(plan, task, ArrowReadOptions{});
+  REQUIRE(not opened.has_value());
+  CHECK(opened.error().message.find("CANARY_SCAN_SECRET_555")
+        == std::string::npos);
+  CHECK(opened.error().message.find("corrupt.parquet") != std::string::npos);
 }
 
 } // namespace

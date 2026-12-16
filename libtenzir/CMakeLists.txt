@@ -106,12 +106,6 @@ if (BUILD_SHARED_LIBS)
   set(ARROW_LIBRARY Arrow::arrow_shared)
 else ()
   set(ARROW_LIBRARY Arrow::arrow_static)
-  # TODO: Missing dependency upstream. Check if still needed when updating
-  # Arrow.
-  target_link_libraries(
-    Arrow::arrow_static
-    INTERFACE Azure::azure-identity Azure::azure-storage-blobs
-              Azure::azure-storage-files-datalake)
 endif ()
 if (ARROW_VERSION VERSION_GREATER_EQUAL "21.0.0")
   find_package(ArrowCompute REQUIRED CONFIG)
@@ -129,57 +123,37 @@ endif ()
 set(TENZIR_ENABLE_STORAGE_S3 OFF)
 set(TENZIR_ENABLE_AWS_CREDENTIALS OFF)
 set(_tenzir_aws_libraries "")
-if (ARROW_S3)
-  find_package(
-    AWSSDK
-    COMPONENTS s3 sts identity-management
-    REQUIRED CONFIG)
-  # Unconditionally, not just for a static build: tenzir/aws_credentials.hpp is
-  # a public header that includes <aws/core/auth/AWSCredentialsProvider.h>, and
-  # AWSSDK_LINK_LIBRARIES holds target names rather than paths. Without this,
-  # consumers of a shared build get neither the include directories they need to
-  # compile nor targets those names resolve to, and see a missing aws/ header or
-  # a bare `-laws-cpp-sdk-s3` instead.
-  string(
-    APPEND
-    TENZIR_FIND_DEPENDENCY_LIST
-    "\nfind_package(AWSSDK COMPONENTS s3 sts identity-management REQUIRED CONFIG)"
-  )
-  dependency_summary("AWS SDK S3" ${AWSSDK_CORE_HEADER_FILE} "Dependencies")
-  set(_tenzir_aws_libraries ${AWSSDK_LINK_LIBRARIES})
-  set(TENZIR_ENABLE_AWS_CREDENTIALS ON)
-  set(TENZIR_ENABLE_STORAGE_S3 ON)
-else ()
-  # AWSSDKConfig.cmake performs REQUIRED lookups even for a QUIET probe.
-  # Discover the components individually: native S3 needs only core and S3,
-  # whereas libtenzir's existing credential helpers also need STS and IAM.
-  find_package(aws-cpp-sdk-core QUIET CONFIG)
-  if (TARGET aws-cpp-sdk-core)
-    find_package(aws-cpp-sdk-cognito-identity QUIET CONFIG)
-    find_package(aws-cpp-sdk-sts QUIET CONFIG)
-    find_package(aws-cpp-sdk-identity-management QUIET CONFIG)
-    if (TARGET aws-cpp-sdk-cognito-identity
-        AND TARGET aws-cpp-sdk-sts
-        AND TARGET aws-cpp-sdk-identity-management)
-      set(_tenzir_aws_libraries
-          aws-cpp-sdk-identity-management aws-cpp-sdk-cognito-identity
-          aws-cpp-sdk-sts aws-cpp-sdk-core)
-      set(TENZIR_ENABLE_AWS_CREDENTIALS ON)
-      foreach (_component IN ITEMS core cognito-identity sts
-                                   identity-management)
-        string(APPEND TENZIR_FIND_DEPENDENCY_LIST
-               "\nfind_package(aws-cpp-sdk-${_component} REQUIRED CONFIG)")
-      endforeach ()
+# AWSSDKConfig.cmake performs REQUIRED lookups even for a QUIET probe.
+# Discover the components individually: native S3 needs only core and S3,
+# whereas libtenzir's public credential helpers (`tenzir/aws_credentials.hpp`)
+# also need STS, Cognito Identity, and IAM.
+find_package(aws-cpp-sdk-core QUIET CONFIG)
+if (TARGET aws-cpp-sdk-core)
+  find_package(aws-cpp-sdk-cognito-identity QUIET CONFIG)
+  find_package(aws-cpp-sdk-sts QUIET CONFIG)
+  find_package(aws-cpp-sdk-identity-management QUIET CONFIG)
+  if (TARGET aws-cpp-sdk-cognito-identity
+      AND TARGET aws-cpp-sdk-sts
+      AND TARGET aws-cpp-sdk-identity-management)
+    set(_tenzir_aws_libraries
+        aws-cpp-sdk-identity-management aws-cpp-sdk-cognito-identity
+        aws-cpp-sdk-sts aws-cpp-sdk-core)
+    set(TENZIR_ENABLE_AWS_CREDENTIALS ON)
+    # Unconditionally, not just for a static build: tenzir/aws_credentials.hpp
+    # is a public header that includes <aws/core/auth/AWSCredentialsProvider.h>.
+    foreach (_component IN ITEMS core cognito-identity sts identity-management)
+      string(APPEND TENZIR_FIND_DEPENDENCY_LIST
+             "\nfind_package(aws-cpp-sdk-${_component} REQUIRED CONFIG)")
+    endforeach ()
+  endif ()
+  find_package(aws-cpp-sdk-s3 QUIET CONFIG)
+  if (TARGET aws-cpp-sdk-s3)
+    set(TENZIR_ENABLE_STORAGE_S3 ON)
+    if (NOT BUILD_SHARED_LIBS)
+      string(APPEND TENZIR_FIND_DEPENDENCY_LIST
+             "\nfind_package(aws-cpp-sdk-s3 REQUIRED CONFIG)")
     endif ()
-    find_package(aws-cpp-sdk-s3 QUIET CONFIG)
-    if (TARGET aws-cpp-sdk-s3)
-      set(TENZIR_ENABLE_STORAGE_S3 ON)
-      if (NOT BUILD_SHARED_LIBS)
-        string(APPEND TENZIR_FIND_DEPENDENCY_LIST
-               "\nfind_package(aws-cpp-sdk-s3 REQUIRED CONFIG)")
-      endif ()
-      dependency_summary("AWS SDK S3" aws-cpp-sdk-s3 "Dependencies")
-    endif ()
+    dependency_summary("AWS SDK S3" aws-cpp-sdk-s3 "Dependencies")
   endif ()
 endif ()
 
@@ -196,13 +170,8 @@ if (google_cloud_cpp_storage_FOUND AND TARGET google-cloud-cpp::storage)
 endif ()
 
 set(TENZIR_ENABLE_STORAGE_AZURE OFF)
-if (ARROW_AZURE)
-  find_package(azure-storage-blobs-cpp CONFIG REQUIRED)
-  find_package(azure-identity-cpp CONFIG REQUIRED)
-else ()
-  find_package(azure-storage-blobs-cpp CONFIG QUIET)
-  find_package(azure-identity-cpp CONFIG QUIET)
-endif ()
+find_package(azure-storage-blobs-cpp CONFIG QUIET)
+find_package(azure-identity-cpp CONFIG QUIET)
 if (azure-storage-blobs-cpp_FOUND AND azure-identity-cpp_FOUND)
   set(TENZIR_ENABLE_STORAGE_AZURE ON)
   if (NOT BUILD_SHARED_LIBS)
@@ -761,21 +730,9 @@ elseif (TARGET aws-cpp-sdk-core)
 else ()
   target_compile_definitions(libtenzir PRIVATE TENZIR_NO_AWS_SDK)
 endif ()
-if (ARROW_S3 AND ARROW_VERSION VERSION_GREATER_EQUAL "26.0.0")
-  find_package(ArrowS3 REQUIRED CONFIG)
-  string(APPEND TENZIR_FIND_DEPENDENCY_LIST
-         "\nfind_package(ArrowS3 REQUIRED CONFIG)")
-  if (BUILD_SHARED_LIBS)
-    target_link_libraries(libtenzir PUBLIC ArrowS3::arrow_s3_shared)
-  else ()
-    target_link_libraries(libtenzir PUBLIC ArrowS3::arrow_s3_static)
-  endif ()
-endif ()
-
-# Link against Azure SDK (for direct Azure blob deletion without directory markers).
-if (ARROW_AZURE)
-  target_link_libraries(libtenzir PRIVATE Azure::azure-storage-blobs
-                                          Azure::azure-identity)
+# Link against Azure Identity for `tenzir/azure_auth.hpp` token credentials.
+if (TENZIR_ENABLE_STORAGE_AZURE)
+  target_link_libraries(libtenzir PRIVATE Azure::azure-identity)
 endif ()
 
 # Link against Boost.
@@ -1167,6 +1124,7 @@ set(_tenzir_storage_targets libtenzir_storage)
 
 add_library(
   libtenzir_storage_operators
+  src/storage_operators/object_random_access_file.cpp
   src/storage_operators/object_store_operator.cpp
   src/storage_operators/storage_auth.cpp
   src/storage_operators/storage_diagnostics.cpp
@@ -1199,13 +1157,7 @@ if (TENZIR_ENABLE_STORAGE_S3)
                EXPORT_NAME storage_s3)
   add_library(tenzir::storage_s3 ALIAS libtenzir_storage_s3)
   # Shared AWS SDK targets do not propagate core to direct consumers.
-  if (TARGET aws-cpp-sdk-s3 AND TARGET aws-cpp-sdk-core)
-    set(_tenzir_storage_s3_sdk aws-cpp-sdk-s3 aws-cpp-sdk-core)
-  elseif (TARGET AWS::aws-cpp-sdk-s3 AND TARGET AWS::aws-cpp-sdk-core)
-    set(_tenzir_storage_s3_sdk AWS::aws-cpp-sdk-s3 AWS::aws-cpp-sdk-core)
-  else ()
-    set(_tenzir_storage_s3_sdk ${AWSSDK_LINK_LIBRARIES})
-  endif ()
+  set(_tenzir_storage_s3_sdk aws-cpp-sdk-s3 aws-cpp-sdk-core)
   target_link_libraries(
     libtenzir_storage_s3
     PUBLIC libtenzir_storage

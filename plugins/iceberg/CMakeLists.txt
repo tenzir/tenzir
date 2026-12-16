@@ -35,31 +35,61 @@ if (TARGET iceberg-shared AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_options(iceberg-shared PRIVATE "LINKER:--exclude-libs,ALL")
 endif ()
 
-# Google Cloud support is optional: catalog authentication mints OAuth2
-# tokens through google-cloud-cpp, and the data plane for gs:// table
-# locations uses arrow's GcsFileSystem. Homebrew's apache-arrow ships with
-# ARROW_GCS=OFF and homebrew-core carries no google-cloud-cpp, so builds
-# without the prerequisites compile the plugin without Google Cloud support
-# and reject `gcp_*` arguments at pipeline validation and Google Cloud
-# catalog URLs at pipeline startup instead.
-find_package(Arrow REQUIRED CONFIG)
-find_package(google_cloud_cpp_storage QUIET CONFIG)
-if (ARROW_GCS AND google_cloud_cpp_storage_FOUND)
+# Native object-store data plane via `tenzir::storage` (zero `arrow::fs`
+# cloud filesystem dependency). Each cloud backend is enabled independently
+# according to Tenzir's `TENZIR_ENABLE_STORAGE_{S3,GCS,AZURE}` configuration.
+target_link_libraries(iceberg PUBLIC tenzir::storage_operators)
+target_compile_definitions(
+  iceberg
+  PUBLIC
+    "TENZIR_ENABLE_AWS_CREDENTIALS=$<BOOL:${TENZIR_ENABLE_AWS_CREDENTIALS}>")
+if (TENZIR_ENABLE_STORAGE_S3)
+  target_link_libraries(iceberg PUBLIC tenzir::storage_s3)
+endif ()
+if (TENZIR_ENABLE_STORAGE_GCS)
+  # Catalog authentication for Google BigLake mints OAuth2 bearer tokens
+  # through google-cloud-cpp directly alongside `tenzir::storage_gcs`.
+  find_package(google_cloud_cpp_storage REQUIRED CONFIG)
   dependency_summary("google-cloud-cpp" google-cloud-cpp::storage
                      "Dependencies")
-  target_link_libraries(iceberg PUBLIC google-cloud-cpp::storage)
-  target_compile_definitions(iceberg PUBLIC TENZIR_ICEBERG_GCS)
+  target_link_libraries(iceberg PUBLIC tenzir::storage_gcs
+                                       google-cloud-cpp::storage)
 else ()
-  message(
-    STATUS
-      "Disabling Google Cloud support for the iceberg plugin (requires Arrow"
-      " with ARROW_GCS=ON and google-cloud-cpp)")
+  message(STATUS "Disabling Google Cloud support for the iceberg plugin "
+                 "(requires TENZIR_ENABLE_STORAGE_GCS)")
+endif ()
+if (TENZIR_ENABLE_STORAGE_AZURE)
+  target_link_libraries(iceberg PUBLIC tenzir::storage_azure)
 endif ()
 
 option(TENZIR_ENABLE_BUNDLED_ICEBERG_CPP "Always use the bundled iceberg-cpp"
        "${TENZIR_ENABLE_BUNDLED_DEPENDENCIES}")
 if (NOT TENZIR_ENABLE_BUNDLED_ICEBERG_CPP)
   find_package(Iceberg QUIET CONFIG)
+endif ()
+
+if (Iceberg_FOUND)
+  get_target_property(_iceberg_include_dirs iceberg::iceberg_bundle_static
+                      INTERFACE_INCLUDE_DIRECTORIES)
+  set(_iceberg_has_direct_arrow_io OFF)
+  foreach (_dir IN LISTS _iceberg_include_dirs)
+    if (EXISTS "${_dir}/iceberg/arrow/arrow_io_util.h")
+      file(STRINGS "${_dir}/iceberg/arrow/arrow_io_util.h" _iceberg_marker
+           REGEX "ICEBERG_SUPPORTS_ARROW_RANDOM_ACCESS_FILE")
+      if (_iceberg_marker)
+        set(_iceberg_has_direct_arrow_io ON)
+        break()
+      endif ()
+    endif ()
+  endforeach ()
+  if (NOT _iceberg_has_direct_arrow_io)
+    message(STATUS "Installed iceberg-cpp lacks SupportsArrowRandomAccessFile; "
+                   "building patched bundled iceberg-cpp instead")
+    set(Iceberg_FOUND OFF)
+  endif ()
+  unset(_iceberg_include_dirs)
+  unset(_iceberg_has_direct_arrow_io)
+  unset(_iceberg_marker)
 endif ()
 
 if (Iceberg_FOUND)
@@ -98,16 +128,19 @@ else ()
       ON
       CACHE BOOL "")
   set(ICEBERG_S3
-      ON
-      CACHE BOOL "")
+      OFF
+      CACHE BOOL "" FORCE)
   set(ICEBERG_SIGV4
-      ON
-      CACHE BOOL "")
+      "${TENZIR_ENABLE_AWS_CREDENTIALS}"
+      CACHE BOOL "" FORCE)
+  set(ICEBERG_BUNDLE_AWSSDK
+      OFF
+      CACHE BOOL "" FORCE)
 
   set(_build_shared_libs_before "${BUILD_SHARED_LIBS}")
   # If the Avro plugin is disabled, Iceberg still uses its pinned sources
   # when no system package is available.
-  if (NOT TARGET avrocpp_s)
+  if (NOT TARGET avrocpp_s AND NOT TARGET avro-cpp::avrocpp_static)
     find_package(avro-cpp QUIET CONFIG)
     if (NOT avro-cpp_FOUND)
       set(FETCHCONTENT_SOURCE_DIR_AVRO-CPP
@@ -165,6 +198,18 @@ else ()
 
   target_link_libraries(iceberg PUBLIC iceberg_bundle_static
                                        iceberg_rest_static)
+  # Ensure bundled iceberg-cpp headers win over any older installation under
+  # shared system/Nix dependency prefixes.
+  target_include_directories(
+    iceberg SYSTEM BEFORE
+    PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/aux/iceberg-cpp/src"
+           "${_iceberg_cpp_source}/src")
+  if (TARGET iceberg-test)
+    target_include_directories(
+      iceberg-test SYSTEM BEFORE
+      PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/aux/iceberg-cpp/src"
+              "${_iceberg_cpp_source}/src")
+  endif ()
 
   dependency_summary("iceberg-cpp" "${_iceberg_cpp_source}" "Dependencies")
 endif ()

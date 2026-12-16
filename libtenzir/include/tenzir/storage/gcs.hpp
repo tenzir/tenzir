@@ -18,6 +18,7 @@
 #include "tenzir/variant.hpp"
 
 #include <chrono>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -35,8 +36,20 @@ struct GcsAccessToken {
   Option<time> expiration = None{};
 };
 
-using GcsCredentials = variant<GcsDefaultCredentials, GcsAnonymousCredentials,
-                               GcsServiceAccountJson, GcsAccessToken>;
+/// Thread-safe callback supplying OAuth2 bearer tokens on demand.
+///
+/// Invoked by `google-cloud-cpp` on every GCS HTTP request, so callers must
+/// cache tokens internally and only refresh near expiry. The `expiration`
+/// field on the returned `GcsAccessToken` is ignored by `GcsClient`. Returning
+/// an error or an empty token fails the request with
+/// `ErrorKind::unauthenticated`.
+struct GcsTokenProvider {
+  std::function<Result<GcsAccessToken, std::string>()> fetch_token;
+};
+
+using GcsCredentials
+  = variant<GcsDefaultCredentials, GcsAnonymousCredentials,
+            GcsServiceAccountJson, GcsAccessToken, GcsTokenProvider>;
 
 /// Plain resolved configuration for GcsClient.
 ///

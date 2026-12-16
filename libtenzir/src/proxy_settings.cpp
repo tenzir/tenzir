@@ -140,7 +140,7 @@ auto append_no_proxy_entries(std::string& result, std::string_view entries)
 // Mirrors the resolved proxy back into the process environment. Called
 // exactly once from main() while still single-threaded, so the classic
 // glibc setenv/getenv race does not apply: no other thread exists yet.
-// AWS SDK, gRPC, and libcurl-backed cloud SDKs (Arrow GCS, Arrow Azure,
+// AWS SDK, gRPC, and libcurl-backed cloud SDKs (Google Cloud SDK, Azure SDK,
 // the platform WebSocket client) read these env vars on first
 // use.
 auto mirror_to_environment(proxy_settings const& ps) -> caf::error {
@@ -293,8 +293,8 @@ auto initialize(caf::settings const& options, std::vector<std::string>* skipped)
   if (*resolved_no_proxy) {
     ps.no_proxy = std::move(*resolved_no_proxy);
   }
-  // Mirror to env so SDKs we don't directly configure (AWS SDK, gRPC, Arrow
-  // GCS, Arrow Azure) inherit the same proxy.
+  // Mirror to env so SDKs we don't directly configure (AWS SDK, gRPC,
+  // Google Cloud SDK, Azure SDK) inherit the same proxy.
   if (auto err = mirror_to_environment(ps)) {
     return err;
   }

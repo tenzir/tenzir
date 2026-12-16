@@ -6,11 +6,11 @@
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-#include "parquet/object_random_access_file.hpp"
+#include "tenzir/object_random_access_file.hpp"
 
-#include <tenzir/async/blocking_executor.hpp>
-#include <tenzir/detail/narrow.hpp>
-#include <tenzir/storage/detail/retry.hpp>
+#include "tenzir/async/blocking_executor.hpp"
+#include "tenzir/detail/narrow.hpp"
+#include "tenzir/storage/detail/retry.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -18,7 +18,7 @@
 #include <tuple>
 #include <utility>
 
-namespace tenzir::plugins::parquet {
+namespace tenzir {
 
 struct ObjectRandomAccessFile::State {
   State(Arc<storage::ObjectStore const> s, storage::ObjectInfo i,
@@ -303,4 +303,4 @@ auto ObjectRandomAccessFile::WillNeed(std::vector<arrow::io::ReadRange> const&)
   return arrow::Status::OK();
 }
 
-} // namespace tenzir::plugins::parquet
+} // namespace tenzir

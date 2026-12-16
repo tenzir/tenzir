@@ -9,11 +9,13 @@
 #include "tenzir/plugins/iceberg/scan.hpp"
 
 #include "tenzir/plugins/iceberg/catalog.hpp"
+#include "tenzir/plugins/iceberg/detail/file_io.hpp"
 #include "tenzir/plugins/iceberg/filter.hpp"
 
 #include <tenzir/detail/assert.hpp>
 #include <tenzir/detail/narrow.hpp>
 #include <tenzir/logger.hpp>
+#include <tenzir/storage_uri.hpp>
 
 #include <arrow/c/bridge.h>
 #include <arrow/record_batch.h>
@@ -72,6 +74,7 @@ auto ensure_readers_registered() -> void {
     ice::arrow::RegisterAll();
     ice::parquet::RegisterAll();
     ice::avro::RegisterAll();
+    file_io::register_object_store_file_io();
   });
 }
 
@@ -357,20 +360,21 @@ struct ArrowArrayGuard {
 auto stream_last_error(ArrowArrayStream& stream, int rc,
                        std::string_view file_path, std::string_view step)
   -> Error {
+  auto const safe_path = sanitize_storage_url(file_path);
   auto const* detail = stream.get_last_error != nullptr
                          ? stream.get_last_error(&stream)
                          : nullptr;
   if (detail != nullptr and *detail != '\0') {
     return Error{
       Error::Kind::permanent,
-      fmt::format("failed to {} Iceberg data file `{}`: {}", step, file_path,
+      fmt::format("failed to {} Iceberg data file `{}`: {}", step, safe_path,
                   detail),
     };
   }
   return Error{
     Error::Kind::permanent,
     fmt::format("failed to {} Iceberg data file `{}` (error code {})", step,
-                file_path, rc),
+                safe_path, rc),
   };
 }
 
@@ -784,7 +788,7 @@ auto TaskBatchReader::open(ScanPlan const& plan, ice::FileScanTask const& task,
       return std::unexpected{Error{
         Error::Kind::permanent,
         fmt::format("failed to open Iceberg data file `{}`: {}",
-                    impl->file_path, e.what()),
+                    sanitize_storage_url(impl->file_path), e.what()),
       }};
     }
   }();
@@ -803,7 +807,7 @@ auto TaskBatchReader::open(ScanPlan const& plan, ice::FileScanTask const& task,
     return std::unexpected{Error{
       Error::Kind::permanent,
       fmt::format("failed to read schema from Iceberg data file `{}`: {}",
-                  impl->file_path, e.what()),
+                  sanitize_storage_url(impl->file_path), e.what()),
     }};
   }
   if (schema_rc != 0) {
@@ -815,7 +819,7 @@ auto TaskBatchReader::open(ScanPlan const& plan, ice::FileScanTask const& task,
     return std::unexpected{Error{
       Error::Kind::permanent,
       fmt::format("failed to import Arrow schema from `{}`: {}",
-                  impl->file_path,
+                  sanitize_storage_url(impl->file_path),
                   imported_schema.status().ToStringWithoutContextLines()),
     }};
   }
@@ -859,7 +863,7 @@ auto TaskBatchReader::next() -> Result<Option<ArrowReadBatch>> {
       return std::unexpected{Error{
         Error::Kind::permanent,
         fmt::format("failed to read Iceberg data file `{}`: {}",
-                    impl_->file_path, e.what()),
+                    sanitize_storage_url(impl_->file_path), e.what()),
       }};
     }
     if (rc != 0) {
@@ -882,7 +886,7 @@ auto TaskBatchReader::next() -> Result<Option<ArrowReadBatch>> {
       return std::unexpected{Error{
         Error::Kind::permanent,
         fmt::format("failed to import Arrow batch from `{}`: {}",
-                    impl_->file_path,
+                    sanitize_storage_url(impl_->file_path),
                     imported.status().ToStringWithoutContextLines()),
       }};
     }
@@ -897,7 +901,8 @@ auto TaskBatchReader::next() -> Result<Option<ArrowReadBatch>> {
       impl_->stream.release();
       return std::unexpected{Error{
         Error::Kind::permanent,
-        fmt::format("failed to convert batch from `{}`: {}", impl_->file_path,
+        fmt::format("failed to convert batch from `{}`: {}",
+                    sanitize_storage_url(impl_->file_path),
                     converted.unwrap_err()),
       }};
     }

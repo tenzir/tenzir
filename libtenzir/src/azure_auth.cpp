@@ -18,7 +18,6 @@
 #include "tenzir/try.hpp"
 #include "tenzir/type.hpp"
 
-#include <arrow/util/config.h>
 #include <boost/url/parse.hpp>
 #include <folly/io/async/EventBase.h>
 
@@ -27,7 +26,7 @@
 #include <chrono>
 #include <iterator>
 
-#if TENZIR_ENABLE_STORAGE_AZURE || defined(ARROW_AZURE)
+#if TENZIR_ENABLE_STORAGE_AZURE
 #  include <azure/core/context.hpp>
 #  include <azure/core/credentials/credentials.hpp>
 #  include <azure/identity/azure_cli_credential.hpp>
@@ -270,7 +269,7 @@ auto resolve_azure_auth(AzureAuthOptions options, std::string default_scope,
 
 auto make_azure_token_credential(ResolvedAzureAuth const& auth)
   -> caf::expected<std::shared_ptr<Azure::Core::Credentials::TokenCredential>> {
-#if TENZIR_ENABLE_STORAGE_AZURE || defined(ARROW_AZURE)
+#if TENZIR_ENABLE_STORAGE_AZURE
   using credential_ptr
     = std::shared_ptr<Azure::Core::Credentials::TokenCredential>;
   if (not auth.web_identity) {
@@ -305,7 +304,7 @@ auto make_azure_token_credential(ResolvedAzureAuth const& auth)
 auto make_azure_named_credential(AzureCredentialKind kind,
                                  Option<std::string> client_id)
   -> caf::expected<std::shared_ptr<Azure::Core::Credentials::TokenCredential>> {
-#if TENZIR_ENABLE_STORAGE_AZURE || defined(ARROW_AZURE)
+#if TENZIR_ENABLE_STORAGE_AZURE
   using credential_ptr
     = std::shared_ptr<Azure::Core::Credentials::TokenCredential>;
   switch (kind) {

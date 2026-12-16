@@ -9,7 +9,6 @@
 #include "parquet/column_selection.hpp"
 #include "parquet/constant_columns.hpp"
 #include "parquet/encryption.hpp"
-#include "parquet/object_random_access_file.hpp"
 #include "parquet/row_group_pruning.hpp"
 #include "tenzir/arrow_memory_pool.hpp"
 #include "tenzir/option.hpp"
@@ -26,6 +25,7 @@
 #include <tenzir/metered_push.hpp>
 #include <tenzir/nova/arrow_import.hpp>
 #include <tenzir/nova/arrow_metadata.hpp>
+#include <tenzir/object_random_access_file.hpp>
 #include <tenzir/operator_plugin.hpp>
 #include <tenzir/plugin/register.hpp>
 #include <tenzir/pushdown/read.hpp>
