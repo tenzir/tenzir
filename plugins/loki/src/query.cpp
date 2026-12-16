@@ -8,6 +8,8 @@
 
 #include "tenzir/plugins/loki/query.hpp"
 
+#include "tenzir/plugins/loki/push.hpp"
+
 #include <tenzir/checked_math.hpp>
 #include <tenzir/data.hpp>
 #include <tenzir/detail/assert.hpp>
@@ -20,7 +22,6 @@
 #include <boost/url/url.hpp>
 #include <fmt/chrono.h>
 #include <fmt/format.h>
-#include <loki/push.hpp>
 #include <re2/re2.h>
 
 #include <algorithm>

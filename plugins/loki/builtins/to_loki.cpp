@@ -6,6 +6,8 @@
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+#include "tenzir/plugins/loki/push.hpp"
+
 #include <tenzir/arc.hpp>
 #include <tenzir/async/bounded_queue.hpp>
 #include <tenzir/box.hpp>
@@ -30,7 +32,6 @@
 
 #include <arrow/util/utf8.h>
 #include <fmt/format.h>
-#include <loki/push.hpp>
 
 #include <algorithm>
 #include <chrono>

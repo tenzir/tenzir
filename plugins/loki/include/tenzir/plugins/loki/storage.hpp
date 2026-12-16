@@ -13,6 +13,7 @@
 #include "tenzir/plugins/loki/tsdb_index.hpp"
 
 #include <tenzir/arc.hpp>
+#include <tenzir/atomic.hpp>
 #include <tenzir/aws_iam.hpp>
 #include <tenzir/azure_auth.hpp>
 #include <tenzir/option.hpp>
@@ -23,11 +24,9 @@
 
 #include <folly/CancellationToken.h>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -194,9 +193,9 @@ private:
     -> Result<std::vector<std::byte>, std::string>;
   ArchiveStorage(StorageBackend backend,
                  Option<Arc<storage::ObjectStore const>> store,
-                 std::shared_ptr<LocalDirHandle> local_handle,
-                 std::string bucket, std::string key_prefix,
-                 std::string root_path, std::string storage_identity)
+                 Arc<LocalDirHandle> local_handle, std::string bucket,
+                 std::string key_prefix, std::string root_path,
+                 std::string storage_identity)
     : backend_{backend},
       store_{std::move(store)},
       local_{std::move(local_handle)},
@@ -223,14 +222,13 @@ private:
 
   StorageBackend backend_ = StorageBackend::local;
   Option<Arc<storage::ObjectStore const>> store_;
-  std::shared_ptr<LocalDirHandle> local_;
+  Arc<LocalDirHandle> local_;
   std::string bucket_;
   std::string key_prefix_;
   std::string root_path_;
   std::string storage_identity_;
   /// Cached physical chunk-key candidate index (0..2) once observed.
-  mutable std::shared_ptr<std::atomic<int>> preferred_key_style_
-    = std::make_shared<std::atomic<int>>(-1);
+  mutable Arc<Atomic<int>> preferred_key_style_{std::in_place, -1};
 };
 
 /// Marks the current thread as already executing inside a blocking worker pool
@@ -271,11 +269,6 @@ auto make_azure_storage_identity(
   std::string_view account_blob_url, std::string_view dfs_scheme,
   std::string_view dfs_authority, std::string_view account_dfs_url,
   std::string_view account_name, std::string_view path) -> std::string;
-
-/// Returns true if `url` is an Azure Blob or ADLS Gen2 HTTPS URL
-/// (`https://<account>.blob.core.windows.net/...` or
-/// `https://<account>.dfs.core.windows.net/...`).
-auto is_azure_https_url(std::string_view url) -> bool;
 
 /// Computes the 64-character hex index cache key for `file` under
 /// `storage_identity`, or returns `None` (bypassing cache) when reliable

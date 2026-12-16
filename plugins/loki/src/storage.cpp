@@ -10,6 +10,7 @@
 
 #include <tenzir/checked_math.hpp>
 #include <tenzir/detail/narrow.hpp>
+#include <tenzir/detail/string.hpp>
 #include <tenzir/hash/hash.hpp>
 #include <tenzir/hash/sha.hpp>
 #include <tenzir/proxy_settings.hpp>
@@ -220,29 +221,6 @@ auto stat_mtime_ns(struct stat const& st) noexcept -> int64_t {
 auto stat_version_tag(struct stat const& st) -> std::string {
   return fmt::format("dev:{}:ino:{}", static_cast<uint64_t>(st.st_dev),
                      static_cast<uint64_t>(st.st_ino));
-}
-
-/// Returns a safe diagnostic summary of `url` with userinfo, query string, and
-/// fragment stripped.
-auto sanitize_url(std::string_view url) -> std::string {
-  auto scheme_pos = url.find("://");
-  if (scheme_pos == std::string_view::npos) {
-    return std::string{url};
-  }
-  auto scheme = url.substr(0, scheme_pos);
-  auto rest = url.substr(scheme_pos + 3);
-  if (auto q = rest.find_first_of("?#"); q != std::string_view::npos) {
-    rest = rest.substr(0, q);
-  }
-  auto slash = rest.find('/');
-  auto authority
-    = slash == std::string_view::npos ? rest : rest.substr(0, slash);
-  auto path
-    = slash == std::string_view::npos ? std::string_view{} : rest.substr(slash);
-  if (auto at = authority.rfind('@'); at != std::string_view::npos) {
-    authority = authority.substr(at + 1);
-  }
-  return fmt::format("{}://{}{}", scheme, authority, path);
 }
 
 /// Maps a `tenzir::storage::Error` to a static, non-echoing diagnostic
@@ -1032,7 +1010,7 @@ auto read_cache_file_at(int cache_fd, std::string_view filename,
 
 auto write_cache_file_at(int cache_fd, std::string_view filename,
                          std::span<std::byte const> data) -> bool {
-  static auto counter = std::atomic<uint64_t>{0};
+  static auto counter = Atomic<uint64_t>{0};
   if (cache_fd < 0 or not is_safe_path_component(filename)) {
     return false;
   }
@@ -1173,22 +1151,12 @@ struct LocalDirHandle {
 
 namespace {
 
-auto ascii_lower(std::string_view s) -> std::string {
-  auto out = std::string{};
-  out.reserve(s.size());
-  for (auto ch : s) {
-    out.push_back((ch >= 'A' and ch <= 'Z') ? static_cast<char>(ch - 'A' + 'a')
-                                            : ch);
-  }
-  return out;
-}
-
 auto is_http_or_https_url(std::string_view url) -> bool {
   auto sep = url.find("://");
   if (sep == std::string_view::npos) {
     return false;
   }
-  auto scheme = ascii_lower(url.substr(0, sep));
+  auto scheme = detail::ascii_tolower(url.substr(0, sep));
   return scheme == "http" or scheme == "https";
 }
 
@@ -1201,10 +1169,6 @@ ScopedBlockingWorker::ScopedBlockingWorker() noexcept
 
 ScopedBlockingWorker::~ScopedBlockingWorker() noexcept {
   in_blocking_worker = previous_;
-}
-
-auto is_azure_https_url(std::string_view url) -> bool {
-  return tenzir::is_azure_https_url(url);
 }
 
 auto parse_period_table_name(std::string_view name)
@@ -1327,8 +1291,8 @@ auto ArchiveStorage::open(std::string_view url, StorageAuth const& auth,
       "pass an object-storage URL (`s3://`, `gs://`, `az://`, `abfs://`, "
       "Azure Blob/ADLS `https://`, or `file://`)"}};
   }
-  auto safe_url = sanitize_url(url);
-  auto local_handle = std::make_shared<LocalDirHandle>();
+  auto safe_url = sanitize_storage_url(url);
+  auto local_handle = Arc<LocalDirHandle>{std::in_place};
   // Local filesystem path (with or without `file://` scheme).
   if (url.find("://") == std::string_view::npos or url.starts_with("file://")) {
     TRY(validate_storage_auth(StorageBackend::local, url, auth));
@@ -1436,7 +1400,7 @@ auto ArchiveStorage::open(std::string_view url, StorageAuth const& auth,
                            "syntax",
                            safe_url)};
   }
-  auto scheme = ascii_lower(parsed_base->scheme());
+  auto scheme = detail::ascii_tolower(parsed_base->scheme());
   if (scheme == "s3") {
     TRY(validate_storage_auth(StorageBackend::s3, url, auth));
 #ifdef TENZIR_LOKI_S3
@@ -1641,7 +1605,7 @@ auto ArchiveStorage::discover_local(
   if (token.isCancellationRequested()) {
     return Err{std::string{"cancelled"}};
   }
-  if (not local_ or not local_->root_fd) {
+  if (not local_->root_fd) {
     return Err{std::string{"local archive directory handle is not open"}};
   }
   auto discovery = ArchiveDiscovery{};
@@ -2539,7 +2503,7 @@ auto ArchiveStorage::read_local_rel(std::string_view rel, size_t max_bytes,
   if (token.isCancellationRequested()) {
     return Err{std::string{"cancelled"}};
   }
-  if (not local_ or not local_->root_fd) {
+  if (not local_->root_fd) {
     return Err{std::string{"local archive directory handle is not open"}};
   }
   if (not local_->single_file_name.empty()) {
@@ -2580,7 +2544,7 @@ auto ArchiveStorage::read_object_pinned(
     return Err{std::string{"cancelled"}};
   }
   if (backend_ == StorageBackend::local) {
-    if (local_ and not local_->single_file_name.empty()) {
+    if (not local_->single_file_name.empty()) {
       if (path != root_path_ and path != local_->single_file_name) {
         return Err{std::string{"refusing to read path outside Loki archive "
                                "root"}};
@@ -2727,7 +2691,7 @@ auto ArchiveStorage::read_index_object(
   }
   auto cache_filename = Option<std::string>{};
   auto pinned_tag = Option<storage::Tag>{None{}};
-  if (local_ and local_->cache_fd) {
+  if (local_->cache_fd) {
     auto effective_file = file;
     if (effective_file.version_tag.empty() and backend_ != StorageBackend::local
         and store_) {
@@ -2790,7 +2754,7 @@ auto ArchiveStorage::open_tsdb_index(DiscoveredIndexFile const& file,
   }
   auto cache_filename = Option<std::string>{};
   auto pinned_tag = Option<storage::Tag>{None{}};
-  if (local_ and local_->cache_fd) {
+  if (local_->cache_fd) {
     auto effective_file = file;
     if (effective_file.version_tag.empty() and backend_ != StorageBackend::local
         and store_) {

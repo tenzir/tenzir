@@ -8,6 +8,8 @@
 
 #include "tenzir/plugins/loki/chunk.hpp"
 
+#include "tenzir/plugins/loki/detail/bytes.hpp"
+
 #include <tenzir/checked_math.hpp>
 #include <tenzir/detail/assert.hpp>
 #include <tenzir/detail/base64.hpp>
@@ -39,106 +41,6 @@ constexpr auto snappy_stream_id_payload = std::string_view{"sNaPpY"};
 constexpr auto max_snappy_chunk_uncompressed_bytes = size_t{65536};
 constexpr auto decompress_scratch_bytes = size_t{64_Ki};
 constexpr auto max_decompress_scratch_bytes = size_t{1_Mi};
-constexpr auto max_varint64_bytes = size_t{10};
-constexpr auto max_varint32_bytes = size_t{5};
-
-auto to_u8(std::byte b) noexcept -> uint8_t {
-  return std::to_integer<uint8_t>(b);
-}
-
-auto read_be32(std::span<std::byte const> bytes) noexcept -> uint32_t {
-  TENZIR_ASSERT(bytes.size() >= 4);
-  return (uint32_t{to_u8(bytes[0])} << 24) | (uint32_t{to_u8(bytes[1])} << 16)
-         | (uint32_t{to_u8(bytes[2])} << 8) | uint32_t{to_u8(bytes[3])};
-}
-
-auto read_be64(std::span<std::byte const> bytes) noexcept -> uint64_t {
-  TENZIR_ASSERT(bytes.size() >= 8);
-  return (uint64_t{read_be32(bytes)} << 32)
-         | uint64_t{read_be32(bytes.subspan(4))};
-}
-
-auto read_le24(std::span<std::byte const> bytes) noexcept -> uint32_t {
-  TENZIR_ASSERT(bytes.size() >= 3);
-  return uint32_t{to_u8(bytes[0])} | (uint32_t{to_u8(bytes[1])} << 8)
-         | (uint32_t{to_u8(bytes[2])} << 16);
-}
-
-auto read_le32(std::span<std::byte const> bytes) noexcept -> uint32_t {
-  TENZIR_ASSERT(bytes.size() >= 4);
-  return uint32_t{to_u8(bytes[0])} | (uint32_t{to_u8(bytes[1])} << 8)
-         | (uint32_t{to_u8(bytes[2])} << 16)
-         | (uint32_t{to_u8(bytes[3])} << 24);
-}
-
-class ByteCursor {
-public:
-  explicit ByteCursor(std::span<std::byte const> bytes) : bytes_{bytes} {
-  }
-
-  auto remaining() const noexcept -> size_t {
-    return bytes_.size() - pos_;
-  }
-
-  auto empty() const noexcept -> bool {
-    return pos_ == bytes_.size();
-  }
-
-  auto rest() const noexcept -> std::span<std::byte const> {
-    return bytes_.subspan(pos_);
-  }
-
-  auto read_bytes(size_t count)
-    -> Result<std::span<std::byte const>, std::string> {
-    if (count > remaining()) {
-      return Err{fmt::format("unexpected end of buffer: need {} bytes, have {}",
-                             count, remaining())};
-    }
-    auto slice = bytes_.subspan(pos_, count);
-    pos_ += count;
-    return slice;
-  }
-
-  auto read_uvarint64() -> Result<uint64_t, std::string> {
-    auto value = uint64_t{0};
-    auto shift = unsigned{0};
-    for (auto i = size_t{0}; i < max_varint64_bytes; ++i) {
-      if (pos_ >= bytes_.size()) {
-        return Err{std::string{"truncated unsigned varint"}};
-      }
-      auto byte = to_u8(bytes_[pos_++]);
-      if (i == max_varint64_bytes - 1 and byte > 1) {
-        return Err{std::string{"unsigned varint overflows 64 bits"}};
-      }
-      if (byte < 0x80) {
-        value |= uint64_t{byte} << shift;
-        return value;
-      }
-      value |= uint64_t{byte & 0x7fu} << shift;
-      shift += 7;
-    }
-    return Err{std::string{"unsigned varint exceeds 10 bytes"}};
-  }
-
-  auto read_varint64() -> Result<int64_t, std::string> {
-    TRY(auto ux, read_uvarint64());
-    auto value = static_cast<int64_t>(ux >> 1);
-    if ((ux & 1u) != 0) {
-      value = ~value;
-    }
-    return value;
-  }
-
-  auto read_string(size_t count) -> Result<std::string, std::string> {
-    TRY(auto slice, read_bytes(count));
-    return std::string{reinterpret_cast<char const*>(slice.data()),
-                       slice.size()};
-  }
-
-private:
-  std::span<std::byte const> bytes_;
-  size_t pos_ = 0;
-};
 
 auto read_snappy_uncompressed_length(std::span<std::byte const> compressed)
   -> Result<uint32_t, std::string> {

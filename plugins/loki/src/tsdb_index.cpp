@@ -8,8 +8,9 @@
 
 #include "tenzir/plugins/loki/tsdb_index.hpp"
 
+#include "tenzir/plugins/loki/detail/bytes.hpp"
+
 #include <tenzir/checked_math.hpp>
-#include <tenzir/detail/assert.hpp>
 #include <tenzir/detail/narrow.hpp>
 
 #include <fmt/format.h>
@@ -28,109 +29,7 @@ namespace {
 
 constexpr auto tsdb_header_len = size_t{5};
 constexpr auto tsdb_toc_len = size_t{76};
-constexpr auto tsdb_max_varint64_bytes = size_t{10};
 constexpr auto ingested_at_day_ms = int64_t{86'400'000};
-
-auto to_u8(std::byte b) noexcept -> uint8_t {
-  return std::to_integer<uint8_t>(b);
-}
-
-auto read_be32(std::span<std::byte const> bytes) noexcept -> uint32_t {
-  TENZIR_ASSERT(bytes.size() >= 4);
-  return (uint32_t{to_u8(bytes[0])} << 24) | (uint32_t{to_u8(bytes[1])} << 16)
-         | (uint32_t{to_u8(bytes[2])} << 8) | uint32_t{to_u8(bytes[3])};
-}
-
-auto read_be64(std::span<std::byte const> bytes) noexcept -> uint64_t {
-  TENZIR_ASSERT(bytes.size() >= 8);
-  return (uint64_t{read_be32(bytes)} << 32)
-         | uint64_t{read_be32(bytes.subspan(4))};
-}
-
-class TsdbCursor {
-public:
-  explicit TsdbCursor(std::span<std::byte const> bytes) : bytes_{bytes} {
-  }
-
-  auto remaining() const noexcept -> size_t {
-    return bytes_.size() - pos_;
-  }
-
-  auto empty() const noexcept -> bool {
-    return pos_ == bytes_.size();
-  }
-
-  auto rest() const noexcept -> std::span<std::byte const> {
-    return bytes_.subspan(pos_);
-  }
-
-  auto read_bytes(size_t count)
-    -> Result<std::span<std::byte const>, std::string> {
-    if (count > remaining()) {
-      return Err{fmt::format("TSDB buffer underflow reading {} bytes ({} "
-                             "remaining)",
-                             count, remaining())};
-    }
-    auto slice = bytes_.subspan(pos_, count);
-    pos_ += count;
-    return slice;
-  }
-
-  auto read_be32() -> Result<uint32_t, std::string> {
-    TRY(auto slice, read_bytes(4));
-    return loki::read_be32(slice);
-  }
-
-  auto read_be64() -> Result<uint64_t, std::string> {
-    TRY(auto slice, read_bytes(8));
-    return loki::read_be64(slice);
-  }
-
-  auto read_uvarint64() -> Result<uint64_t, std::string> {
-    auto value = uint64_t{0};
-    auto shift = unsigned{0};
-    for (auto i = size_t{0}; i < tsdb_max_varint64_bytes; ++i) {
-      if (pos_ >= bytes_.size()) {
-        return Err{std::string{"truncated TSDB unsigned varint"}};
-      }
-      auto byte = to_u8(bytes_[pos_++]);
-      if (i == tsdb_max_varint64_bytes - 1 and byte > 1) {
-        return Err{std::string{"TSDB unsigned varint overflows 64 bits"}};
-      }
-      if (byte < 0x80u) {
-        value |= uint64_t{byte} << shift;
-        return value;
-      }
-      value |= uint64_t{byte & 0x7fu} << shift;
-      shift += 7;
-    }
-    return Err{std::string{"TSDB unsigned varint exceeds 10 bytes"}};
-  }
-
-  auto read_varint64() -> Result<int64_t, std::string> {
-    TRY(auto ux, read_uvarint64());
-    auto value = static_cast<int64_t>(ux >> 1);
-    if ((ux & 1u) != 0) {
-      value = ~value;
-    }
-    return value;
-  }
-
-  auto read_uvarint_string() -> Result<std::string, std::string> {
-    TRY(auto len, read_uvarint64());
-    if (len > remaining()) {
-      return Err{fmt::format("TSDB string length {} exceeds remaining {} bytes",
-                             len, remaining())};
-    }
-    TRY(auto slice, read_bytes(detail::narrow<size_t>(len)));
-    return std::string{reinterpret_cast<char const*>(slice.data()),
-                       slice.size()};
-  }
-
-private:
-  std::span<std::byte const> bytes_;
-  size_t pos_ = 0;
-};
 
 auto read_be32_framed_section(std::span<std::byte const> data, uint64_t offset,
                               bool verify, std::string_view section_name)
@@ -168,7 +67,7 @@ auto read_uvarint_framed_section(std::span<std::byte const> data,
     return Err{fmt::format("TSDB {} offset {} out of bounds (file size {})",
                            section_name, offset, data.size())};
   }
-  auto cursor = TsdbCursor{data.subspan(detail::narrow<size_t>(offset))};
+  auto cursor = ByteCursor{data.subspan(detail::narrow<size_t>(offset))};
   TRY(auto len, cursor.read_uvarint64());
   if (cursor.remaining() < 4 or len > cursor.remaining() - 4) {
     return Err{fmt::format("TSDB {} length {} at offset {} exceeds file size "
@@ -239,7 +138,7 @@ struct ChunkPageMarker {
   int64_t max_time_ms = 0;
 };
 
-auto decode_page_marker(TsdbCursor& cursor)
+auto decode_page_marker(ByteCursor& cursor)
   -> Result<ChunkPageMarker, std::string> {
   auto marker = ChunkPageMarker{};
   TRY(marker.chunks_in_page, cursor.read_uvarint64());
@@ -259,7 +158,7 @@ auto decode_page_marker(TsdbCursor& cursor)
   return marker;
 }
 
-auto decode_chunk_meta(TsdbCursor& cursor, uint8_t version,
+auto decode_chunk_meta(ByteCursor& cursor, uint8_t version,
                        int64_t prev_max_time_ms,
                        Option<int64_t> forced_min_time_ms)
   -> Result<TsdbChunkRef, std::string> {
@@ -395,7 +294,7 @@ auto TsdbIndex::open(std::span<std::byte const> raw_bytes, bool verify,
                              toc_crc, actual_crc)};
     }
   }
-  auto toc_cursor = TsdbCursor{toc_body};
+  auto toc_cursor = ByteCursor{toc_body};
   TRY(index.toc_.symbols, toc_cursor.read_be64());
   TRY(index.toc_.series, toc_cursor.read_be64());
   TRY(index.toc_.label_indices, toc_cursor.read_be64());
@@ -410,7 +309,7 @@ auto TsdbIndex::open(std::span<std::byte const> raw_bytes, bool verify,
   index.toc_.checksum = toc_crc;
   TRY(auto sym_payload,
       read_be32_framed_section(bytes, index.toc_.symbols, verify, "symbols"));
-  auto sym_cursor = TsdbCursor{sym_payload};
+  auto sym_cursor = ByteCursor{sym_payload};
   TRY(auto sym_count, sym_cursor.read_be32());
   if (sym_count > sym_cursor.remaining()) {
     return Err{fmt::format("TSDB symbols section declares {} symbols in {} "
@@ -431,7 +330,7 @@ auto TsdbIndex::open(std::span<std::byte const> raw_bytes, bool verify,
   TRY(auto po_payload,
       read_be32_framed_section(bytes, index.toc_.postings_table, verify,
                                "postings offset table"));
-  auto po_cursor = TsdbCursor{po_payload};
+  auto po_cursor = ByteCursor{po_payload};
   TRY(auto po_count, po_cursor.read_be32());
   if (po_count > po_cursor.remaining() / 4) {
     return Err{fmt::format("TSDB postings offset table declares {} entries in "
@@ -470,7 +369,7 @@ auto TsdbIndex::read_posting_list(uint64_t offset, bool verify) const
   -> Result<std::vector<uint32_t>, std::string> {
   TRY(auto payload,
       read_be32_framed_section(data_, offset, verify, "postings list"));
-  auto cursor = TsdbCursor{payload};
+  auto cursor = ByteCursor{payload};
   TRY(auto count, cursor.read_be32());
   if (uint64_t{count} * 4 != cursor.remaining()) {
     return Err{fmt::format("TSDB postings list count {} does not match payload "
@@ -518,7 +417,7 @@ auto TsdbIndex::decode_series_at(uint32_t ref, Option<int64_t> min_time_ms,
   auto offset = uint64_t{ref} * 16u;
   TRY(auto payload,
       read_uvarint_framed_section(data_, offset, verify, "series"));
-  auto cursor = TsdbCursor{payload};
+  auto cursor = ByteCursor{payload};
   TRY(auto fingerprint, cursor.read_be64());
   TRY(auto label_count_u64, cursor.read_uvarint64());
   if (label_count_u64 > cursor.remaining() / 2) {
@@ -612,7 +511,7 @@ auto TsdbIndex::decode_series_at(uint32_t ref, Option<int64_t> min_time_ms,
   auto chunks_slice = cursor.rest();
   auto has_time_filter = min_time_ms.has_value() or max_time_ms.has_value();
   if (not has_time_filter or markers_slice.empty()) {
-    auto chunks_cursor = TsdbCursor{chunks_slice};
+    auto chunks_cursor = ByteCursor{chunks_slice};
     if (num_chunks > chunks_cursor.remaining() / 8) {
       return Err{fmt::format("TSDB v{} series declares {} chunks in {} "
                              "remaining bytes",
@@ -633,7 +532,7 @@ auto TsdbIndex::decode_series_at(uint32_t ref, Option<int64_t> min_time_ms,
     }
     return series;
   }
-  auto markers_cursor = TsdbCursor{markers_slice};
+  auto markers_cursor = ByteCursor{markers_slice};
   TRY(auto num_markers_u64, markers_cursor.read_uvarint64());
   // Each page marker needs at least 12 bytes.
   if (num_markers_u64 > markers_cursor.remaining() / 12) {
@@ -663,7 +562,7 @@ auto TsdbIndex::decode_series_at(uint32_t ref, Option<int64_t> min_time_ms,
                              page.offset, chunks_slice.size())};
     }
     auto page_cursor
-      = TsdbCursor{chunks_slice.subspan(detail::narrow<size_t>(page.offset))};
+      = ByteCursor{chunks_slice.subspan(detail::narrow<size_t>(page.offset))};
     auto prev_max_t = int64_t{0};
     for (auto i = uint64_t{0}; i < page.chunks_in_page; ++i) {
       auto forced_min = i == 0 ? Option<int64_t>{page.min_time_ms} : None{};

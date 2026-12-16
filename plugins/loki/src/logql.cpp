@@ -399,11 +399,11 @@ auto LabelMatcher::matches(std::string_view label_value) const -> bool {
     case MatchOp::neq:
       return label_value != value;
     case MatchOp::regex_eq:
-      TENZIR_ASSERT(regex != nullptr);
-      return re2::RE2::FullMatch(label_value, *regex);
+      TENZIR_ASSERT(regex);
+      return re2::RE2::FullMatch(label_value, **regex);
     case MatchOp::regex_neq:
-      TENZIR_ASSERT(regex != nullptr);
-      return not re2::RE2::FullMatch(label_value, *regex);
+      TENZIR_ASSERT(regex);
+      return not re2::RE2::FullMatch(label_value, **regex);
   }
   TENZIR_UNREACHABLE();
 }
@@ -415,11 +415,11 @@ auto LineFilter::matches(std::string_view line) const -> bool {
     case LineFilterOp::not_contains:
       return line.find(pattern) == std::string_view::npos;
     case LineFilterOp::regex_eq:
-      TENZIR_ASSERT(regex != nullptr);
-      return re2::RE2::PartialMatch(line, *regex);
+      TENZIR_ASSERT(regex);
+      return re2::RE2::PartialMatch(line, **regex);
     case LineFilterOp::regex_neq:
-      TENZIR_ASSERT(regex != nullptr);
-      return not re2::RE2::PartialMatch(line, *regex);
+      TENZIR_ASSERT(regex);
+      return not re2::RE2::PartialMatch(line, **regex);
   }
   TENZIR_UNREACHABLE();
 }
@@ -430,13 +430,13 @@ auto make_matcher(std::string name, MatchOp op, std::string value)
     .name = std::move(name),
     .op = op,
     .value = std::move(value),
-    .regex = nullptr,
+    .regex = None{},
   };
   if (op == MatchOp::regex_eq or op == MatchOp::regex_neq) {
     auto opts = re2::RE2::Options{};
     opts.set_log_errors(false);
     opts.set_dot_nl(true);
-    auto compiled = std::make_shared<re2::RE2>(matcher.value, opts);
+    auto compiled = Arc<re2::RE2 const>{std::in_place, matcher.value, opts};
     if (not compiled->ok()) {
       return Err{fmt::format("invalid regex `{}` for label `{}`: {}",
                              matcher.value, matcher.name, compiled->error())};
@@ -451,7 +451,7 @@ auto make_line_filter(LineFilterOp op, std::string pattern)
   auto filter = LineFilter{
     .op = op,
     .pattern = std::move(pattern),
-    .regex = nullptr,
+    .regex = None{},
   };
   if (op == LineFilterOp::regex_eq or op == LineFilterOp::regex_neq) {
     auto opts = re2::RE2::Options{};
@@ -459,7 +459,7 @@ auto make_line_filter(LineFilterOp op, std::string pattern)
     // Upstream Loki compiles line filter regexes with Go `syntax.Perl` where
     // `.` does not match `\n` (unlike label matchers which set `DotNL = true`).
     opts.set_dot_nl(false);
-    auto compiled = std::make_shared<re2::RE2>(filter.pattern, opts);
+    auto compiled = Arc<re2::RE2 const>{std::in_place, filter.pattern, opts};
     if (not compiled->ok()) {
       return Err{fmt::format("invalid line filter regex `{}`: {}",
                              filter.pattern, compiled->error())};

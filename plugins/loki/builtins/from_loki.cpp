@@ -6,6 +6,8 @@
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+#include "tenzir/plugins/loki/detail/common.hpp"
+#include "tenzir/plugins/loki/push.hpp"
 #include "tenzir/plugins/loki/query.hpp"
 
 #include <tenzir/arc.hpp>
@@ -39,7 +41,6 @@
 #include <fmt/format.h>
 #include <folly/CancellationToken.h>
 #include <folly/coro/WithCancellation.h>
-#include <loki/push.hpp>
 #include <proxygen/lib/http/HTTPMethod.h>
 
 #include <algorithm>
@@ -79,56 +80,6 @@ auto now_ns() -> int64_t {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(
            std::chrono::system_clock::now().time_since_epoch())
     .count();
-}
-
-/// Validates and extracts a `tenant=` argument (`string` or `list<string>`).
-auto parse_tenant_arg(data const& value, location source,
-                      diagnostic_handler& dh)
-  -> failure_or<std::vector<std::string>> {
-  auto out = std::vector<std::string>{};
-  auto check_tenant = [&](std::string const& tenant) -> failure_or<void> {
-    if (not is_valid_tenant_id(tenant)) {
-      diagnostic::error("invalid `tenant` value `{}`", tenant)
-        .primary(source)
-        .hint("tenant IDs must be 1–150 bytes of `[a-zA-Z0-9!\\-_.*'()]` and "
-              "must not be `.` or `..`")
-        .emit(dh);
-      return failure::promise();
-    }
-    return {};
-  };
-  if (auto const* s = try_as<std::string>(value)) {
-    TRY(check_tenant(*s));
-    out.push_back(*s);
-    return out;
-  }
-  if (auto const* lst = try_as<list>(value)) {
-    for (auto const& item : *lst) {
-      auto const* s = try_as<std::string>(item);
-      if (not s) {
-        diagnostic::error("`tenant` list elements must be strings")
-          .primary(source)
-          .emit(dh);
-        return failure::promise();
-      }
-      TRY(check_tenant(*s));
-      if (not std::ranges::contains(out, *s)) {
-        out.push_back(*s);
-      }
-    }
-    if (out.empty()) {
-      diagnostic::error("`tenant` list must not be empty")
-        .primary(source)
-        .emit(dh);
-      return failure::promise();
-    }
-    return out;
-  }
-  auto inferred = type::infer(value);
-  diagnostic::error("expected `string` or `list<string>` for `tenant`")
-    .primary(source, "got `{}`", inferred ? inferred->kind() : type_kind{})
-    .emit(dh);
-  return failure::promise();
 }
 
 /// Returns true if `headers=` may set `X-Scope-OrgID` at runtime.
@@ -225,15 +176,6 @@ auto make_planner(FromLokiArgs const& args)
   };
 }
 
-/// Top-level fields selected for stream output (`tenzir.loki`).
-struct StreamFieldSelection {
-  bool timestamp = true;
-  bool labels = true;
-  bool line = true;
-  bool structured_metadata = true;
-  bool tenant = true;
-};
-
 /// Top-level fields selected for metric output (`tenzir.loki.metric`).
 struct MetricFieldSelection {
   bool timestamp = true;
@@ -243,12 +185,12 @@ struct MetricFieldSelection {
 };
 
 auto compute_stream_fields(Option<ir::OptimizeProjection> const& projection)
-  -> StreamFieldSelection {
+  -> LokiCoreFields {
   auto cols = pushdown::read_projection(projection, {});
   if (not cols) {
-    return StreamFieldSelection{};
+    return LokiCoreFields{};
   }
-  auto sel = StreamFieldSelection{
+  auto sel = LokiCoreFields{
     .timestamp = false,
     .labels = false,
     .line = false,
@@ -256,17 +198,7 @@ auto compute_stream_fields(Option<ir::OptimizeProjection> const& projection)
     .tenant = false,
   };
   for (auto const& name : *cols) {
-    if (name == "timestamp") {
-      sel.timestamp = true;
-    } else if (name == "labels") {
-      sel.labels = true;
-    } else if (name == "line") {
-      sel.line = true;
-    } else if (name == "structured_metadata") {
-      sel.structured_metadata = true;
-    } else if (name == "tenant") {
-      sel.tenant = true;
-    }
+    std::ignore = apply_loki_core_projection(sel, name);
   }
   return sel;
 }
@@ -340,7 +272,7 @@ auto write_merged_labels(nova::FieldBuilder builder,
 }
 
 auto build_stream_events(std::span<QueryStreamRow const> rows,
-                         StreamFieldSelection const& fields) -> nova::Events {
+                         LokiCoreFields const& fields) -> nova::Events {
   auto builder = nova::ArrayBuilder<nova::Record>{};
   for (auto const& row : rows) {
     auto rec = builder.record();
@@ -355,30 +287,18 @@ auto build_stream_events(std::span<QueryStreamRow const> rows,
       rec.field("line").data(std::string_view{row.line});
     }
     if (fields.structured_metadata) {
-      if (row.structured_metadata.empty()) {
-        rec.field("structured_metadata").null();
-      } else {
-        auto sm_rec = rec.field("structured_metadata").record();
-        for (auto const& pair : row.structured_metadata) {
-          sm_rec.field(pair.name).data(std::string_view{pair.value});
-        }
-      }
+      append_structured_metadata(rec.field("structured_metadata"),
+                                 row.structured_metadata);
     }
     if (fields.tenant) {
-      if (row.stream->tenant) {
-        rec.field("tenant").data(std::string_view{*row.stream->tenant});
-      } else {
-        rec.field("tenant").null();
-      }
+      append_optional_string(
+        rec.field("tenant"),
+        row.stream->tenant.transform([](std::string const& s) {
+          return std::string_view{s};
+        }));
     }
   }
-  auto const length = builder.length();
-  auto data = std::move(builder).finish();
-  return nova::Events{
-    std::move(data),
-    nova::storage::BitMap{length, true},
-    nova::Events::Meta::make_empty(length, "tenzir.loki"),
-  };
+  return finish_loki_events(builder, loki_logs_schema);
 }
 
 auto build_metric_events(std::span<QueryMetricRow const> rows,
@@ -390,29 +310,20 @@ auto build_metric_events(std::span<QueryMetricRow const> rows,
       rec.field("timestamp").data(time{duration{row.timestamp_ns}});
     }
     if (fields.labels) {
-      auto labels_rec = rec.field("labels").record();
-      for (auto const& label : row.metric->labels) {
-        labels_rec.field(label.name).data(std::string_view{label.value});
-      }
+      append_label_record(rec.field("labels"), row.metric->labels);
     }
     if (fields.value) {
       rec.field("value").data(row.value);
     }
     if (fields.tenant) {
-      if (row.metric->tenant) {
-        rec.field("tenant").data(std::string_view{*row.metric->tenant});
-      } else {
-        rec.field("tenant").null();
-      }
+      append_optional_string(
+        rec.field("tenant"),
+        row.metric->tenant.transform([](std::string const& s) {
+          return std::string_view{s};
+        }));
     }
   }
-  auto const length = builder.length();
-  auto data = std::move(builder).finish();
-  return nova::Events{
-    std::move(data),
-    nova::storage::BitMap{length, true},
-    nova::Events::Meta::make_empty(length, "tenzir.loki.metric"),
-  };
+  return finish_loki_events(builder, "tenzir.loki.metric");
 }
 
 /// Evaluates `headers=` at startup without emitting source-line excerpts that
@@ -722,7 +633,7 @@ struct QueryTaskConfig {
   Option<int64_t> time_ns;
   Option<uint64_t> total_limit;
   TenantAttribution tenant_attribution;
-  StreamFieldSelection stream_fields;
+  LokiCoreFields stream_fields;
   MetricFieldSelection metric_fields;
 };
 
@@ -739,9 +650,8 @@ auto decode_http_payload(HttpFetchResult fetched,
 }
 
 auto enqueue_stream_chunks(std::span<QueryStreamRow const> rows,
-                           StreamFieldSelection const& fields,
-                           uint64_t body_bytes, MessageQueue& queue)
-  -> Task<void> {
+                           LokiCoreFields const& fields, uint64_t body_bytes,
+                           MessageQueue& queue) -> Task<void> {
   if (rows.empty()) {
     if (body_bytes > 0) {
       co_await queue.enqueue(BytesMessage{.bytes = body_bytes});

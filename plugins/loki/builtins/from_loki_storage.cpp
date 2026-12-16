@@ -6,20 +6,23 @@
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-#include "loki/push.hpp"
 #include "tenzir/plugins/loki/chunk.hpp"
 #include "tenzir/plugins/loki/dedup.hpp"
 #include "tenzir/plugins/loki/delete_requests.hpp"
+#include "tenzir/plugins/loki/detail/common.hpp"
 #include "tenzir/plugins/loki/filter.hpp"
 #include "tenzir/plugins/loki/logql.hpp"
+#include "tenzir/plugins/loki/push.hpp"
 #include "tenzir/plugins/loki/storage.hpp"
 #include "tenzir/plugins/loki/tsdb_index.hpp"
 
 #include <tenzir/any.hpp>
+#include <tenzir/arc.hpp>
 #include <tenzir/async.hpp>
 #include <tenzir/async/blocking_executor.hpp>
 #include <tenzir/async/bounded_queue.hpp>
 #include <tenzir/async/scope.hpp>
+#include <tenzir/atomic.hpp>
 #include <tenzir/aws_iam.hpp>
 #include <tenzir/azure_auth.hpp>
 #include <tenzir/checked_math.hpp>
@@ -29,6 +32,7 @@
 #include <tenzir/detail/assert.hpp>
 #include <tenzir/detail/narrow.hpp>
 #include <tenzir/detail/scope_guard.hpp>
+#include <tenzir/detail/string.hpp>
 #include <tenzir/diagnostics.hpp>
 #include <tenzir/nova/array_builder.hpp>
 #include <tenzir/nova/eval.hpp>
@@ -40,6 +44,7 @@
 #include <tenzir/pushdown/read.hpp>
 #include <tenzir/si_literals.hpp>
 #include <tenzir/startup_argument.hpp>
+#include <tenzir/storage_uri.hpp>
 #include <tenzir/time.hpp>
 #include <tenzir/variant.hpp>
 
@@ -48,13 +53,11 @@
 #include <folly/coro/CurrentExecutor.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
 #include <limits>
 #include <map>
-#include <memory>
 #include <set>
 #include <string>
 #include <string_view>
@@ -68,7 +71,6 @@ namespace tenzir::plugins::loki {
 
 namespace {
 
-constexpr auto schema_logs = std::string_view{"tenzir.loki"};
 constexpr auto schema_delete_requests
   = std::string_view{"tenzir.loki.delete_request"};
 constexpr auto schema_inventory = std::string_view{"tenzir.loki.inventory"};
@@ -136,51 +138,13 @@ auto explicit_inclusive_end_ns(Option<int64_t> explicit_end_ns) noexcept
   return {*explicit_end_ns - 1, false};
 }
 
-auto parse_tenant_arg(data const& value, location source,
-                      diagnostic_handler& dh)
-  -> failure_or<std::unordered_set<std::string>> {
-  auto out = std::unordered_set<std::string>{};
-  auto check_tenant = [&](std::string const& tenant) -> failure_or<void> {
-    if (not is_valid_tenant_id(tenant)) {
-      diagnostic::error("invalid `tenant` value `{}`", tenant)
-        .primary(source)
-        .hint("tenant IDs must be 1–150 bytes of `[a-zA-Z0-9!\\-_.*'()]` and "
-              "must not be `.` or `..`")
-        .emit(dh);
-      return failure::promise();
-    }
-    return {};
-  };
-  if (auto const* s = try_as<std::string>(value)) {
-    TRY(check_tenant(*s));
-    out.insert(*s);
-    return out;
+auto is_http_or_https_url(std::string_view url) -> bool {
+  auto sep = url.find("://");
+  if (sep == std::string_view::npos) {
+    return false;
   }
-  if (auto const* lst = try_as<list>(value)) {
-    for (auto const& item : *lst) {
-      auto const* s = try_as<std::string>(item);
-      if (not s) {
-        diagnostic::error("`tenant` list elements must be strings")
-          .primary(source)
-          .emit(dh);
-        return failure::promise();
-      }
-      TRY(check_tenant(*s));
-      out.insert(*s);
-    }
-    if (out.empty()) {
-      diagnostic::error("`tenant` list must not be empty")
-        .primary(source)
-        .emit(dh);
-      return failure::promise();
-    }
-    return out;
-  }
-  auto inferred = type::infer(value);
-  diagnostic::error("expected `string` or `list<string>` for `tenant`")
-    .primary(source, "got `{}`", inferred ? inferred->kind() : type_kind{})
-    .emit(dh);
-  return failure::promise();
+  auto scheme = detail::ascii_tolower(url.substr(0, sep));
+  return scheme == "http" or scheme == "https";
 }
 
 struct FromLokiStorageArgs {
@@ -204,12 +168,7 @@ struct FromLokiStorageArgs {
 };
 
 /// Top-level fields needed in `mode="logs"`, derived from projection + filters.
-struct LogFieldSelection {
-  bool timestamp = true;
-  bool labels = true;
-  bool line = true;
-  bool structured_metadata = true;
-  bool tenant = true;
+struct LogFieldSelection : LokiCoreFields {
   bool chunk = true;
   bool deleted_by = true;
 };
@@ -222,26 +181,21 @@ auto compute_log_fields(Option<ir::OptimizeProjection> const& projection,
     return LogFieldSelection{};
   }
   auto sel = LogFieldSelection{
-    .timestamp = false,
-    .labels = false,
-    .line = false,
-    .structured_metadata = false,
-    .tenant = false,
-    .chunk = false,
-    .deleted_by = false,
+    LokiCoreFields{
+      .timestamp = false,
+      .labels = false,
+      .line = false,
+      .structured_metadata = false,
+      .tenant = false,
+    },
+    false,
+    false,
   };
   for (auto const& name : *cols) {
-    if (name == "timestamp") {
-      sel.timestamp = true;
-    } else if (name == "labels") {
-      sel.labels = true;
-    } else if (name == "line") {
-      sel.line = true;
-    } else if (name == "structured_metadata") {
-      sel.structured_metadata = true;
-    } else if (name == "tenant") {
-      sel.tenant = true;
-    } else if (name == "chunk") {
+    if (apply_loki_core_projection(sel, name)) {
+      continue;
+    }
+    if (name == "chunk") {
       sel.chunk = true;
     } else if (name == "deleted_by") {
       sel.deleted_by = true;
@@ -293,11 +247,11 @@ struct RuntimeState {
 
   MessageQueue queue;
   folly::CancellationSource cancel_source;
-  std::atomic<uint64_t> remaining_limit{std::numeric_limits<uint64_t>::max()};
+  Atomic<uint64_t> remaining_limit{std::numeric_limits<uint64_t>::max()};
 };
 
 struct ReaderConfig {
-  std::shared_ptr<ArchiveStorage> storage;
+  Arc<ArchiveStorage const> storage;
   ReadMode mode = ReadMode::logs;
   DeletesMode deletes = DeletesMode::apply;
   bool deduplicate = true;
@@ -344,23 +298,14 @@ auto append_log_row(nova::ArrayBuilder<nova::Record>& builder,
     row.field("timestamp").data(entry.timestamp());
   }
   if (fields.labels) {
-    auto labels_rec = row.field("labels").record();
-    for (auto const& label : header.labels) {
-      labels_rec.field(label.name).data(std::string_view{label.value});
-    }
+    append_label_record(row.field("labels"), header.labels);
   }
   if (fields.line) {
     row.field("line").data(std::string_view{entry.line});
   }
   if (fields.structured_metadata) {
-    if (entry.structured_metadata.empty()) {
-      row.field("structured_metadata").null();
-    } else {
-      auto sm_rec = row.field("structured_metadata").record();
-      for (auto const& label : entry.structured_metadata) {
-        sm_rec.field(label.name).data(std::string_view{label.value});
-      }
-    }
+    append_structured_metadata(row.field("structured_metadata"),
+                               entry.structured_metadata);
   }
   if (fields.tenant) {
     row.field("tenant").data(std::string_view{header.tenant});
@@ -414,16 +359,7 @@ auto append_log_row(nova::ArrayBuilder<nova::Record>& builder,
   }
 }
 
-auto finish_batch(nova::ArrayBuilder<nova::Record>& builder,
-                  std::string_view schema) -> nova::Events {
-  auto data = builder.finish();
-  auto length = data.length();
-  builder = nova::ArrayBuilder<nova::Record>{};
-  return nova::Events{std::move(data), nova::storage::BitMap{length, true},
-                      nova::Events::Meta::make_empty(length, schema)};
-}
-
-auto enqueue_msg(std::shared_ptr<RuntimeState> const& runtime, Message msg,
+auto enqueue_msg(Arc<RuntimeState>& runtime, Message msg,
                  folly::CancellationToken token) -> Task<bool> {
   auto res = co_await folly::coro::co_awaitTry(folly::coro::co_withCancellation(
     token, runtime->queue.enqueue(std::move(msg))));
@@ -441,10 +377,9 @@ struct ChunkFetchOutcome {
 
 /// Standalone value-taking coroutine worker spawned inside `async_scope`.
 /// Never captures local stack references across suspension points.
-auto fetch_and_decode_chunk(std::shared_ptr<ArchiveStorage> storage,
-                            ChunkTask task, DecodeOptions opts,
-                            bool use_key_lookup, bool ordered_by_from,
-                            int64_t safe_watermark_ns,
+auto fetch_and_decode_chunk(Arc<ArchiveStorage const> storage, ChunkTask task,
+                            DecodeOptions opts, bool use_key_lookup,
+                            bool ordered_by_from, int64_t safe_watermark_ns,
                             folly::CancellationToken token)
   -> Task<ChunkFetchOutcome> {
   if (task.parsed_key) {
@@ -527,7 +462,7 @@ auto fetch_and_decode_chunk(std::shared_ptr<ArchiveStorage> storage,
 
 auto load_delete_requests(ReaderConfig const& cfg,
                           ArchiveDiscovery const& discovery,
-                          std::shared_ptr<RuntimeState> const& runtime,
+                          Arc<RuntimeState>& runtime,
                           folly::CancellationToken token, uint64_t& bytes_read,
                           bool fail_closed, bool emit_warnings)
   -> Task<Option<std::vector<DeleteRequest>>> {
@@ -596,7 +531,7 @@ auto load_delete_requests(ReaderConfig const& cfg,
 
 auto run_delete_requests_mode(ReaderConfig const& cfg,
                               ArchiveDiscovery const& discovery,
-                              std::shared_ptr<RuntimeState> const& runtime,
+                              Arc<RuntimeState>& runtime,
                               folly::CancellationToken token) -> Task<void> {
   auto bytes_read = uint64_t{0};
   auto maybe_requests
@@ -660,7 +595,7 @@ auto run_delete_requests_mode(ReaderConfig const& cfg,
     if (static_cast<size_t>(builder.length()) >= batch_size) {
       auto const bytes = std::exchange(bytes_read, 0);
       auto msg = BatchMessage{
-        .events = finish_batch(builder, schema_delete_requests),
+        .events = finish_loki_events(builder, schema_delete_requests),
         .bytes = bytes,
         .data_bytes = bytes,
       };
@@ -670,14 +605,14 @@ auto run_delete_requests_mode(ReaderConfig const& cfg,
     }
   }
   if (builder.length() > 0) {
-    co_await enqueue_msg(runtime,
-                         BatchMessage{
-                           .events
-                           = finish_batch(builder, schema_delete_requests),
-                           .bytes = bytes_read,
-                           .data_bytes = bytes_read,
-                         },
-                         token);
+    co_await enqueue_msg(
+      runtime,
+      BatchMessage{
+        .events = finish_loki_events(builder, schema_delete_requests),
+        .bytes = bytes_read,
+        .data_bytes = bytes_read,
+      },
+      token);
   } else if (bytes_read > 0) {
     co_await enqueue_msg(
       runtime, BytesMessage{.bytes = bytes_read, .data_bytes = bytes_read},
@@ -687,7 +622,7 @@ auto run_delete_requests_mode(ReaderConfig const& cfg,
 
 auto run_inventory_mode(ReaderConfig const& cfg,
                         ArchiveDiscovery const& discovery,
-                        std::shared_ptr<RuntimeState> const& runtime,
+                        Arc<RuntimeState>& runtime,
                         folly::CancellationToken token) -> Task<void> {
   auto bytes_read = uint64_t{0};
   auto [inc_end_ns, empty_end] = explicit_inclusive_end_ns(cfg.explicit_end_ns);
@@ -907,14 +842,14 @@ auto run_inventory_mode(ReaderConfig const& cfg,
     row.field("delete_requests").data(dr_count);
     if (static_cast<size_t>(builder.length()) >= batch_size) {
       auto const bytes = std::exchange(bytes_read, 0);
-      if (not co_await enqueue_msg(runtime,
-                                   BatchMessage{
-                                     .events
-                                     = finish_batch(builder, schema_inventory),
-                                     .bytes = bytes,
-                                     .data_bytes = bytes,
-                                   },
-                                   token)) {
+      if (not co_await enqueue_msg(
+            runtime,
+            BatchMessage{
+              .events = finish_loki_events(builder, schema_inventory),
+              .bytes = bytes,
+              .data_bytes = bytes,
+            },
+            token)) {
         co_return;
       }
     }
@@ -922,7 +857,8 @@ auto run_inventory_mode(ReaderConfig const& cfg,
   if (builder.length() > 0) {
     co_await enqueue_msg(runtime,
                          BatchMessage{
-                           .events = finish_batch(builder, schema_inventory),
+                           .events
+                           = finish_loki_events(builder, schema_inventory),
                            .bytes = bytes_read,
                            .data_bytes = bytes_read,
                          },
@@ -962,284 +898,341 @@ auto build_effective_constraints(ReaderConfig const& cfg)
   return eff;
 }
 
-/// Processes a batch of `ChunkTask`s (either one TSDB period or indexless chunk
-/// list) with bounded concurrency, stream-order draining, deduplication, and
-/// delete-request evaluation.
-///
-/// `future_watermark_ns`:
-/// - `None` when no subsequent periods can yield chunks for any stream in this
-///   batch (single or final period, or indexless with all keys parsed):
-///   switching streams retires the previous stream completely.
-/// - `Option<int64_t>{W}` when later periods may revisit streams with
-///   timestamps `>= W`: per-stream watermarks are clamped to `<= W`, and
-///   switching streams retires only entries `< W`.
-auto process_chunk_tasks(
-  ReaderConfig const& cfg, PushdownConstraints const& constraints,
-  std::vector<ChunkTask>& tasks, bool use_key_lookup, bool ordered_chunks,
-  Option<int64_t> future_watermark_ns,
-  std::vector<DeleteRequest> const& delete_requests, StreamDeduplicator& dedup,
-  nova::ArrayBuilder<nova::Record>& builder, uint64_t& pending_bytes,
-  uint64_t& pending_data_bytes, uint64_t& emitted_rows,
-  std::shared_ptr<RuntimeState> const& runtime, folly::CancellationToken token)
-  -> Task<bool> {
-  if (tasks.empty()) {
-    co_return true;
+/// Coordinates bounded-concurrency chunk fetching, stream-order draining,
+/// deduplication, delete-request evaluation, and event batch flushing for
+/// `mode="logs"`.
+class LogReader {
+public:
+  LogReader(ReaderConfig const& cfg, PushdownConstraints const& constraints,
+            std::vector<DeleteRequest> delete_requests,
+            Arc<RuntimeState> runtime, folly::CancellationToken token,
+            uint64_t initial_plan_bytes)
+    : cfg_{cfg},
+      constraints_{constraints},
+      delete_requests_{std::move(delete_requests)},
+      runtime_{std::move(runtime)},
+      token_{std::move(token)},
+      pending_bytes_{initial_plan_bytes} {
   }
-  std::ranges::sort(tasks, [](ChunkTask const& a, ChunkTask const& b) {
-    auto key_of = [](ChunkTask const& t) {
-      if (t.parsed_key) {
-        return std::tuple{true,
-                          t.parsed_key->tenant,
-                          t.parsed_key->fingerprint,
-                          t.parsed_key->from_ms,
-                          t.parsed_key->through_ms,
-                          t.parsed_key->checksum,
-                          t.path};
+
+  auto add_plan_bytes(uint64_t bytes) noexcept -> void {
+    pending_bytes_ += bytes;
+  }
+
+  /// Processes a batch of `ChunkTask`s (either one TSDB period or indexless
+  /// chunk list) with bounded concurrency and stream-order draining.
+  ///
+  /// `future_watermark_ns`:
+  /// - `None` when no subsequent periods can yield chunks for any stream in
+  ///   this batch (single or final period, or indexless with all keys parsed):
+  ///   switching streams retires the previous stream completely.
+  /// - `Option<int64_t>{W}` when later periods may revisit streams with
+  ///   timestamps `>= W`: per-stream watermarks are clamped to `<= W`, and
+  ///   switching streams retires only entries `< W`.
+  auto process_chunks(std::vector<ChunkTask>& tasks, bool use_key_lookup,
+                      bool ordered_chunks, Option<int64_t> future_watermark_ns)
+    -> Task<bool> {
+    if (tasks.empty()) {
+      co_return true;
+    }
+    std::ranges::sort(tasks, [](ChunkTask const& a, ChunkTask const& b) {
+      auto key_of = [](ChunkTask const& t) {
+        if (t.parsed_key) {
+          return std::tuple{true,
+                            t.parsed_key->tenant,
+                            t.parsed_key->fingerprint,
+                            t.parsed_key->from_ms,
+                            t.parsed_key->through_ms,
+                            t.parsed_key->checksum,
+                            t.path};
+        }
+        return std::tuple{false,      std::string{}, uint64_t{0}, int64_t{0},
+                          int64_t{0}, uint32_t{0},   t.path};
+      };
+      return key_of(a) < key_of(b);
+    });
+    // Compute safe suffix-minimum `from_ns` per stream for ordered chunks,
+    // clamped against `future_watermark_ns` when subsequent periods exist.
+    auto watermarks = std::vector<int64_t>(
+      tasks.size(), std::numeric_limits<int64_t>::lowest());
+    if (ordered_chunks) {
+      for (auto i = tasks.size(); i > 0; --i) {
+        auto idx = i - 1;
+        if (not tasks[idx].parsed_key) {
+          continue;
+        }
+        auto from_t = ms_to_time(tasks[idx].parsed_key->from_ms);
+        auto from_ns = from_t ? from_t->time_since_epoch().count()
+                              : std::numeric_limits<int64_t>::lowest();
+        auto wm = from_ns;
+        if (idx + 1 < tasks.size() and tasks[idx + 1].parsed_key
+            and tasks[idx + 1].parsed_key->tenant
+                  == tasks[idx].parsed_key->tenant
+            and tasks[idx + 1].parsed_key->fingerprint
+                  == tasks[idx].parsed_key->fingerprint) {
+          wm = std::min(wm, watermarks[idx + 1]);
+        }
+        if (future_watermark_ns) {
+          wm = std::min(wm, *future_watermark_ns);
+        }
+        watermarks[idx] = wm;
       }
-      return std::tuple{false,      std::string{}, uint64_t{0}, int64_t{0},
-                        int64_t{0}, uint32_t{0},   t.path};
+    }
+    // Use single-chunk lookahead for small absorbed `head` limits so we avoid
+    // fetching extra chunks when the first chunk already satisfies the limit.
+    auto const max_in_flight
+      = (cfg_.limit and *cfg_.limit <= 64) ? size_t{1} : max_concurrent_chunks;
+    auto decode_opts = DecodeOptions{
+      .verify = cfg_.verify_checksums,
+      .min_time_ns = constraints_.min_time_ns,
+      .max_time_ns = constraints_.max_time_ns,
     };
-    return key_of(a) < key_of(b);
-  });
-  // Compute safe suffix-minimum `from_ns` per stream for ordered chunks,
-  // clamped against `future_watermark_ns` when subsequent periods exist.
-  auto watermarks = std::vector<int64_t>(
-    tasks.size(), std::numeric_limits<int64_t>::lowest());
-  if (ordered_chunks) {
-    for (auto i = tasks.size(); i > 0; --i) {
-      auto idx = i - 1;
-      if (not tasks[idx].parsed_key) {
-        continue;
+    auto ok = true;
+    co_await async_scope([&](AsyncScope& scope) -> Task<void> {
+      auto in_flight = std::deque<AsyncHandle<ChunkFetchOutcome>>{};
+      auto next_idx = size_t{0};
+      auto fill_window = [&]() {
+        while (in_flight.size() < max_in_flight and next_idx < tasks.size()
+               and not token_.isCancellationRequested()) {
+          auto idx = next_idx++;
+          auto ordered = ordered_chunks and tasks[idx].parsed_key.has_value();
+          in_flight.push_back(scope.spawn(fetch_and_decode_chunk(
+            cfg_.storage, tasks[idx], decode_opts, use_key_lookup, ordered,
+            watermarks[idx], token_)));
+        }
+      };
+      fill_window();
+      while (not in_flight.empty() and not token_.isCancellationRequested()) {
+        auto handle = std::move(in_flight.front());
+        in_flight.pop_front();
+        auto joined = co_await handle.try_join();
+        if (not joined) {
+          ok = false;
+          co_return;
+        }
+        if (not co_await drain_chunk(*joined, future_watermark_ns)) {
+          ok = false;
+          co_return;
+        }
+        fill_window();
       }
-      auto from_t = ms_to_time(tasks[idx].parsed_key->from_ms);
-      auto from_ns = from_t ? from_t->time_since_epoch().count()
-                            : std::numeric_limits<int64_t>::lowest();
-      auto wm = from_ns;
-      if (idx + 1 < tasks.size() and tasks[idx + 1].parsed_key
-          and tasks[idx + 1].parsed_key->tenant == tasks[idx].parsed_key->tenant
-          and tasks[idx + 1].parsed_key->fingerprint
-                == tasks[idx].parsed_key->fingerprint) {
-        wm = std::min(wm, watermarks[idx + 1]);
-      }
-      if (future_watermark_ns) {
-        wm = std::min(wm, *future_watermark_ns);
-      }
-      watermarks[idx] = wm;
+    });
+    co_return ok;
+  }
+
+  /// Retires deduplication entries strictly older than `future_min_ns` and
+  /// resets the active-stream cursor across period boundaries without clearing
+  /// retained entries for streams that may reappear later.
+  auto retire_period(Option<int64_t> future_min_ns) -> void {
+    if (future_min_ns
+        and *future_min_ns > std::numeric_limits<int64_t>::lowest()) {
+      dedup_.evict_before(*future_min_ns);
+    }
+    dedup_.end_period();
+  }
+
+  /// Flushes any remaining buffered events or trailing plan-byte accounting.
+  auto finish() -> Task<void> {
+    if (token_.isCancellationRequested()) {
+      co_return;
+    }
+    if (builder_.length() > 0) {
+      co_await enqueue_msg(
+        runtime_,
+        BatchMessage{
+          .events = finish_loki_events(builder_, loki_logs_schema),
+          .bytes = std::exchange(pending_bytes_, 0),
+          .data_bytes = std::exchange(pending_data_bytes_, 0),
+        },
+        token_);
+    } else if (pending_bytes_ > 0) {
+      co_await enqueue_msg(runtime_,
+                           BytesMessage{
+                             .bytes = std::exchange(pending_bytes_, 0),
+                             .data_bytes
+                             = std::exchange(pending_data_bytes_, 0),
+                           },
+                           token_);
     }
   }
-  auto const batch_size = defaults::import::nova_parser_batch_size;
-  // Use single-chunk lookahead for small absorbed `head` limits so we avoid
-  // fetching extra chunks when the first chunk already satisfies the limit.
-  auto const max_in_flight
-    = (cfg.limit and *cfg.limit <= 64) ? size_t{1} : max_concurrent_chunks;
-  auto current_batch_limit = [&]() -> size_t {
-    if (not cfg.limit) {
+
+private:
+  auto current_batch_limit() const -> size_t {
+    auto const batch_size = defaults::import::nova_parser_batch_size;
+    if (not cfg_.limit) {
       return batch_size;
     }
-    auto rem = runtime->remaining_limit.load(std::memory_order_relaxed);
+    auto rem = runtime_->remaining_limit.load(std::memory_order_relaxed);
     return std::min<size_t>(batch_size,
                             static_cast<size_t>(std::max<uint64_t>(1, rem)));
-  };
-  auto flush_builder = [&]() -> Task<bool> {
-    if (builder.length() == 0) {
+  }
+
+  auto flush_batch() -> Task<bool> {
+    if (builder_.length() == 0) {
       co_return true;
     }
     auto msg = BatchMessage{
-      .events = finish_batch(builder, schema_logs),
-      .bytes = std::exchange(pending_bytes, 0),
-      .data_bytes = std::exchange(pending_data_bytes, 0),
+      .events = finish_loki_events(builder_, loki_logs_schema),
+      .bytes = std::exchange(pending_bytes_, 0),
+      .data_bytes = std::exchange(pending_data_bytes_, 0),
     };
-    if (not co_await enqueue_msg(runtime, std::move(msg), token)) {
+    if (not co_await enqueue_msg(runtime_, std::move(msg), token_)) {
       co_return false;
     }
     // Yield after flushing so downstream `process_task` / `head` can decrement
     // `remaining_` and cancel promptly before we schedule the next chunk.
     co_await folly::coro::co_reschedule_on_current_executor;
-    co_return not token.isCancellationRequested();
-  };
-  auto decode_opts = DecodeOptions{
-    .verify = cfg.verify_checksums,
-    .min_time_ns = constraints.min_time_ns,
-    .max_time_ns = constraints.max_time_ns,
-  };
-  auto ok = true;
-  co_await async_scope([&](AsyncScope& scope) -> Task<void> {
-    auto in_flight = std::deque<AsyncHandle<ChunkFetchOutcome>>{};
-    auto next_idx = size_t{0};
-    auto fill_window = [&]() {
-      while (in_flight.size() < max_in_flight and next_idx < tasks.size()
-             and not token.isCancellationRequested()) {
-        auto idx = next_idx++;
-        auto ordered = ordered_chunks and tasks[idx].parsed_key.has_value();
-        in_flight.push_back(scope.spawn(fetch_and_decode_chunk(
-          cfg.storage, tasks[idx], decode_opts, use_key_lookup, ordered,
-          watermarks[idx], token)));
-      }
-    };
-    fill_window();
-    while (not in_flight.empty() and not token.isCancellationRequested()) {
-      auto handle = std::move(in_flight.front());
-      in_flight.pop_front();
-      auto joined = co_await handle.try_join();
-      if (not joined) {
-        ok = false;
-        co_return;
-      }
-      auto& outcome = *joined;
-      pending_bytes += outcome.raw_bytes;
-      if (outcome.chunk) {
-        pending_data_bytes += outcome.raw_bytes;
-      }
-      if (outcome.warning) {
-        if (not co_await enqueue_msg(
-              runtime, WarningMessage{std::move(*outcome.warning)}, token)) {
-          ok = false;
-          co_return;
-        }
-        fill_window();
-        continue;
-      }
-      if (not outcome.chunk) {
-        fill_window();
-        continue;
-      }
-      auto const& chunk = *outcome.chunk;
-      auto const& header = chunk.header;
-      auto const& selector_labels
-        = header.all_labels.empty() ? header.labels : header.all_labels;
-      if (not constraints.allows_tenant(header.tenant)) {
-        fill_window();
-        continue;
-      }
-      if (cfg.explicit_selector
-          and not cfg.explicit_selector->matches(selector_labels)) {
-        fill_window();
-        continue;
-      }
-      auto label_match = true;
-      for (auto const& matcher : constraints.label_matchers) {
-        auto val = std::string_view{};
-        for (auto const& lbl : selector_labels) {
-          if (lbl.name == matcher.name) {
-            val = lbl.value;
-            break;
-          }
-        }
-        if (not matcher.matches(val)) {
-          label_match = false;
+    co_return not token_.isCancellationRequested();
+  }
+
+  auto drain_chunk(ChunkFetchOutcome& outcome,
+                   Option<int64_t> future_watermark_ns) -> Task<bool> {
+    pending_bytes_ += outcome.raw_bytes;
+    if (outcome.chunk) {
+      pending_data_bytes_ += outcome.raw_bytes;
+    }
+    if (outcome.warning) {
+      co_return co_await enqueue_msg(
+        runtime_, WarningMessage{std::move(*outcome.warning)}, token_);
+    }
+    if (not outcome.chunk) {
+      co_return true;
+    }
+    auto const& chunk = *outcome.chunk;
+    auto const& header = chunk.header;
+    auto const& selector_labels
+      = header.all_labels.empty() ? header.labels : header.all_labels;
+    if (not constraints_.allows_tenant(header.tenant)) {
+      co_return true;
+    }
+    if (cfg_.explicit_selector
+        and not cfg_.explicit_selector->matches(selector_labels)) {
+      co_return true;
+    }
+    for (auto const& matcher : constraints_.label_matchers) {
+      auto val = std::string_view{};
+      for (auto const& lbl : selector_labels) {
+        if (lbl.name == matcher.name) {
+          val = lbl.value;
           break;
         }
       }
-      if (not label_match) {
-        fill_window();
+      if (not matcher.matches(val)) {
+        co_return true;
+      }
+    }
+    auto stream_deletes = std::vector<DeleteRequest const*>{};
+    if (cfg_.deletes != DeletesMode::ignore) {
+      for (auto const& req : delete_requests_) {
+        if (header.from_ms <= req.end_ms and header.through_ms >= req.start_ms
+            and req.matches_stream(header.tenant, selector_labels)) {
+          stream_deletes.push_back(&req);
+        }
+      }
+    }
+    if (cfg_.deduplicate) {
+      if (outcome.ordered_by_from) {
+        auto safe_wm = outcome.safe_watermark_ns;
+        for (auto const& e : chunk.entries) {
+          safe_wm = std::min(safe_wm, e.timestamp_ns);
+        }
+        dedup_.begin_ordered_chunk(header.tenant, header.fingerprint, safe_wm,
+                                   future_watermark_ns);
+      } else {
+        dedup_.begin_unordered_chunk(header.tenant, header.fingerprint);
+      }
+    }
+    auto pre = make_precomputed(header, outcome.physical_key);
+    auto matched_deletes = std::vector<DeleteRequest const*>{};
+    for (auto const& entry : chunk.entries) {
+      if (cfg_.explicit_start_ns
+          and entry.timestamp_ns < *cfg_.explicit_start_ns) {
         continue;
       }
-      auto stream_deletes = std::vector<DeleteRequest const*>{};
-      if (cfg.deletes != DeletesMode::ignore) {
-        for (auto const& req : delete_requests) {
-          if (header.from_ms <= req.end_ms and header.through_ms >= req.start_ms
-              and req.matches_stream(header.tenant, selector_labels)) {
-            stream_deletes.push_back(&req);
-          }
-        }
+      if (cfg_.explicit_end_ns
+          and entry.timestamp_ns >= *cfg_.explicit_end_ns) {
+        continue;
       }
-      if (cfg.deduplicate) {
-        if (outcome.ordered_by_from) {
-          auto safe_wm = outcome.safe_watermark_ns;
-          for (auto const& e : chunk.entries) {
-            safe_wm = std::min(safe_wm, e.timestamp_ns);
-          }
-          dedup.begin_ordered_chunk(header.tenant, header.fingerprint, safe_wm,
-                                    future_watermark_ns);
-        } else {
-          dedup.begin_unordered_chunk(header.tenant, header.fingerprint);
-        }
+      if (constraints_.min_time_ns
+          and entry.timestamp_ns < *constraints_.min_time_ns) {
+        continue;
       }
-      auto pre = make_precomputed(header, outcome.physical_key);
-      auto matched_deletes = std::vector<DeleteRequest const*>{};
-      for (auto const& entry : chunk.entries) {
-        if (cfg.explicit_start_ns
-            and entry.timestamp_ns < *cfg.explicit_start_ns) {
+      if (constraints_.max_time_ns
+          and entry.timestamp_ns > *constraints_.max_time_ns) {
+        continue;
+      }
+      if (cfg_.deduplicate) {
+        auto accepted = dedup_.accept(entry);
+        if (not accepted) {
+          co_await enqueue_msg(runtime_,
+                               ErrorMessage{
+                                 .message = accepted.unwrap_err(),
+                               },
+                               token_);
+          co_return false;
+        }
+        if (not accepted.unwrap()) {
           continue;
         }
-        if (cfg.explicit_end_ns
-            and entry.timestamp_ns >= *cfg.explicit_end_ns) {
+      }
+      matched_deletes.clear();
+      if (not stream_deletes.empty()) {
+        for (auto const* req : stream_deletes) {
+          if (req->matches_timestamp(entry.timestamp_ns)
+              and req->matches_line(entry.line)) {
+            matched_deletes.push_back(req);
+          }
+        }
+        if (cfg_.deletes == DeletesMode::apply
+            and not matched_deletes.empty()) {
           continue;
-        }
-        if (constraints.min_time_ns
-            and entry.timestamp_ns < *constraints.min_time_ns) {
-          continue;
-        }
-        if (constraints.max_time_ns
-            and entry.timestamp_ns > *constraints.max_time_ns) {
-          continue;
-        }
-        if (cfg.deduplicate) {
-          auto accepted = dedup.accept(entry);
-          if (not accepted) {
-            co_await enqueue_msg(runtime,
-                                 ErrorMessage{
-                                   .message = accepted.unwrap_err(),
-                                 },
-                                 token);
-            ok = false;
-            co_return;
-          }
-          if (not accepted.unwrap()) {
-            continue;
-          }
-        }
-        matched_deletes.clear();
-        if (not stream_deletes.empty()) {
-          for (auto const* req : stream_deletes) {
-            if (req->matches_timestamp(entry.timestamp_ns)
-                and req->matches_line(entry.line)) {
-              matched_deletes.push_back(req);
-            }
-          }
-          if (cfg.deletes == DeletesMode::apply
-              and not matched_deletes.empty()) {
-            continue;
-          }
-        }
-        append_log_row(
-          builder, cfg.log_fields, header, pre, entry,
-          cfg.deletes == DeletesMode::annotate
-            ? std::span<DeleteRequest const* const>{matched_deletes}
-            : std::span<DeleteRequest const* const>{});
-        emitted_rows += 1;
-        if (not cfg.has_residual_filters and cfg.limit
-            and emitted_rows >= *cfg.limit) {
-          std::ignore = co_await flush_builder();
-          ok = false;
-          co_return;
-        }
-        if (static_cast<size_t>(builder.length()) >= current_batch_limit()) {
-          if (not co_await flush_builder()) {
-            ok = false;
-            co_return;
-          }
         }
       }
-      // Flush at chunk boundaries only when an absorbed `head` limit is active
-      // so downstream `head` / residual-filter `remaining_` checks can cancel
-      // promptly without hurting steady-state batch throughput.
-      if (cfg.limit and builder.length() > 0) {
-        if (not co_await flush_builder()) {
-          ok = false;
-          co_return;
+      append_log_row(builder_, cfg_.log_fields, header, pre, entry,
+                     cfg_.deletes == DeletesMode::annotate
+                       ? std::span<DeleteRequest const* const>{matched_deletes}
+                       : std::span<DeleteRequest const* const>{});
+      emitted_rows_ += 1;
+      if (not cfg_.has_residual_filters and cfg_.limit
+          and emitted_rows_ >= *cfg_.limit) {
+        std::ignore = co_await flush_batch();
+        co_return false;
+      }
+      if (static_cast<size_t>(builder_.length()) >= current_batch_limit()) {
+        if (not co_await flush_batch()) {
+          co_return false;
         }
       }
-      fill_window();
     }
-  });
-  co_return ok;
-}
+    // Flush at chunk boundaries only when an absorbed `head` limit is active
+    // so downstream `head` / residual-filter `remaining_` checks can cancel
+    // promptly without hurting steady-state batch throughput.
+    if (cfg_.limit and builder_.length() > 0) {
+      if (not co_await flush_batch()) {
+        co_return false;
+      }
+    }
+    co_return true;
+  }
+
+  ReaderConfig const& cfg_;
+  PushdownConstraints const& constraints_;
+  std::vector<DeleteRequest> delete_requests_;
+  Arc<RuntimeState> runtime_;
+  folly::CancellationToken token_;
+  StreamDeduplicator dedup_;
+  nova::ArrayBuilder<nova::Record> builder_;
+  // All bytes read from the archive (including indexes and delete requests).
+  uint64_t pending_bytes_ = 0;
+  // Leaves out indexes, delete requests, and chunks that could not be decoded.
+  uint64_t pending_data_bytes_ = 0;
+  uint64_t emitted_rows_ = 0;
+};
 
 auto run_logs_mode(ReaderConfig const& cfg, ArchiveDiscovery const& discovery,
                    PushdownConstraints const& constraints,
-                   std::shared_ptr<RuntimeState> const& runtime,
-                   folly::CancellationToken token) -> Task<void> {
+                   Arc<RuntimeState>& runtime, folly::CancellationToken token)
+  -> Task<void> {
   if (discovery.single_file and cfg.deletes == DeletesMode::apply) {
     co_await enqueue_msg(
       runtime,
@@ -1254,16 +1247,13 @@ auto run_logs_mode(ReaderConfig const& cfg, ArchiveDiscovery const& discovery,
       token);
     co_return;
   }
-  auto pending_bytes = uint64_t{0};
-  // Unlike `pending_bytes`, leaves out the indexes and delete requests that
-  // plan the scan, and the chunks that could not be decoded.
-  auto pending_data_bytes = uint64_t{0};
+  auto delete_req_bytes = uint64_t{0};
   auto delete_requests = std::vector<DeleteRequest>{};
   if (cfg.deletes != DeletesMode::ignore) {
     auto fail_closed = cfg.deletes == DeletesMode::apply;
     auto maybe_reqs
       = co_await load_delete_requests(cfg, discovery, runtime, token,
-                                      pending_bytes, fail_closed,
+                                      delete_req_bytes, fail_closed,
                                       /*emit_warnings=*/not fail_closed);
     if (not maybe_reqs) {
       co_return;
@@ -1310,9 +1300,10 @@ auto run_logs_mode(ReaderConfig const& cfg, ArchiveDiscovery const& discovery,
       }
     }
   }
-  auto dedup = StreamDeduplicator{};
-  auto builder = nova::ArrayBuilder<nova::Record>{};
-  auto emitted_rows = uint64_t{0};
+  auto reader = LogReader{
+    cfg,     constraints, std::move(delete_requests),
+    runtime, token,       delete_req_bytes,
+  };
   if (discovery.has_index) {
     auto matchers = constraints.label_matchers;
     if (constraints.allowed_tenants
@@ -1447,7 +1438,7 @@ auto run_logs_mode(ReaderConfig const& cfg, ArchiveDiscovery const& discovery,
           continue;
         }
         auto& [sz, series_list, warnings] = queried.unwrap();
-        pending_bytes += sz;
+        reader.add_plan_bytes(sz);
         for (auto& w : warnings) {
           co_await enqueue_msg(runtime, WarningMessage{std::move(w)}, token);
         }
@@ -1495,21 +1486,13 @@ auto run_logs_mode(ReaderConfig const& cfg, ArchiveDiscovery const& discovery,
           }
         }
       }
-      auto ok = co_await process_chunk_tasks(
-        cfg, constraints, period_tasks, /*use_key_lookup=*/true,
-        /*ordered_chunks=*/true, future_min_ns, delete_requests, dedup, builder,
-        pending_bytes, pending_data_bytes, emitted_rows, runtime, token);
-      if (not ok) {
+      if (not co_await reader.process_chunks(period_tasks,
+                                             /*use_key_lookup=*/true,
+                                             /*ordered_chunks=*/true,
+                                             future_min_ns)) {
         co_return;
       }
-      if (future_min_ns
-          and *future_min_ns > std::numeric_limits<int64_t>::lowest()) {
-        dedup.evict_before(*future_min_ns);
-      }
-      // Reset the active-stream cursor across period boundaries without
-      // clearing retained entries for streams that may reappear later in the
-      // next period.
-      dedup.end_period();
+      reader.retire_period(future_min_ns);
       if (future_min_ms
           and *future_min_ms > std::numeric_limits<int64_t>::lowest()) {
         seen_keys.retire_before(*future_min_ms);
@@ -1520,31 +1503,15 @@ auto run_logs_mode(ReaderConfig const& cfg, ArchiveDiscovery const& discovery,
     auto all_have_keys = std::ranges::all_of(direct, [](ChunkTask const& t) {
       return t.parsed_key.has_value();
     });
-    auto ok = co_await process_chunk_tasks(
-      cfg, constraints, direct, /*use_key_lookup=*/false, all_have_keys, None{},
-      delete_requests, dedup, builder, pending_bytes, pending_data_bytes,
-      emitted_rows, runtime, token);
-    if (not ok) {
+    if (not co_await reader.process_chunks(direct, /*use_key_lookup=*/false,
+                                           all_have_keys, None{})) {
       co_return;
     }
   }
-  if (builder.length() > 0 and not token.isCancellationRequested()) {
-    co_await enqueue_msg(runtime,
-                         BatchMessage{
-                           .events = finish_batch(builder, schema_logs),
-                           .bytes = pending_bytes,
-                           .data_bytes = pending_data_bytes,
-                         },
-                         token);
-  } else if (pending_bytes > 0 and not token.isCancellationRequested()) {
-    co_await enqueue_msg(runtime,
-                         BytesMessage{.bytes = pending_bytes,
-                                      .data_bytes = pending_data_bytes},
-                         token);
-  }
+  co_await reader.finish();
 }
 
-auto run_reader_task(ReaderConfig cfg, std::shared_ptr<RuntimeState> runtime)
+auto run_reader_task(ReaderConfig cfg, Arc<RuntimeState> runtime)
   -> Task<void> {
   // Always deliver the terminal completion sentinel regardless of cancellation,
   // error, or a full queue so `await_task()` can never deadlock.
@@ -1621,7 +1588,7 @@ auto extract_plan_filters_and_limit(std::span<ir::QueryStage const> stages)
 class FromLokiStorageEvents final : public Operator<void, nova::Events> {
 public:
   explicit FromLokiStorageEvents(FromLokiStorageArgs args)
-    : args_{std::move(args)}, runtime_{std::make_shared<RuntimeState>()} {
+    : args_{std::move(args)}, runtime_{std::in_place} {
     auto [filters, limit]
       = extract_plan_filters_and_limit(args_.optimization.stages());
     filter_ = std::move(filters);
@@ -1657,19 +1624,7 @@ public:
       done_ = true;
       co_return;
     }
-    auto sep = url->find("://");
-    auto scheme_is_http = false;
-    if (sep != std::string::npos) {
-      auto raw_scheme = std::string_view{*url}.substr(0, sep);
-      auto lower = std::string{};
-      lower.reserve(raw_scheme.size());
-      for (auto ch : raw_scheme) {
-        lower.push_back(
-          (ch >= 'A' and ch <= 'Z') ? static_cast<char>(ch - 'A' + 'a') : ch);
-      }
-      scheme_is_http = (lower == "http" or lower == "https");
-    }
-    if (scheme_is_http and not is_azure_https_url(*url)) {
+    if (is_http_or_https_url(*url) and not is_azure_https_url(*url)) {
       diagnostic::error("`from_loki_storage` reads Loki object storage, not a "
                         "Loki HTTP API")
         .hint("pass an object-storage URL (`s3://`, `gs://`, `az://`, "
@@ -1748,8 +1703,7 @@ public:
       log_fields.deleted_by = false;
     }
     auto cfg = ReaderConfig{
-      .storage
-      = std::make_shared<ArchiveStorage>(std::move(opened.unwrap().first)),
+      .storage = Arc<ArchiveStorage const>{std::move(opened.unwrap().first)},
       .mode
       = args_.mode ? parse_mode(args_.mode->inner).value() : ReadMode::logs,
       .deletes = deletes,
@@ -1769,7 +1723,8 @@ public:
       auto t
         = parse_tenant_arg(args_.tenant->inner, args_.tenant->source, ctx.dh());
       TENZIR_ASSERT(t);
-      cfg.explicit_tenants = std::move(*t);
+      cfg.explicit_tenants
+        = std::unordered_set<std::string>{t->begin(), t->end()};
     }
     if (args_.start) {
       cfg.explicit_start_ns = args_.start->inner.time_since_epoch().count();
@@ -1880,7 +1835,7 @@ private:
   std::vector<ast::expression> filter_;
   Option<uint64_t> remaining_;
   std::vector<nova::Evaluator> filters_;
-  std::shared_ptr<RuntimeState> runtime_;
+  mutable Arc<RuntimeState> runtime_;
   MetricsCounter events_counter_;
   MetricsCounter bytes_counter_;
   Meter ingress_bytes_;
@@ -1952,20 +1907,7 @@ public:
       if (auto u = ctx.get(url_arg)) {
         if (auto const* c = try_as<ast::constant>(u->expression())) {
           if (auto const* s = try_as<std::string>(c->value)) {
-            auto sep = s->find("://");
-            auto scheme_is_http = false;
-            if (sep != std::string::npos) {
-              auto raw_scheme = std::string_view{*s}.substr(0, sep);
-              auto lower = std::string{};
-              lower.reserve(raw_scheme.size());
-              for (auto ch : raw_scheme) {
-                lower.push_back((ch >= 'A' and ch <= 'Z')
-                                  ? static_cast<char>(ch - 'A' + 'a')
-                                  : ch);
-              }
-              scheme_is_http = (lower == "http" or lower == "https");
-            }
-            if (scheme_is_http and not is_azure_https_url(*s)) {
+            if (is_http_or_https_url(*s) and not is_azure_https_url(*s)) {
               diagnostic::error(
                 "`from_loki_storage` reads Loki object storage, not a Loki "
                 "HTTP API")

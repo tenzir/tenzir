@@ -8,9 +8,12 @@
 
 #include "tenzir/plugins/loki/delete_requests.hpp"
 
+#include "tenzir/plugins/loki/detail/bytes.hpp"
+
 #include <tenzir/checked_math.hpp>
 #include <tenzir/detail/assert.hpp>
 #include <tenzir/detail/narrow.hpp>
+#include <tenzir/detail/string.hpp>
 #include <tenzir/variant.hpp>
 
 #include <fmt/format.h>
@@ -48,34 +51,6 @@ constexpr auto boltdb_meta_flag = uint16_t{0x04};
 constexpr auto boltdb_bucket_leaf_flag = uint32_t{0x01};
 constexpr auto boltdb_inbucket_size = size_t{16};
 
-auto to_u8(std::byte b) noexcept -> uint8_t {
-  return std::to_integer<uint8_t>(b);
-}
-
-auto read_be16(std::span<std::byte const> b) noexcept -> uint16_t {
-  return static_cast<uint16_t>((uint16_t{to_u8(b[0])} << 8)
-                               | uint16_t{to_u8(b[1])});
-}
-
-auto read_be32(std::span<std::byte const> b) noexcept -> uint32_t {
-  return (uint32_t{to_u8(b[0])} << 24) | (uint32_t{to_u8(b[1])} << 16)
-         | (uint32_t{to_u8(b[2])} << 8) | uint32_t{to_u8(b[3])};
-}
-
-auto read_le16(std::span<std::byte const> b) noexcept -> uint16_t {
-  return static_cast<uint16_t>(uint16_t{to_u8(b[0])}
-                               | (uint16_t{to_u8(b[1])} << 8));
-}
-
-auto read_le32(std::span<std::byte const> b) noexcept -> uint32_t {
-  return uint32_t{to_u8(b[0])} | (uint32_t{to_u8(b[1])} << 8)
-         | (uint32_t{to_u8(b[2])} << 16) | (uint32_t{to_u8(b[3])} << 24);
-}
-
-auto read_le64(std::span<std::byte const> b) noexcept -> uint64_t {
-  return uint64_t{read_le32(b)} | (uint64_t{read_le32(b.subspan(4))} << 32);
-}
-
 auto fnv1a_64(std::span<std::byte const> data) noexcept -> uint64_t {
   auto h = uint64_t{14695981039346656037ULL};
   for (auto b : data) {
@@ -83,16 +58,6 @@ auto fnv1a_64(std::span<std::byte const> data) noexcept -> uint64_t {
     h *= uint64_t{1099511628211ULL};
   }
   return h;
-}
-
-auto to_lower_ascii(std::string_view text) -> std::string {
-  auto out = std::string{};
-  out.reserve(text.size());
-  for (auto c : text) {
-    out.push_back(
-      static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-  }
-  return out;
 }
 
 /// Formats delete-request progress status identically to Loki's
@@ -476,7 +441,7 @@ auto parse_create_table_columns(std::string_view sql)
       auto end_ch = item.front() == '[' ? ']' : item.front();
       auto end = item.find(end_ch, 1);
       if (end != std::string_view::npos) {
-        name = to_lower_ascii(item.substr(1, end - 1));
+        name = detail::ascii_tolower(item.substr(1, end - 1));
       }
     } else {
       auto end = size_t{0};
@@ -485,7 +450,7 @@ auto parse_create_table_columns(std::string_view sql)
                   or item[end] == '_')) {
         ++end;
       }
-      name = to_lower_ascii(item.substr(0, end));
+      name = detail::ascii_tolower(item.substr(0, end));
     }
     if (name.empty() or name == "primary" or name == "foreign"
         or name == "unique" or name == "check" or name == "constraint") {

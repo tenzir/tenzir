@@ -10,11 +10,12 @@
 
 #include "tenzir/plugins/loki/chunk.hpp"
 
+#include <tenzir/arc.hpp>
+#include <tenzir/option.hpp>
 #include <tenzir/result.hpp>
 
 #include <re2/re2.h>
 
-#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -45,7 +46,7 @@ struct LabelMatcher {
   std::string value;
   /// Compiled RE2 matcher for `regex_eq` and `regex_neq` (`dot_nl` enabled,
   /// evaluated with `FullMatch` to match LogQL/PromQL anchored semantics).
-  std::shared_ptr<re2::RE2 const> regex;
+  Option<Arc<re2::RE2 const>> regex;
 
   /// Returns true if `label_value` satisfies this matcher.
   auto matches(std::string_view label_value) const -> bool;
@@ -62,7 +63,7 @@ struct LineFilter {
   std::string pattern;
   /// Compiled RE2 matcher for `regex_eq` and `regex_neq` (`dot_nl` enabled,
   /// evaluated with `PartialMatch` to match LogQL unanchored line semantics).
-  std::shared_ptr<re2::RE2 const> regex;
+  Option<Arc<re2::RE2 const>> regex;
 
   auto matches(std::string_view line) const -> bool;
 };

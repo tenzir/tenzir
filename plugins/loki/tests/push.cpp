@@ -6,13 +6,14 @@
 // SPDX-FileCopyrightText: (c) 2026 The Tenzir Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+#include "tenzir/plugins/loki/push.hpp"
+
 #include "loki/push.pb.h"
 
 #include <tenzir/detail/narrow.hpp>
 #include <tenzir/test/test.hpp>
 
 #include <arrow/util/compression.h>
-#include <loki/push.hpp>
 
 #include <chrono>
 #include <cstdint>

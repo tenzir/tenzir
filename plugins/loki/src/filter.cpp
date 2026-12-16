@@ -10,6 +10,7 @@
 
 #include <tenzir/data.hpp>
 #include <tenzir/detail/assert.hpp>
+#include <tenzir/pushdown/time_window.hpp>
 #include <tenzir/tql2/ast.hpp>
 #include <tenzir/variant.hpp>
 
@@ -63,15 +64,6 @@ auto extract_string_constant(ast::expression const& expr)
   if (auto const* c = try_as<ast::constant>(expr)) {
     if (auto const* s = try_as<std::string>(c->value)) {
       return *s;
-    }
-  }
-  return None{};
-}
-
-auto extract_time_constant_ns(ast::expression const& expr) -> Option<int64_t> {
-  if (auto const* c = try_as<ast::constant>(expr)) {
-    if (auto const* t = try_as<tenzir::time>(c->value)) {
-      return t->time_since_epoch().count();
     }
   }
   return None{};
@@ -185,39 +177,36 @@ auto tighten_max(Option<int64_t>& target, int64_t value) -> void {
   }
 }
 
-auto apply_time_comparison(PushdownConstraints& out, ast::binary_op op,
-                           int64_t rhs_ns) -> void {
-  switch (op) {
-    case ast::binary_op::eq:
-      tighten_min(out.min_time_ns, rhs_ns);
-      tighten_max(out.max_time_ns, rhs_ns);
-      break;
-    case ast::binary_op::geq:
-      tighten_min(out.min_time_ns, rhs_ns);
-      break;
-    case ast::binary_op::gt:
-      if (rhs_ns == std::numeric_limits<int64_t>::max()) {
-        out.impossible = true;
-      } else {
-        tighten_min(out.min_time_ns, rhs_ns + 1);
-      }
-      break;
-    case ast::binary_op::leq:
-      tighten_max(out.max_time_ns, rhs_ns);
-      break;
-    case ast::binary_op::lt:
-      if (rhs_ns == std::numeric_limits<int64_t>::min()) {
-        out.impossible = true;
-      } else {
-        tighten_max(out.max_time_ns, rhs_ns - 1);
-      }
-      break;
-    default:
-      break;
+auto apply_time_window(PushdownConstraints& out,
+                       pushdown::TimeWindow const& window) -> void {
+  if (window.empty()) {
+    out.impossible = true;
+    return;
+  }
+  if (window.begin) {
+    tighten_min(out.min_time_ns, window.begin->time_since_epoch().count());
+  }
+  if (window.end) {
+    tighten_max(out.max_time_ns, window.end->time_since_epoch().count());
   }
   if (out.min_time_ns and out.max_time_ns
       and *out.min_time_ns > *out.max_time_ns) {
     out.impossible = true;
+  }
+}
+
+auto negate_order_op(ast::binary_op op) -> Option<ast::binary_op> {
+  switch (op) {
+    case ast::binary_op::lt:
+      return ast::binary_op::geq;
+    case ast::binary_op::leq:
+      return ast::binary_op::gt;
+    case ast::binary_op::gt:
+      return ast::binary_op::leq;
+    case ast::binary_op::geq:
+      return ast::binary_op::lt;
+    default:
+      return None{};
   }
 }
 
@@ -311,25 +300,10 @@ auto extract_not(ast::expression const& inner, PushdownConstraints& out)
     = left_field.kind != FieldKind::other ? bin->right : bin->left;
   auto op = left_field.kind != FieldKind::other ? bin->op : flip_op(bin->op);
   if (field.kind == FieldKind::timestamp) {
-    auto ts = extract_time_constant_ns(rhs);
-    if (not ts) {
-      return;
-    }
-    switch (op) {
-      case ast::binary_op::lt:
-        apply_time_comparison(out, ast::binary_op::geq, *ts);
-        break;
-      case ast::binary_op::leq:
-        apply_time_comparison(out, ast::binary_op::gt, *ts);
-        break;
-      case ast::binary_op::gt:
-        apply_time_comparison(out, ast::binary_op::leq, *ts);
-        break;
-      case ast::binary_op::geq:
-        apply_time_comparison(out, ast::binary_op::lt, *ts);
-        break;
-      default:
-        break;
+    if (auto negated_op = negate_order_op(bin->op)) {
+      auto negated_expr
+        = ast::expression{ast::binary_expr{bin->left, *negated_op, bin->right}};
+      apply_time_window(out, pushdown::time_window(negated_expr, "timestamp"));
     }
     return;
   }
@@ -354,7 +328,10 @@ auto extract_not(ast::expression const& inner, PushdownConstraints& out)
 
 auto extract_function_call(ast::function_call const& call,
                            PushdownConstraints& out) -> void {
-  if (call.fn.path.empty() or call.fn.path.back().name != "match_regex") {
+  auto const& ref = call.fn.ref;
+  if (not ref.resolved() or ref.pkg() != entity_pkg_std
+      or ref.segments().size() != 1
+      or ref.segments().front() != "match_regex") {
     return;
   }
   if (call.args.size() < 2) {
@@ -482,9 +459,7 @@ auto extract_expr(ast::expression const& expr, PushdownConstraints& out)
   auto const& rhs = use_left ? bin->right : bin->left;
   auto op = use_left ? bin->op : flip_op(bin->op);
   if (field.kind == FieldKind::timestamp) {
-    if (auto ts = extract_time_constant_ns(rhs)) {
-      apply_time_comparison(out, op, *ts);
-    }
+    apply_time_window(out, pushdown::time_window(expr, "timestamp"));
     return;
   }
   if (field.kind == FieldKind::tenant) {

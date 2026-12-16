@@ -15,10 +15,13 @@
 #include <tenzir/diagnostics.hpp>
 #include <tenzir/operator_plugin.hpp>
 #include <tenzir/plugin.hpp>
+#include <tenzir/storage_uri.hpp>
 #include <tenzir/test/nova.hpp>
+#include <tenzir/test/registry.hpp>
 #include <tenzir/test/test.hpp>
 #include <tenzir/tql2/parser.hpp>
 #include <tenzir/tql2/registry.hpp>
+#include <tenzir/tql2/resolve.hpp>
 
 #include <arpa/inet.h>
 #include <folly/CancellationToken.h>
@@ -45,14 +48,17 @@ using namespace tenzir::plugins::loki;
 
 namespace {
 
-auto parse_where_expr(std::string_view expr_src) -> ast::expression {
+auto parse_where_expr(std::string_view expr_src, bool resolve = true)
+  -> ast::expression {
   auto dh = collecting_diagnostic_handler{};
-  auto reg = registry{};
-  auto provider = session_provider::make(dh, reg);
+  auto provider = session_provider::make(dh, test::builtin_registry());
   auto session = provider.as_session();
   auto parsed = parse_expression_with_location_override(
     expr_src, location::unknown, session);
   REQUIRE(parsed);
+  if (resolve) {
+    REQUIRE(resolve_entities(*parsed, ExternPrelude::empty(), session));
+  }
   return std::move(*parsed);
 }
 
@@ -100,6 +106,8 @@ TEST("extract_pushdown leaves empty-string negation and reserved labels "
     parse_where_expr(R"(labels.missing? == "")"),
     parse_where_expr(R"(labels.__name__? == "logs")"),
     parse_where_expr(R"(labels.__loki_tenant__? == "team-a")"),
+    parse_where_expr(R"(labels.host.match_regex("^web-[0-9]+$"))",
+                     /*resolve=*/false),
   };
   auto constraints = extract_pushdown(exprs);
   CHECK(not constraints.impossible);
