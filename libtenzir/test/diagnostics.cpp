@@ -8,6 +8,7 @@
 
 #include "tenzir/diagnostics.hpp"
 
+#include "tenzir/detail/diagnostic_source.hpp"
 #include "tenzir/source.hpp"
 #include "tenzir/test/test.hpp"
 
@@ -107,6 +108,20 @@ TEST("diagnostic printer - adjacent annotations on same line share location") {
   |  ---- second
   |
 )");
+}
+
+TEST("telemetry rendering matches the CLI up to its byte budget") {
+  auto [map, input, outer, inner] = make_fixture();
+  auto diag = diagnostic::warning("duplicate")
+                .primary(location{8, 13, input, 0}, "first")
+                .secondary(location{9, 13, input, 0}, "second")
+                .hint("two\nlines")
+                .done();
+  auto cli = print(map, diag);
+  for (auto limit = size_t{}; limit <= cli.size() + 1; ++limit) {
+    CHECK_EQUAL(detail::render_diagnostic_prefix(diag, map, limit),
+                cli.substr(0, limit));
+  }
 }
 
 TEST("diagnostic printer - single call site") {
@@ -422,6 +437,86 @@ TEST("diagnostic - reset primary locations except top-level") {
   CHECK_EQUAL(diag.annotations[0].source, location::unknown);
   CHECK_EQUAL(diag.annotations[1].source, top_level_primary);
   CHECK_EQUAL(diag.annotations[2].source, secondary);
+}
+
+TEST("recorded source uses exact bytes and origin independently of local IDs") {
+  auto capture = [] {
+    auto map = SourceMap{};
+    auto first = Source::new_source("λ\r\n", "left.tql", true);
+    auto same = Source::new_source("λ\r\n", "left.tql", false);
+    auto other = Source::new_source("λ\r\n", "right.tql", true);
+    map.add_source(other);
+    map.add_source(same);
+    map.add_source(first);
+    auto d = diagnostic::warning("three marks")
+               .primary(location{0, 2, first->index, 0})
+               .secondary(location{0, 4, other->index, 0}, "both lines")
+               .secondary(location{4, 4, same->index, 0}, "end")
+               .done();
+    return detail::recorded_diagnostic_source(d, map, std::string(40, 'a'));
+  };
+  auto a = capture();
+  REQUIRE(a);
+  CHECK(a == capture());
+  REQUIRE_EQUAL(a->sources.size(), 2u);
+  CHECK_EQUAL(a->sources[0], "left.tql");
+  CHECK_EQUAL(a->sources[1], "right.tql");
+  REQUIRE_EQUAL(a->paths.size(), 1u);
+  REQUIRE_EQUAL(a->paths.front().size(), 1u);
+  auto const& marks = a->paths.front().front().annotations;
+  CHECK(
+    (marks
+     == std::vector<RecordedSourceAnnotation>{{0, 0, 2, true, ""},
+                                              {1, 0, 4, false, "both lines"},
+                                              {0, 4, 4, false, "end"}}));
+}
+
+TEST("recorded source keeps substituted arguments in their caller") {
+  auto [map, input, outer, inner] = make_fixture();
+  auto call = map.add_call_site(outer_call(input));
+  auto nested = map.add_call_site(location{0, 5, outer, call});
+  auto d = diagnostic::error("invalid argument")
+             .primary(location{8, 13, input, nested}, "argument")
+             .secondary(location{0, 6, inner, nested}, "used here")
+             .secondary(location{0, 5, outer, call}, "other path")
+             .done();
+  auto context
+    = detail::recorded_diagnostic_source(d, map, std::string(40, 'a'));
+  REQUIRE(context);
+  REQUIRE_EQUAL(context->paths.size(), 2u);
+  auto const& path = context->paths[0];
+  REQUIRE_EQUAL(path.size(), 3u);
+  REQUIRE_EQUAL(path[0].annotations.size(), 1u);
+  CHECK_EQUAL(path[0].annotations.front(),
+              (RecordedSourceAnnotation{0, 8, 13, true, "argument"}));
+  CHECK(path[1].annotations.empty());
+  REQUIRE_EQUAL(path[2].annotations.size(), 1u);
+  CHECK_EQUAL(path[2].annotations.front(),
+              (RecordedSourceAnnotation{2, 0, 6, false, "used here"}));
+  REQUIRE_EQUAL(context->paths[1].size(), 2u);
+  REQUIRE_EQUAL(context->paths[1][1].annotations.size(), 1u);
+  CHECK_EQUAL(context->paths[1][1].annotations.front(),
+              (RecordedSourceAnnotation{1, 0, 5, false, "other path"}));
+}
+
+TEST("recorded source distinguishes missing locations from invalid spans") {
+  auto map = SourceMap{};
+  auto source = Source::new_source("é", "<input>", false);
+  map.add_source(source);
+  auto without = detail::recorded_diagnostic_source(
+    diagnostic::error("no source").done(), map, std::string(40, 'a'));
+  REQUIRE(without);
+  CHECK(without->sources.empty());
+  CHECK(without->paths.empty());
+  for (auto invalid :
+       {location{0, 1, source->index, 0}, location{2, 3, source->index, 0},
+        location{2, 0, source->index, 0}, location{0, 2, source->index, 23}}) {
+    auto d = diagnostic::error("two marks")
+               .primary(location{0, 2, source->index, 0})
+               .secondary(invalid)
+               .done();
+    CHECK(not detail::recorded_diagnostic_source(d, map, std::string(40, 'a')));
+  }
 }
 
 } // namespace tenzir

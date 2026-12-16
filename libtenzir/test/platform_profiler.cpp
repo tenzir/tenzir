@@ -16,6 +16,7 @@
 // After folly, whose headers use glog's `CHECK`.
 #include <tenzir/test/test.hpp>
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <fstream>
@@ -986,8 +987,7 @@ TEST("platform reporter bounds the final flush while HTTP is stalled") {
   CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds{5});
 }
 
-TEST("platform profiler folds repeated diagnostics and accounts for "
-     "overflow") {
+TEST("platform profiler retains a burst of distinct warnings between ticks") {
   auto sent = std::make_shared<Sent>();
   auto reporter = recording(sent);
   auto profiler = PlatformProfiler{reporter, "pipeline", 1};
@@ -997,8 +997,7 @@ TEST("platform profiler folds repeated diagnostics and accounts for "
   for (auto index = 0; index < 600; ++index) {
     profiler.diagnostic(repeated, sources);
   }
-  // Distinct ones do, and those past the room pending count as dropped.
-  for (auto index = 0; index < 300; ++index) {
+  for (auto index = 0; index < 1000; ++index) {
     profiler.diagnostic(diagnostic{severity::warning,
                                    fmt::format("distinct {}", index)},
                         sources);
@@ -1007,18 +1006,24 @@ TEST("platform profiler folds repeated diagnostics and accounts for "
     profiler.transition("running");
   }
   flush(reporter);
-  REQUIRE_EQUAL(sent->batches.size(), 1u);
-  auto const& batch = sent->batches.front();
-  CHECK_EQUAL(batch.dropped.value(), (300 - 255) + (10 - 8));
-  REQUIRE_EQUAL(batch.diagnostics.size(), 256u);
-  auto occurrences = int64_t{0};
-  for (auto const& diagnostic : batch.diagnostics) {
-    if (diagnostic.message == "repeated") {
-      occurrences = diagnostic.occurrences.value();
+  auto counts = std::map<std::string, int64_t>{};
+  auto lost = int64_t{};
+  auto runs = std::size_t{};
+  for (auto const& batch : sent->batches) {
+    lost += batch.dropped.value();
+    runs += batch.runs.size();
+    for (auto const& diagnostic : batch.diagnostics) {
+      counts[diagnostic.message] += diagnostic.occurrences.value();
     }
   }
-  CHECK_EQUAL(occurrences, 600);
-  CHECK_EQUAL(batch.runs.size(), 8u);
+  REQUIRE_EQUAL(counts.size(), 1001u);
+  CHECK_EQUAL(counts.at("repeated"), 600);
+  for (auto index = 0; index < 1000; ++index) {
+    CHECK_EQUAL(counts.at(fmt::format("distinct {}", index)), 1);
+  }
+  CHECK_EQUAL(runs, 8u);
+  // The two transitions over the per-run limit account for all drops.
+  CHECK_EQUAL(lost, 2);
 }
 
 TEST("platform profiler points a user-defined operator's diagnostic at its "
@@ -1031,8 +1036,8 @@ TEST("platform profiler points a user-defined operator's diagnostic at its "
   auto body = Source::new_source("head -1\n", "<body>", false);
   auto input_id = input->index;
   auto body_id = body->index;
-  sources.add_source(std::move(input));
   sources.add_source(std::move(body));
+  sources.set_pipeline(std::move(input));
   auto call = sources.add_call_site(location{8, 13, input_id, 0});
   profiler.diagnostic(
     diagnostic::error("oops").primary(location{5, 7, body_id, call}).done(),
@@ -1051,6 +1056,55 @@ TEST("platform profiler points a user-defined operator's diagnostic at its "
   CHECK_EQUAL(reported.annotations[0].text, "called from here");
   CHECK_EQUAL(reported.annotations[0].begin.value(), 8);
   CHECK_EQUAL(reported.annotations[0].end.value(), 13);
+}
+
+TEST("diagnostic fingerprints use immutable sources across local source IDs") {
+  auto sent = std::make_shared<Sent>();
+  auto reporter = recording(sent);
+  auto sources = SourceMap{};
+  auto first = Source::new_source("alpha beta\n", "source.tql", true);
+  auto alias = Source::new_source("alpha beta\n", "source.tql", true);
+  auto revised
+    = Source::new_source("alpha beta\nnew line\n", "source.tql", true);
+  sources.set_pipeline(first);
+  sources.add_source(alias);
+  sources.add_source(revised);
+  auto emit = [&](std::string pipeline, SourceId second, char commit) {
+    auto profiler = PlatformProfiler{reporter, std::move(pipeline), 1,
+                                     std::string(40, commit)};
+    profiler.diagnostic(diagnostic::warning("two marks")
+                          .primary(location{0, 5, first->index, 0}, "first")
+                          .secondary(location{6, 10, second, 0}, "second")
+                          .done(),
+                        sources);
+  };
+  emit("shared", first->index, 'a');
+  emit("alias", alias->index, 'b');
+  emit("revision", revised->index, 'b');
+  flush(reporter);
+  REQUIRE_EQUAL(sent->batches.size(), 1u);
+  auto const& diagnostics = sent->batches.front().diagnostics;
+  REQUIRE_EQUAL(diagnostics.size(), 3u);
+  auto by_pipeline = [](auto const& sample) {
+    return sample.pipeline_id.to_string();
+  };
+  auto shared = std::ranges::find(diagnostics, "shared", by_pipeline);
+  auto duplicate = std::ranges::find(diagnostics, "alias", by_pipeline);
+  auto revision = std::ranges::find(diagnostics, "revision", by_pipeline);
+  REQUIRE(shared != diagnostics.end());
+  REQUIRE(duplicate != diagnostics.end());
+  REQUIRE(revision != diagnostics.end());
+  // Only the first mark belongs to the displayed pipeline definition.
+  REQUIRE_EQUAL(revision->annotations.size(), 1u);
+  CHECK_EQUAL(revision->annotations.front().text, "first");
+  REQUIRE(shared->recorded_source);
+  REQUIRE(duplicate->recorded_source);
+  CHECK_EQUAL(shared->recorded_source->commit, std::string(40, 'a'));
+  CHECK_EQUAL(duplicate->recorded_source->commit, std::string(40, 'b'));
+  // The terminal printer starts a new location block when the local ID changes.
+  CHECK(shared->rendered != duplicate->rendered);
+  CHECK_EQUAL(shared->fingerprint, duplicate->fingerprint);
+  CHECK(duplicate->fingerprint != revision->fingerprint);
 }
 
 } // namespace tenzir

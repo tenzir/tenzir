@@ -316,6 +316,9 @@ auto load_workspace_package(package_files const& files, std::string_view origin,
       .emit(dh);
     return failure::promise();
   }
+  if (files.contains("constants.tql")) {
+    loaded.lets_origin = fmt::format("{}/constants.tql", origin);
+  }
   return loaded;
 }
 

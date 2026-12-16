@@ -301,6 +301,25 @@ inline auto unit_of(simdjson::dom::element, std::string_view)
   return Unit{};
 }
 
+/// The bytes written by `write_string`, excluding its surrounding quotes.
+inline auto escaped_length(std::string_view value) -> std::size_t {
+  auto length = std::size_t{0};
+  for (auto character : value) {
+    switch (character) {
+      case '"':
+      case '\\':
+      case '\n':
+      case '\r':
+      case '\t':
+        length += 2;
+        break;
+      default:
+        length += static_cast<unsigned char>(character) < 0x20 ? 6 : 1;
+    }
+  }
+  return length;
+}
+
 inline auto write_string(std::string_view value, std::string& out) -> void {
   out += '"';
   for (auto character : value) {

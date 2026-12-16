@@ -763,6 +763,325 @@ struct std::hash<tenzir::PushTelemetryPayloadDiagnosticsAnnotations> {
 
 namespace tenzir {
 
+class Excerpt {
+public:
+  Excerpt(std::string origin, std::int64_t first_line, std::string text,
+          Option<std::int64_t> first_column)
+    : origin{std::move(origin)},
+      first_line{std::move(first_line)},
+      text{std::move(text)},
+      first_column{std::move(first_column)} {
+  }
+
+  std::string origin;
+  std::int64_t first_line;
+  std::string text;
+  /// `firstColumn`, may be absent.
+  Option<std::int64_t> first_column;
+
+  friend auto operator==(Excerpt const&, Excerpt const&) -> bool = default;
+
+  template <class HashAlgorithm>
+  friend auto hash_append(HashAlgorithm& h, Excerpt const& value) -> void {
+    hash_append(h, value.origin, value.first_line, value.text,
+                value.first_column);
+  }
+};
+
+} // namespace tenzir
+
+template <>
+struct std::hash<tenzir::Excerpt> {
+  auto operator()(tenzir::Excerpt const& value) const -> std::size_t {
+    return tenzir::hash(value);
+  }
+};
+
+namespace tenzir {
+
+/// UTF-8 byte offsets into the excerpt, with an exclusive end.
+class SourceSpan {
+public:
+  SourceSpan(std::int64_t excerpt, std::int64_t begin, std::int64_t end)
+    : excerpt{std::move(excerpt)},
+      begin{std::move(begin)},
+      end{std::move(end)} {
+  }
+
+  std::int64_t excerpt;
+  std::int64_t begin;
+  std::int64_t end;
+
+  friend auto operator==(SourceSpan const&, SourceSpan const&) -> bool
+    = default;
+
+  template <class HashAlgorithm>
+  friend auto hash_append(HashAlgorithm& h, SourceSpan const& value) -> void {
+    hash_append(h, value.excerpt, value.begin, value.end);
+  }
+};
+
+} // namespace tenzir
+
+template <>
+struct std::hash<tenzir::SourceSpan> {
+  auto operator()(tenzir::SourceSpan const& value) const -> std::size_t {
+    return tenzir::hash(value);
+  }
+};
+
+namespace tenzir {
+
+class SourceAnnotation {
+public:
+  SourceAnnotation(std::int64_t excerpt, std::int64_t begin, std::int64_t end,
+                   bool primary, std::string text)
+    : excerpt{std::move(excerpt)},
+      begin{std::move(begin)},
+      end{std::move(end)},
+      primary{primary},
+      text{std::move(text)} {
+  }
+
+  std::int64_t excerpt;
+  std::int64_t begin;
+  std::int64_t end;
+  bool primary;
+  std::string text;
+
+  friend auto operator==(SourceAnnotation const&, SourceAnnotation const&)
+    -> bool
+    = default;
+
+  template <class HashAlgorithm>
+  friend auto hash_append(HashAlgorithm& h, SourceAnnotation const& value)
+    -> void {
+    hash_append(h, value.excerpt, value.begin, value.end, value.primary,
+                value.text);
+  }
+};
+
+} // namespace tenzir
+
+template <>
+struct std::hash<tenzir::SourceAnnotation> {
+  auto operator()(tenzir::SourceAnnotation const& value) const -> std::size_t {
+    return tenzir::hash(value);
+  }
+};
+
+namespace tenzir {
+
+/// A call site, annotations in its source, or both.
+class SourceFrame {
+public:
+  SourceFrame(std::vector<SourceSpan> call,
+              std::vector<SourceAnnotation> annotations)
+    : call{std::move(call)}, annotations{std::move(annotations)} {
+  }
+
+  std::vector<SourceSpan> call;
+  std::vector<SourceAnnotation> annotations;
+
+  friend auto operator==(SourceFrame const&, SourceFrame const&) -> bool
+    = default;
+
+  template <class HashAlgorithm>
+  friend auto hash_append(HashAlgorithm& h, SourceFrame const& value) -> void {
+    hash_append(h, value.call, value.annotations);
+  }
+};
+
+} // namespace tenzir
+
+template <>
+struct std::hash<tenzir::SourceFrame> {
+  auto operator()(tenzir::SourceFrame const& value) const -> std::size_t {
+    return tenzir::hash(value);
+  }
+};
+
+namespace tenzir {
+
+class SourceContext {
+public:
+  SourceContext(std::vector<Excerpt> excerpts,
+                std::vector<std::vector<SourceFrame>> paths)
+    : excerpts{std::move(excerpts)}, paths{std::move(paths)} {
+  }
+
+  std::vector<Excerpt> excerpts;
+  std::vector<std::vector<SourceFrame>> paths;
+
+  friend auto operator==(SourceContext const&, SourceContext const&) -> bool
+    = default;
+
+  template <class HashAlgorithm>
+  friend auto hash_append(HashAlgorithm& h, SourceContext const& value)
+    -> void {
+    hash_append(h, value.excerpts, value.paths);
+  }
+};
+
+} // namespace tenzir
+
+template <>
+struct std::hash<tenzir::SourceContext> {
+  auto operator()(tenzir::SourceContext const& value) const -> std::size_t {
+    return tenzir::hash(value);
+  }
+};
+
+namespace tenzir {
+
+/// Half-open UTF-8 byte range in the original source.
+class RecordedSourceSpan {
+public:
+  RecordedSourceSpan(std::int64_t source, std::int64_t begin, std::int64_t end)
+    : source{std::move(source)}, begin{std::move(begin)}, end{std::move(end)} {
+  }
+
+  std::int64_t source;
+  std::int64_t begin;
+  std::int64_t end;
+
+  friend auto operator==(RecordedSourceSpan const&, RecordedSourceSpan const&)
+    -> bool
+    = default;
+
+  template <class HashAlgorithm>
+  friend auto hash_append(HashAlgorithm& h, RecordedSourceSpan const& value)
+    -> void {
+    hash_append(h, value.source, value.begin, value.end);
+  }
+};
+
+} // namespace tenzir
+
+template <>
+struct std::hash<tenzir::RecordedSourceSpan> {
+  auto operator()(tenzir::RecordedSourceSpan const& value) const
+    -> std::size_t {
+    return tenzir::hash(value);
+  }
+};
+
+namespace tenzir {
+
+/// The marked bytes and the label the engine assigned to them.
+class RecordedSourceAnnotation {
+public:
+  RecordedSourceAnnotation(std::int64_t source, std::int64_t begin,
+                           std::int64_t end, bool primary, std::string text)
+    : source{std::move(source)},
+      begin{std::move(begin)},
+      end{std::move(end)},
+      primary{primary},
+      text{std::move(text)} {
+  }
+
+  std::int64_t source;
+  std::int64_t begin;
+  std::int64_t end;
+  bool primary;
+  std::string text;
+
+  friend auto
+  operator==(RecordedSourceAnnotation const&, RecordedSourceAnnotation const&)
+    -> bool
+    = default;
+
+  template <class HashAlgorithm>
+  friend auto
+  hash_append(HashAlgorithm& h, RecordedSourceAnnotation const& value) -> void {
+    hash_append(h, value.source, value.begin, value.end, value.primary,
+                value.text);
+  }
+};
+
+} // namespace tenzir
+
+template <>
+struct std::hash<tenzir::RecordedSourceAnnotation> {
+  auto operator()(tenzir::RecordedSourceAnnotation const& value) const
+    -> std::size_t {
+    return tenzir::hash(value);
+  }
+};
+
+namespace tenzir {
+
+/// The original source ranges of a call site and its annotations.
+class RecordedSourceFrame {
+public:
+  RecordedSourceFrame(std::vector<RecordedSourceSpan> call,
+                      std::vector<RecordedSourceAnnotation> annotations)
+    : call{std::move(call)}, annotations{std::move(annotations)} {
+  }
+
+  std::vector<RecordedSourceSpan> call;
+  std::vector<RecordedSourceAnnotation> annotations;
+
+  friend auto operator==(RecordedSourceFrame const&, RecordedSourceFrame const&)
+    -> bool
+    = default;
+
+  template <class HashAlgorithm>
+  friend auto hash_append(HashAlgorithm& h, RecordedSourceFrame const& value)
+    -> void {
+    hash_append(h, value.call, value.annotations);
+  }
+};
+
+} // namespace tenzir
+
+template <>
+struct std::hash<tenzir::RecordedSourceFrame> {
+  auto operator()(tenzir::RecordedSourceFrame const& value) const
+    -> std::size_t {
+    return tenzir::hash(value);
+  }
+};
+
+namespace tenzir {
+
+/// Call paths ordered outermost first, with ranges in immutable source files.
+class RecordedSourceContext {
+public:
+  RecordedSourceContext(std::string commit, std::vector<std::string> sources,
+                        std::vector<std::vector<RecordedSourceFrame>> paths)
+    : commit{std::move(commit)},
+      sources{std::move(sources)},
+      paths{std::move(paths)} {
+  }
+
+  std::string commit;
+  std::vector<std::string> sources;
+  std::vector<std::vector<RecordedSourceFrame>> paths;
+
+  friend auto
+  operator==(RecordedSourceContext const&, RecordedSourceContext const&) -> bool
+    = default;
+
+  template <class HashAlgorithm>
+  friend auto hash_append(HashAlgorithm& h, RecordedSourceContext const& value)
+    -> void {
+    hash_append(h, value.commit, value.sources, value.paths);
+  }
+};
+
+} // namespace tenzir
+
+template <>
+struct std::hash<tenzir::RecordedSourceContext> {
+  auto operator()(tenzir::RecordedSourceContext const& value) const
+    -> std::size_t {
+    return tenzir::hash(value);
+  }
+};
+
+namespace tenzir {
+
 class DiagnosticSample {
 public:
   DiagnosticSample(
@@ -770,7 +1089,9 @@ public:
     TelemetrySmallCount occurrences, std::string fingerprint,
     TelemetrySeverity severity, std::string message, std::string rendered,
     std::vector<PushTelemetryPayloadDiagnosticsNotes> notes,
-    std::vector<PushTelemetryPayloadDiagnosticsAnnotations> annotations)
+    std::vector<PushTelemetryPayloadDiagnosticsAnnotations> annotations,
+    Option<SourceContext> source_context,
+    Option<RecordedSourceContext> recorded_source)
     : pipeline_id{std::move(pipeline_id)},
       run{std::move(run)},
       first_seen{first_seen},
@@ -781,7 +1102,9 @@ public:
       message{std::move(message)},
       rendered{std::move(rendered)},
       notes{std::move(notes)},
-      annotations{std::move(annotations)} {
+      annotations{std::move(annotations)},
+      source_context{std::move(source_context)},
+      recorded_source{std::move(recorded_source)} {
   }
 
   PipelineId pipeline_id;
@@ -795,6 +1118,10 @@ public:
   std::string rendered;
   std::vector<PushTelemetryPayloadDiagnosticsNotes> notes;
   std::vector<PushTelemetryPayloadDiagnosticsAnnotations> annotations;
+  /// `sourceContext`, may be absent.
+  Option<SourceContext> source_context;
+  /// `recordedSource`, may be absent.
+  Option<RecordedSourceContext> recorded_source;
 
   friend auto operator==(DiagnosticSample const&, DiagnosticSample const&)
     -> bool
@@ -806,7 +1133,7 @@ public:
     hash_append(h, value.pipeline_id, value.run, value.first_seen,
                 value.last_seen, value.occurrences, value.fingerprint,
                 value.severity, value.message, value.rendered, value.notes,
-                value.annotations);
+                value.annotations, value.source_context, value.recorded_source);
   }
 };
 
@@ -1867,13 +2194,14 @@ class PipelineStatus {
 public:
   PipelineStatus(PipelineId id, std::string name, std::string definition,
                  PipelineState state, std::int64_t run,
-                 Option<std::string> error)
+                 Option<std::string> error, Option<std::string> source_path)
     : id{std::move(id)},
       name{std::move(name)},
       definition{std::move(definition)},
       state{std::move(state)},
       run{std::move(run)},
-      error{std::move(error)} {
+      error{std::move(error)},
+      source_path{std::move(source_path)} {
   }
 
   PipelineId id;
@@ -1883,6 +2211,8 @@ public:
   std::int64_t run;
   /// `error`, may be null.
   Option<std::string> error;
+  /// `sourcePath`, may be absent.
+  Option<std::string> source_path;
 
   friend auto operator==(PipelineStatus const&, PipelineStatus const&) -> bool
     = default;
@@ -1891,7 +2221,7 @@ public:
   friend auto hash_append(HashAlgorithm& h, PipelineStatus const& value)
     -> void {
     hash_append(h, value.id, value.name, value.definition, value.state,
-                value.run, value.error);
+                value.run, value.error, value.source_path);
   }
 };
 
@@ -3370,6 +3700,23 @@ auto parse_push_telemetry_payload_diagnostics_notes(simdjson::dom::element value
 auto parse_push_telemetry_payload_diagnostics_annotations(
   simdjson::dom::element value)
   -> Result<PushTelemetryPayloadDiagnosticsAnnotations, ParseError>;
+auto parse_excerpt(simdjson::dom::element value) -> Result<Excerpt, ParseError>;
+auto parse_source_span(simdjson::dom::element value)
+  -> Result<SourceSpan, ParseError>;
+auto parse_source_annotation(simdjson::dom::element value)
+  -> Result<SourceAnnotation, ParseError>;
+auto parse_source_frame(simdjson::dom::element value)
+  -> Result<SourceFrame, ParseError>;
+auto parse_source_context(simdjson::dom::element value)
+  -> Result<SourceContext, ParseError>;
+auto parse_recorded_source_span(simdjson::dom::element value)
+  -> Result<RecordedSourceSpan, ParseError>;
+auto parse_recorded_source_annotation(simdjson::dom::element value)
+  -> Result<RecordedSourceAnnotation, ParseError>;
+auto parse_recorded_source_frame(simdjson::dom::element value)
+  -> Result<RecordedSourceFrame, ParseError>;
+auto parse_recorded_source_context(simdjson::dom::element value)
+  -> Result<RecordedSourceContext, ParseError>;
 auto parse_diagnostic_sample(simdjson::dom::element value)
   -> Result<DiagnosticSample, ParseError>;
 auto parse_run_state(simdjson::dom::element value)
@@ -3500,6 +3847,16 @@ auto write_json(PushTelemetryPayloadDiagnosticsNotes const& value,
                 std::string& out) -> void;
 auto write_json(PushTelemetryPayloadDiagnosticsAnnotations const& value,
                 std::string& out) -> void;
+auto write_json(Excerpt const& value, std::string& out) -> void;
+auto write_json(SourceSpan const& value, std::string& out) -> void;
+auto write_json(SourceAnnotation const& value, std::string& out) -> void;
+auto write_json(SourceFrame const& value, std::string& out) -> void;
+auto write_json(SourceContext const& value, std::string& out) -> void;
+auto write_json(RecordedSourceSpan const& value, std::string& out) -> void;
+auto write_json(RecordedSourceAnnotation const& value, std::string& out)
+  -> void;
+auto write_json(RecordedSourceFrame const& value, std::string& out) -> void;
+auto write_json(RecordedSourceContext const& value, std::string& out) -> void;
 auto write_json(DiagnosticSample const& value, std::string& out) -> void;
 auto write_json(RunState const& value, std::string& out) -> void;
 auto write_json(RunTransition const& value, std::string& out) -> void;

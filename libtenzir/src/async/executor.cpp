@@ -383,12 +383,16 @@ private:
 
 class CensoringDiagHandler final : public DiagHandler {
 public:
-  CensoringDiagHandler(DiagHandler& dh, secret_censor& censor)
-    : dh_{dh}, censor_{censor} {
+  CensoringDiagHandler(DiagHandler& dh, secret_censor& censor, location origin)
+    : dh_{dh}, censor_{censor}, origin_{origin} {
   }
 
   auto emit(diagnostic diag) -> void override {
-    dh_->emit(censor_->censor(diag));
+    // Preserve a nested operator's origin, even if its location is unknown.
+    if (not diag.origin) {
+      diag.origin = origin_;
+    }
+    dh_->emit(censor_->censor(std::move(diag)));
   }
 
   auto failure() -> failure_or<void> override {
@@ -398,6 +402,7 @@ public:
 private:
   Ref<DiagHandler> dh_;
   Ref<secret_censor> censor_;
+  location origin_;
 };
 
 // Emits errors from a subpipeline as warnings to its parent handler, and
@@ -541,7 +546,8 @@ public:
          Receiver<FromControl> from_control, Sender<ToControl> to_control,
          OpId id, ExecCtx& exec_ctx, caf::actor_system& sys, DiagHandler& dh,
          Option<Ref<PlanRegistration>> plan_registration,
-         size_t planned_operator, OperatorMeters::Config meters)
+         size_t planned_operator, location origin,
+         OperatorMeters::Config meters)
     : job_{job},
       pull_upstream_{std::move(pull_upstream)},
       push_downstream_{std::move(push_downstream)},
@@ -553,7 +559,7 @@ public:
       planned_operator_{planned_operator},
       meters_{std::move(meters)},
       dh_{Arc<DiagHandler>::from_non_null(
-        std::make_shared<CensoringDiagHandler>(dh, censor_))},
+        std::make_shared<CensoringDiagHandler>(dh, censor_, origin))},
       sys_{sys},
       op_{std::move(op)},
       input_is_void_{
@@ -1914,8 +1920,8 @@ auto run_operator(AnyOperator op, JobId job, std::vector<AnyOpPull> pulls,
                   Sender<ToControl> to_control, OpId id, ExecCtx& exec_ctx,
                   caf::actor_system& sys, DiagHandler& dh,
                   Option<Ref<PlanRegistration>> plan_registration,
-                  size_t planned_operator, OperatorMeters::Config meters)
-  -> Task<void> {
+                  size_t planned_operator, location origin,
+                  OperatorMeters::Config meters) -> Task<void> {
   co_await folly::coro::co_safe_point;
   auto runner = Runner{
     std::move(op),
@@ -1930,6 +1936,7 @@ auto run_operator(AnyOperator op, JobId job, std::vector<AnyOpPull> pulls,
     dh,
     std::move(plan_registration),
     planned_operator,
+    origin,
     std::move(meters),
   };
   auto result
@@ -2184,13 +2191,14 @@ private:
       (*registration_)
         ->attach_operator_stats(instance_of_[index], std::move(*stats));
     }
-    auto& dh = domains_[plan_->operators[instance_of_[index]].domain];
-    auto task
-      = run_operator(std::move(operators_[index]), job_id,
-                     std::move(input_pulls), std::move(ports),
-                     std::move(from_control_receiver),
-                     std::move(to_control_sender), op_id, exec_ctx_, sys_, dh,
-                     registration_, instance_of_[index], std::move(meters));
+    auto const& planned = plan_->operators[instance_of_[index]];
+    auto& dh = domains_[planned.domain];
+    auto task = run_operator(std::move(operators_[index]), job_id,
+                             std::move(input_pulls), std::move(ports),
+                             std::move(from_control_receiver),
+                             std::move(to_control_sender), op_id, exec_ctx_,
+                             sys_, dh, registration_, instance_of_[index],
+                             planned.op->main_location(), std::move(meters));
     driver_.add([task = std::move(task), index,
                  executor = std::move(
                    executor)] mutable -> Task<std::pair<size_t, Terminated>> {

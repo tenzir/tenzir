@@ -9,6 +9,7 @@
 #include "tenzir/diagnostics.hpp"
 
 #include "tenzir/detail/backtrace.hpp"
+#include "tenzir/detail/diagnostic_source.hpp"
 #include "tenzir/detail/narrow.hpp"
 #include "tenzir/detail/string.hpp"
 #include "tenzir/logger.hpp"
@@ -23,9 +24,8 @@
 #include <fmt/color.h>
 
 #include <iostream>
-#include <span>
+#include <sstream>
 #include <string_view>
-#include <unordered_map>
 
 namespace tenzir {
 
@@ -71,8 +71,11 @@ struct colors {
 class diagnostic_printer final : public diagnostic_handler, private colors {
 public:
   diagnostic_printer(SourceMap const& source_map, color_diagnostics color,
-                     std::ostream& stream)
-    : colors{colors::make(color)}, source_map_{source_map}, stream_{stream} {
+                     std::ostream& stream, size_t limit = SIZE_MAX)
+    : colors{colors::make(color)},
+      source_map_{source_map},
+      stream_{stream},
+      limit_{limit} {
   }
 
   void emit(diagnostic diag) override {
@@ -82,39 +85,18 @@ public:
     // TODO: Do not print the same line multiple times. Merge annotations instead.
     fmt::print(stream_, "{}{}{}{}: {}{}\n", bold, color(diag.severity),
                diag.severity, uncolor, diag.message, reset);
-    // Sources are resolved against the source map on every emit because the
-    // map may change during the printer's lifetime. Sources without pre-split
-    // lines are split here; the cache keeps those splits alive for the
-    // duration of this call. The views point into the source text, which the
-    // `Arc` in the source map keeps stable.
-    auto split_cache
-      = std::unordered_map<SourceId, std::vector<std::string_view>>{};
-    auto resolve = [&](SourceId id) -> Option<ResolvedSource> {
-      auto source = source_map_->source(id);
-      if (not source) {
-        return None{};
-      }
-      if (source->lines) {
-        return ResolvedSource{&*source, *source->lines};
-      }
-      auto [it, inserted] = split_cache.try_emplace(id);
-      if (inserted) {
-        it->second = detail::split(source->text, "\n");
-      }
-      return ResolvedSource{&*source, it->second};
-    };
     auto indent_width = size_t{0};
     for (auto& annotation : diag.annotations) {
       if (not annotation.source) {
         continue;
       }
-      auto src = resolve(annotation.source.source_index);
+      auto src = source_map_->source(annotation.source.source_index);
       if (not src) {
         continue;
       }
-      if (auto lc = line_col_indices(src->lines, annotation.source.begin)) {
-        auto [line, col] = *lc;
-        indent_width = std::max(indent_width, std::to_string(line + 1).size());
+      if (auto line = src->line_at(annotation.source.begin)) {
+        indent_width
+          = std::max(indent_width, std::to_string(line->index + 1).size());
       }
     }
     if (not diag.notes.empty()) {
@@ -123,22 +105,25 @@ public:
     auto indent = std::string(indent_width, ' ');
     auto previous_source = Option<SourceId>{};
     for (auto& annotation : diag.annotations) {
+      if (at_limit()) {
+        return;
+      }
       if (not annotation.source) {
         TENZIR_VERBOSE("annotation does not have source: {:?}", annotation);
         continue;
       }
-      auto src = resolve(annotation.source.source_index);
+      auto src = source_map_->source(annotation.source.source_index);
       if (not src) {
         continue;
       }
-      auto lc = line_col_indices(src->lines, annotation.source.begin);
-      if (not lc) {
+      auto position = src->line_at(annotation.source.begin);
+      if (not position) {
         // Source offset is beyond the available source text. This can
         // happen when diagnostics reference a modified definition.
         continue;
       }
-      auto [line_idx, col] = *lc;
-      auto line = line_idx + 1;
+      auto line = position->index + 1;
+      auto col = position->column;
       if (previous_source
           and *previous_source == annotation.source.source_index) {
         // Annotations within the same source are separated by a vertical
@@ -150,21 +135,27 @@ public:
           fmt::print(stream_, "{} {}{}|{}\n", indent, bold, blue, reset);
         }
         fmt::print(stream_, "{}{}{}-->{} {}:{}:{}\n", indent, bold, blue, reset,
-                   src->source->origin, line, col + 1);
+                   std::string_view{src->origin}.substr(0, limit_), line,
+                   col + 1);
         fmt::print(stream_, "{} {}{}|{}\n", indent, bold, blue, reset);
       }
       fmt::print(stream_, "{}{}{}{} |{}{}\n",
                  std::string(indent_width - std::to_string(line).size(), ' '),
-                 bold, blue, line, reset, spaced(src->lines[line_idx]));
+                 bold, blue, line, reset,
+                 spaced(position->text.substr(0, limit_)));
+      if (at_limit()) {
+        return;
+      }
       // TODO: This doesn't respect multi-line spans.
       auto count = std::max(uint32_t{1},
                             annotation.source.end - annotation.source.begin);
       auto pseudo_severity
         = annotation.primary ? diag.severity : severity::note;
-      fmt::print(stream_, "{} {}{}| {}{}{}{}{}\n", indent, bold, blue,
-                 color(pseudo_severity), std::string(col, ' '),
-                 std::string(count, symbol(pseudo_severity)),
-                 spaced(annotation.text), reset);
+      fmt::print(
+        stream_, "{} {}{}| {}{}{}{}{}\n", indent, bold, blue,
+        color(pseudo_severity), std::string(std::min(col, limit_), ' '),
+        std::string(std::min<size_t>(count, limit_), symbol(pseudo_severity)),
+        spaced(std::string_view{annotation.text}.substr(0, limit_)), reset);
       previous_source = annotation.source.source_index;
     }
     if (previous_source) {
@@ -173,6 +164,9 @@ public:
     for (auto& note : diag.notes) {
       auto lines = detail::split(note.message, "\n");
       for (auto& line : lines) {
+        if (at_limit()) {
+          return;
+        }
         if (&line == &lines.front()) {
           fmt::print(stream_, "{} {}{}={} {}:{}{}\n", indent, bold, blue,
                      uncolor, note.kind, reset, spaced(line));
@@ -190,11 +184,9 @@ public:
   }
 
 private:
-  /// A source resolved for the duration of a single `emit()` call.
-  struct ResolvedSource {
-    const Source* source;
-    std::span<const std::string_view> lines;
-  };
+  auto at_limit() const -> bool {
+    return limit_ != SIZE_MAX && static_cast<size_t>(stream_.tellp()) >= limit_;
+  }
 
   /// Prepends a space to `text`, unless it is empty. Used to avoid emitting
   /// trailing whitespace for lines with an empty trailing component.
@@ -229,33 +221,27 @@ private:
     TENZIR_UNREACHABLE();
   }
 
-  /// Returned indices are zero-based. Returns nullopt if the offset is
-  /// beyond the end of the source text.
-  static auto
-  line_col_indices(std::span<const std::string_view> lines, size_t offset)
-    -> Option<std::pair<size_t, size_t>> {
-    auto line = size_t{0};
-    auto col = offset;
-    while (true) {
-      if (line >= lines.size()) {
-        return None{};
-      }
-      if (col <= lines[line].size()) {
-        break;
-      }
-      col -= lines[line].size() + 1;
-      line += 1;
-    }
-    return std::pair{line, col};
-  }
-
   bool first = true;
   bool error_ = false;
   Ref<const SourceMap> source_map_;
   std::ostream& stream_;
+  size_t limit_;
 };
 
 } // namespace
+
+auto detail::render_diagnostic_prefix(diagnostic value,
+                                      SourceMap const& sources,
+                                      std::size_t limit) -> std::string {
+  auto stream = std::ostringstream{};
+  diagnostic_printer{sources, color_diagnostics::no, stream, limit}.emit(
+    std::move(value));
+  auto result = std::move(stream).str();
+  if (result.size() > limit) {
+    result.resize(limit);
+  }
+  return result;
+}
 
 diagnostic_annotation::diagnostic_annotation(bool primary, std::string text,
                                              location source)

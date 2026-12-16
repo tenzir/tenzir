@@ -1914,8 +1914,10 @@ auto build_package_lets(const package& pkg, module_def& pkg_mod,
   }
   auto provider = session_provider::make(dh, reg);
   auto session = provider.as_session();
-  auto source = Source::new_source(
-    pkg.lets, fmt::format("<packages/{}/constants.tql>", pkg.id), true);
+  auto origin = pkg.lets_origin.unwrap_or_else([&] {
+    return fmt::format("<packages/{}/constants.tql>", pkg.id);
+  });
+  auto source = Source::new_source(pkg.lets, std::move(origin), true);
   if (source_map != nullptr) {
     source_map->add_source(source);
   }

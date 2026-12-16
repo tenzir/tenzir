@@ -116,6 +116,10 @@ public:
   /// Register a source. It will be kept alive by the SourceMap.
   void add_source(Arc<const Source> source);
 
+  /// Register the pipeline whose text top-level diagnostic offsets refer to.
+  void set_pipeline(Arc<const Source> source);
+  auto in_pipeline(location where) const -> bool;
+
   /// Register the location of a user-defined operator invocation and return
   /// its id.
   ///

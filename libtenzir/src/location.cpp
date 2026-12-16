@@ -36,6 +36,7 @@ auto location::combine(into_location other) const -> location {
 }
 
 struct SourceMap::Impl {
+  Option<SourceId> pipeline;
   std::vector<Arc<const Source>> sources;
   std::vector<location> call_sites;
   /// Parallel to `call_sites`.
@@ -63,6 +64,16 @@ void SourceMap::add_source(Arc<const Source> source) {
     return;
   }
   impl_->sources.push_back(std::move(source));
+}
+
+void SourceMap::set_pipeline(Arc<const Source> source) {
+  impl_->pipeline = source->index;
+  add_source(std::move(source));
+}
+
+auto SourceMap::in_pipeline(location where) const -> bool {
+  return where.callsite_index == 0 and impl_->pipeline
+         and where.source_index == *impl_->pipeline;
 }
 
 auto SourceMap::add_call_site(location call_site, Option<SourceId> callee)

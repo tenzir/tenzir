@@ -13,6 +13,7 @@
 #include "tenzir/detail/inspect_enum_str.hpp"
 #include "tenzir/error.hpp"
 #include "tenzir/location.hpp"
+#include "tenzir/option.hpp"
 #include "tenzir/try.hpp"
 
 #include <fmt/format.h>
@@ -134,6 +135,10 @@ struct [[nodiscard]] diagnostic : std::exception {
 
   /// Additional notes which have their own message.
   std::vector<diagnostic_note> notes;
+
+  /// Runtime-only location of the emitting operator. A diagnostic can point
+  /// at an argument in another source or have no annotations at all.
+  Option<location> origin;
 
   diagnostic() = default;
 
